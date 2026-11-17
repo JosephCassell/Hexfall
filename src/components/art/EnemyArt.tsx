@@ -1,0 +1,185 @@
+/** Stylised enemy silhouettes drawn in a ~44px box centered on (0, 0). */
+
+function Skull({ x = 0, y = 0, s = 1, eye = '#f87171' }: { x?: number; y?: number; s?: number; eye?: string }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${s})`}>
+      <path d="M0 -9 C-6.5 -9 -9 -5 -9 -1 C-9 2.5 -7.5 4 -6 5 L-6 8 L6 8 L6 5 C7.5 4 9 2.5 9 -1 C9 -5 6.5 -9 0 -9 Z" fill="url(#bone)" stroke="#292524" strokeWidth="1" />
+      <ellipse cx="-3.4" cy="0" rx="2.4" ry="2.6" fill="#0c0a09" />
+      <ellipse cx="3.4" cy="0" rx="2.4" ry="2.6" fill="#0c0a09" />
+      <circle cx="-3.4" cy="0.2" r="1" fill={eye} />
+      <circle cx="3.4" cy="0.2" r="1" fill={eye} />
+      <path d="M0 3 L-1.2 5 H1.2 Z" fill="#292524" />
+      <path d="M-3 8 V6 M0 8 V6 M3 8 V6" stroke="#57534e" strokeWidth="0.8" />
+    </g>
+  );
+}
+
+function Ribs({ y = 10, w = 9 }: { y?: number; w?: number }) {
+  return (
+    <g stroke="#d6d3d1" strokeWidth="1.6" strokeLinecap="round" fill="none">
+      <path d={`M0 ${y - 4} V${y + 10}`} />
+      <path d={`M${-w} ${y} Q0 ${y - 3} ${w} ${y}`} />
+      <path d={`M${-w + 1} ${y + 4} Q0 ${y + 1} ${w - 1} ${y + 4}`} />
+      <path d={`M${-w + 2.5} ${y + 8} Q0 ${y + 5.5} ${w - 2.5} ${y + 8}`} />
+    </g>
+  );
+}
+
+function Thrall() {
+  return (
+    <g transform="scale(0.85)">
+      <path d="M-11 20 L-15 6 M11 20 L15 6" stroke="#a8a29e" strokeWidth="2" strokeLinecap="round" />
+      <Ribs y={7} w={8} />
+      <Skull y={-8} eye="#a3e635" />
+    </g>
+  );
+}
+
+function Ghoul() {
+  return (
+    <g>
+      <path d="M-16 21 Q-18 2 -4 -1 Q10 -3 16 10 Q17 18 14 21 Z" fill="#3f6212" stroke="#1a2e05" strokeWidth="1.2" />
+      <path d="M-8 8 Q-2 5 4 9 M-6 14 Q0 11 6 15" stroke="#65a30d" strokeWidth="1" fill="none" opacity="0.7" />
+      <path d="M-17 8 L-21 16 M-19 9 L-20 18 M-15 9 L-17 18" stroke="#d9f99d" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M17 6 L22 13 M16 8 L20 16 M14 9 L16 17" stroke="#d9f99d" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M-11 -6 Q-12 -20 1 -20 Q13 -19 11 -6 Q8 2 0 3 Q-8 2 -11 -6 Z" fill="#4d7c0f" stroke="#1a2e05" strokeWidth="1.2" />
+      <path d="M-7 -11 L-2 -9 M7 -11 L2 -9" stroke="#1a2e05" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="-4.5" cy="-8" r="1.9" fill="#facc15" />
+      <circle cx="4.5" cy="-8" r="1.9" fill="#facc15" />
+      <path d="M-6 -2 L-4 1 L-2 -2 L0 1 L2 -2 L4 1 L6 -2" fill="#fef9c3" stroke="#1a2e05" strokeWidth="0.8" strokeLinejoin="round" />
+    </g>
+  );
+}
+
+function SkeletonArcher() {
+  return (
+    <g>
+      <path d="M-15 -14 Q-25 2 -15 18" fill="none" stroke="#78716c" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M-15 -14 L-15 18" stroke="#e7e5e4" strokeWidth="0.7" />
+      <path d="M-11 21 L-8 12 M11 21 L8 12" stroke="#a8a29e" strokeWidth="2" strokeLinecap="round" />
+      <path d="M-9 3 L-15 2 M9 3 L13 -4" stroke="#d6d3d1" strokeWidth="1.8" strokeLinecap="round" />
+      <Ribs y={4} w={8} />
+      <path d="M-11 -16 Q0 -24 11 -16 L9 -12 H-9 Z" fill="#44403c" stroke="#1c1917" strokeWidth="1" />
+      <Skull y={-7} eye="#fb7185" />
+    </g>
+  );
+}
+
+function Shade() {
+  return (
+    <g className="anim-flicker">
+      <path d="M0 -22 Q15 -20 14 -2 Q14 8 18 20 Q12 16 9 21 Q5 15 0 21 Q-5 15 -9 21 Q-12 16 -18 20 Q-14 8 -14 -2 Q-15 -20 0 -22 Z" fill="#312e81" opacity="0.92" stroke="#818cf8" strokeWidth="1.1" />
+      <path d="M0 -17 Q10 -15 9 -4 Q5 2 0 2 Q-5 2 -9 -4 Q-10 -15 0 -17 Z" fill="#0b0a1f" />
+      <path d="M-6 -9 L-2 -7 L-6 -6 Z M6 -9 L2 -7 L6 -6 Z" fill="#c7d2fe" />
+      <path d="M-14 4 Q-22 0 -21 -6 M14 4 Q22 0 21 -6" stroke="#818cf8" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+      <path d="M-21 -6 l-2 -2 M-21 -6 l1 -3 M21 -6 l2 -2 M21 -6 l-1 -3" stroke="#e0e7ff" strokeWidth="1.2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Brute() {
+  return (
+    <g>
+      <path d="M14 -18 L20 14" stroke="#57534e" strokeWidth="3" strokeLinecap="round" />
+      <path d="M11 -24 Q21 -26 22 -16 Q16 -12 11 -16 Z" fill="#78716c" stroke="#1c1917" strokeWidth="1" />
+      <path d="M13 -22 l-2 -3 M18 -24 l1 -3 M21 -19 l3 -1" stroke="#d6d3d1" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M-20 21 Q-22 0 -8 -3 Q0 -4 8 -3 Q22 0 20 21 Z" fill="#57534e" stroke="#1c1917" strokeWidth="1.3" />
+      <path d="M-20 3 Q-14 -6 -6 -2 L-8 6 Z M20 3 Q14 -6 6 -2 L8 6 Z" fill="url(#bone)" stroke="#292524" strokeWidth="1" />
+      <Ribs y={6} w={10} />
+      <path d="M-10 -14 Q-17 -18 -17 -26 Q-12 -20 -7 -18 Z M10 -14 Q17 -18 17 -26 Q12 -20 7 -18 Z" fill="#e7e5e4" stroke="#292524" strokeWidth="0.9" />
+      <Skull y={-11} s={1.2} eye="#f97316" />
+    </g>
+  );
+}
+
+function HexCaster() {
+  return (
+    <g>
+      <path d="M-15 21 Q-13 0 0 -1 Q13 0 15 21 Z" fill="#4a044e" stroke="#1a011c" strokeWidth="1.2" />
+      <path d="M-15 21 L-11 14 L-7 21 L-3 14 L1 21 L5 14 L9 21 L13 14 L15 21" fill="#701a75" opacity="0.6" />
+      <path d="M0 -22 Q-12 -12 -10 0 Q0 4 10 0 Q12 -12 0 -22 Z" fill="#701a75" stroke="#1a011c" strokeWidth="1.2" />
+      <path d="M0 -14 Q-7 -8 -6 -1 Q0 2 6 -1 Q7 -8 0 -14 Z" fill="#0a0010" />
+      <circle cx="-2.5" cy="-6" r="1.2" fill="#f0abfc" />
+      <circle cx="2.5" cy="-6" r="1.2" fill="#f0abfc" />
+      <g transform="translate(0 11)">
+        <g className="anim-spin-fill">
+          <polygon points="0,-8 6.9,-4 6.9,4 0,8 -6.9,4 -6.9,-4" fill="none" stroke="#f0abfc" strokeWidth="1.4" />
+          <polygon points="0,-4.5 3.9,2.25 -3.9,2.25" fill="none" stroke="#e879f9" strokeWidth="1" />
+        </g>
+      </g>
+      <path d="M-9 8 Q-6 12 -4 11 M9 8 Q6 12 4 11" stroke="#d946ef" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Necromancer() {
+  return (
+    <g>
+      <path d="M-15 -6 L-17 22" stroke="#292524" strokeWidth="2.4" strokeLinecap="round" />
+      <Skull x={-15} y={-12} s={0.6} eye="#22d3ee" />
+      <circle cx="-15" cy="-12" r="8" fill="#22d3ee" opacity="0.18" className="anim-orb" />
+      <path d="M-14 21 Q-12 1 0 0 Q12 1 14 21 Z" fill="#0f172a" stroke="#020617" strokeWidth="1.2" />
+      <path d="M-6 2 L-4 21 M6 2 L4 21" stroke="#0e7490" strokeWidth="1.2" />
+      <path d="M0 -23 Q-12 -13 -10 0 Q0 4 10 0 Q12 -13 0 -23 Z" fill="#1e293b" stroke="#020617" strokeWidth="1.2" />
+      <Skull y={-7} s={0.75} eye="#67e8f9" />
+      <path d="M9 4 Q14 8 16 4" stroke="#a5f3fc" strokeWidth="1.2" fill="none" />
+    </g>
+  );
+}
+
+function Colossus() {
+  return (
+    <g transform="scale(1.18)">
+      <path d="M-21 21 Q-24 -2 -9 -5 Q0 -7 9 -5 Q24 -2 21 21 Z" fill="#44403c" stroke="#0c0a09" strokeWidth="1.3" />
+      <Skull x={-14} y={3} s={0.55} eye="#fbbf24" />
+      <Skull x={14} y={3} s={0.55} eye="#fbbf24" />
+      <Ribs y={9} w={9} />
+      <path d="M-12 -14 L-10 -26 L-6 -18 L-3 -29 L0 -19 L3 -29 L6 -18 L10 -26 L12 -14 Z" fill="#fbbf24" stroke="#78350f" strokeWidth="1" />
+      <circle cx="0" cy="-21" r="1.6" fill="#ef4444" />
+      <Skull y={-8} s={1.25} eye="#fde047" />
+    </g>
+  );
+}
+
+function Lich() {
+  return (
+    <g transform="scale(1.15)">
+      <path d="M-18 21 Q-16 -2 0 -3 Q16 -2 18 21 Z" fill="#2e1065" stroke="#0b0420" strokeWidth="1.3" />
+      <path d="M-18 21 L-13 12 L-9 21 L-4 12 L0 21 L4 12 L9 21 L13 12 L18 21" fill="#4c1d95" opacity="0.7" />
+      <path d="M-6 -2 L-3 21 M6 -2 L3 21" stroke="#a855f7" strokeWidth="1.1" opacity="0.8" />
+      <path d="M0 -24 Q-14 -14 -12 0 Q0 5 12 0 Q14 -14 0 -24 Z" fill="#3b0764" stroke="#0b0420" strokeWidth="1.2" />
+      <Skull y={-8} s={0.9} eye="#e879f9" />
+      <path d="M-9 -17 L-7 -26 L-3 -19 L0 -28 L3 -19 L7 -26 L9 -17 Z" fill="#a855f7" stroke="#2e1065" strokeWidth="0.9" />
+      <g className="anim-orb">
+        <circle cx="16" cy="-4" r="7" fill="#a855f7" opacity="0.3" />
+        <circle cx="16" cy="-4" r="4.5" fill="url(#voidOrb)" />
+      </g>
+      <path d="M11 6 Q15 2 16 0" stroke="#e9d5ff" strokeWidth="1.2" fill="none" />
+    </g>
+  );
+}
+
+export function EnemyArt({ defId }: { defId: string }) {
+  switch (defId) {
+    case 'thrall':
+      return <Thrall />;
+    case 'ghoul':
+      return <Ghoul />;
+    case 'skeleton_archer':
+      return <SkeletonArcher />;
+    case 'shade':
+      return <Shade />;
+    case 'brute':
+      return <Brute />;
+    case 'hex_caster':
+      return <HexCaster />;
+    case 'necromancer':
+      return <Necromancer />;
+    case 'colossus':
+      return <Colossus />;
+    case 'lich':
+      return <Lich />;
+    default:
+      return <Skull s={1.6} />;
+  }
+}

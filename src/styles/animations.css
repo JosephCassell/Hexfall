@@ -1,0 +1,535 @@
+/*
+ * Custom keyframes for the tactical board.
+ * SVG note: animated elements sit inside a wrapper translated to their hex
+ * center, so the default SVG transform-origin (0 0) is the visual center.
+ */
+
+/* ---------------------------------------------------------------- idle */
+
+@keyframes idle-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.4px);
+  }
+}
+.anim-bob {
+  animation: idle-bob 2.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+.anim-breathe {
+  animation: breathe 3.4s ease-in-out infinite;
+}
+
+@keyframes orb-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+.anim-orb {
+  animation: orb-pulse 1.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  45% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.78;
+  }
+}
+.anim-flicker {
+  animation: flicker 2.2s steps(12) infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.anim-spin-slow {
+  animation: spin 9s linear infinite;
+}
+.anim-spin-fill {
+  animation: spin 6s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes ring-glow {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.anim-ring-glow {
+  animation: ring-glow 1.6s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------- combat */
+
+@keyframes lunge {
+  0% {
+    transform: translate(0, 0);
+  }
+  35% {
+    transform: translate(var(--lx), var(--ly));
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+.anim-lunge {
+  animation: lunge 280ms cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+
+@keyframes hit-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-3.5px);
+  }
+  40% {
+    transform: translateX(3.5px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+.anim-hit-shake {
+  animation: hit-shake 320ms ease-out both;
+}
+
+@keyframes hit-flash {
+  0% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.anim-hit-flash {
+  animation: hit-flash 300ms ease-out forwards;
+}
+
+@keyframes heal-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.7);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(1.2);
+  }
+}
+.anim-heal {
+  animation: heal-rise 700ms ease-out forwards;
+}
+
+@keyframes board-shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  15% {
+    transform: translate(-5px, 2px);
+  }
+  30% {
+    transform: translate(5px, -2px);
+  }
+  45% {
+    transform: translate(-4px, -1px);
+  }
+  60% {
+    transform: translate(3px, 2px);
+  }
+  80% {
+    transform: translate(-1px, -1px);
+  }
+}
+.anim-board-shake {
+  animation: board-shake 380ms ease-out;
+}
+
+@keyframes death {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  35% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.2) rotate(-35deg);
+    opacity: 0;
+  }
+}
+.anim-death {
+  animation: death 440ms ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes summon-rise {
+  0% {
+    transform: translateY(14px) scale(0.5);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+.anim-summon {
+  animation: summon-rise 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+/* ---------------------------------------------------------------- fx */
+
+@keyframes float-up {
+  0% {
+    transform: translateY(6px) scale(0.6);
+    opacity: 0;
+  }
+  14% {
+    transform: translateY(-2px) scale(1.2);
+    opacity: 1;
+  }
+  28% {
+    transform: translateY(-8px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-42px) scale(0.95);
+    opacity: 0;
+  }
+}
+.anim-float {
+  animation: float-up 1100ms ease-out forwards;
+}
+
+@keyframes projectile {
+  from {
+    transform: translate(var(--fx), var(--fy));
+  }
+  to {
+    transform: translate(var(--tx), var(--ty));
+  }
+}
+.anim-projectile {
+  animation: projectile var(--dur) linear forwards;
+}
+
+@keyframes aoe-pulse {
+  0% {
+    transform: scale(0.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+.anim-aoe {
+  animation: aoe-pulse 560ms ease-out both;
+}
+
+@keyframes burst {
+  0% {
+    transform: scale(0.2) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.35) rotate(30deg);
+    opacity: 0;
+  }
+}
+.anim-burst {
+  animation: burst 520ms ease-out both;
+}
+
+@keyframes slash {
+  0% {
+    stroke-dashoffset: 70;
+    opacity: 1;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+.anim-slash {
+  stroke-dasharray: 70;
+  animation: slash 360ms ease-out both;
+}
+
+@keyframes sparkle-rise {
+  0% {
+    transform: translateY(8px) scale(0.4);
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-22px) scale(1);
+    opacity: 0;
+  }
+}
+.anim-sparkle {
+  animation: sparkle-rise 760ms ease-out both;
+}
+
+@keyframes poof {
+  0% {
+    transform: scale(0.3);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+.anim-poof {
+  animation: poof 600ms ease-out forwards;
+}
+
+@keyframes trap-set {
+  0% {
+    transform: scale(1.8) rotate(-40deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.9) rotate(5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0);
+    opacity: 1;
+  }
+}
+.anim-trap-set {
+  animation: trap-set 420ms ease-out both;
+}
+
+@keyframes zap {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  50% {
+    opacity: 1;
+  }
+  30% {
+    opacity: 0.3;
+  }
+}
+.anim-zap {
+  animation: zap 420ms linear both;
+}
+
+/* ---------------------------------------------------------------- board overlays */
+
+@keyframes danger-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+.anim-danger {
+  animation: danger-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes march {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+.anim-march {
+  animation: march 0.9s linear infinite;
+}
+
+@keyframes lava-flow {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.anim-lava {
+  animation: lava-flow 2.8s ease-in-out infinite;
+}
+
+@keyframes bubble {
+  0% {
+    transform: translateY(5px) scale(0.3);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-7px) scale(1);
+    opacity: 0;
+  }
+}
+.anim-bubble {
+  animation: bubble 2.4s ease-out infinite;
+}
+
+@keyframes target-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+.anim-target {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: target-pulse 1.1s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------- ui chrome */
+
+@keyframes banner-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scaleX(0.6);
+    letter-spacing: 0.6em;
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1);
+    letter-spacing: 0.28em;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.anim-banner {
+  animation: banner-in 1500ms ease-out forwards;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.anim-fade-up {
+  animation: fade-up 420ms ease-out both;
+}
+
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.anim-shimmer {
+  background-image: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.12) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: shimmer 3.5s linear infinite;
+}
+
+@keyframes title-glow {
+  0%,
+  100% {
+    text-shadow:
+      0 0 18px rgba(139, 92, 246, 0.55),
+      0 0 2px rgba(255, 255, 255, 0.4);
+  }
+  50% {
+    text-shadow:
+      0 0 32px rgba(139, 92, 246, 0.9),
+      0 0 4px rgba(255, 255, 255, 0.6);
+  }
+}
+.anim-title-glow {
+  animation: title-glow 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-bob,
+  .anim-breathe,
+  .anim-flicker,
+  .anim-spin-slow,
+  .anim-danger,
+  .anim-lava,
+  .anim-bubble {
+    animation: none;
+  }
+}

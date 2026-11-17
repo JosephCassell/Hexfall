@@ -1,0 +1,41 @@
+---
+alwaysApply: true
+---
+description: Core architecture, hex grid math conventions, data-driven content patterns, and CSS/SVG visual rules for the tactical roguelike game.
+alwaysApply: true
+---
+
+# Tactical Hex Roguelike — Project Rules
+
+## Tech Stack & Asset Policy
+- Stack: Vite + React + TypeScript (strict mode, no `any`) + Tailwind CSS + Zustand.
+- **Zero External Assets:** Do NOT use external image URLs, `<img>` tags, or external sprite sheets. All characters, enemies, obstacles, ability icons, and VFX must be built with custom inline SVGs, Tailwind styles, and CSS animations.
+
+## Architecture: Engine vs. UI Separation
+- `src/engine/` MUST remain 100% pure, deterministic TypeScript with **zero imports** from React, Zustand, or DOM APIs.
+- Combat actions in `src/engine/` should return updated state plus a structured list of animation/combat events (e.g., `MOVE_STEP`, `ATTACK`, `PROJECTILE`, `DAMAGE`, `SHIELD`, `PUSH`, `STATUS`, `DEATH`) rather than calling `setTimeout` inside engine logic.
+- `src/components/` handles rendering, SVG layout, user input, and sequentially playing animations from engine events.
+
+## Hex Grid Standards (Critical)
+- Always use **axial coordinates `(q, r)`** following Red Blob Games conventions.
+- Use **pointy-top hexagons** consistently across both `src/engine/hex.ts` and SVG pixel conversion (`axialToPixel` / `pixelToAxial`). Never mix pointy-top and flat-top formulas.
+- Never duplicate hex math inside React components; all distance, neighbor, BFS reachable-tile, A* pathfinding, AoE shape, and push calculations belong in `src/engine/hex.ts`.
+
+## Data-Driven Content
+- Define all Heroes, Abilities, Enemies, Status Effects, and Room scaling curves as typed config objects inside `src/engine/data/`.
+- Abilities must use declarative properties (AP cost, range, target type, AoE shape, and an array of structured effects like damage, shield, heal, push/pull, apply status) rather than hardcoded per-ability `if/else` chains in the combat engine.
+- Every ability and enemy must have clear tooltip-ready descriptions derived from its data values.
+
+## Combat & UX Guardrails
+- **Input Locking:** Disable board and action-bar clicks whenever `isAnimating` is true or `phase !== 'PLAYER'`.
+- **Action Previews:** Hovering a target hex while an ability is selected must preview affected AoE hexes, push destination hexes, and expected damage/shield numbers.
+- **Turn Integrity:** Units cannot move through obstacles or occupied enemy tiles; movement deducts MP per step along the shortest valid path.
+
+## CSS Assets & Animations
+- Put custom `@keyframes` in `src/styles/animations.css` (idle breathing, attack lunge, projectile travel, hit flash/shake, floating damage/heal numbers).
+- Animate unit hex-to-hex movement smoothly using CSS transforms (`transition: transform ...`) on pixel coordinates rather than instant snapping.
+- Keep SVG unit tokens clean and readable at board scale: distinct class/enemy silhouettes, clear team-color rings, and crisp HP/Shield/MP badges.
+
+## Verification
+- After adding or refactoring features, run `npx tsc --noEmit` and `npm run build` and resolve any TypeScript or bundling errors before concluding.
+---

@@ -1,6 +1,8 @@
 import { getAbility } from '../../engine/data/abilities';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { activeUnit, getUnit, statusFlags } from '../../engine/state';
+import { guardIssue } from '../../engine/combat';
+import { reactionAbilityIndex } from '../../engine/formulas';
 import { canCast } from '../../engine/targeting';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
@@ -15,6 +17,7 @@ export function ActionBar() {
   const isAnimating = useGame((s) => s.isAnimating);
   const selectAbility = useGame((s) => s.selectAbility);
   const undoMove = useGame((s) => s.undoMove);
+  const guard = useGame((s) => s.guard);
   if (!combat) return null;
   const unit = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
   const turnUnit = activeUnit(combat);
@@ -117,14 +120,47 @@ export function ActionBar() {
           type="button"
           onClick={undoMove}
           disabled={locked || combat.undo.length === 0}
-          title="Undo your last move (Z). Available until you use an ability."
+          title="Undo your last move or missed attack (Z). Attacks that hit a unit can't be undone."
           className="flex h-[68px] w-[92px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/[0.06] text-[10px] font-semibold text-cyan-100 transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-cyan-300 disabled:opacity-35"
         >
           <span className="text-lg leading-none">↶</span>
-          Undo Move
+          Undo
           <span className="text-[8px] font-normal text-cyan-300/70">Z</span>
         </button>
       )}
+
+      {!deploying && (() => {
+        const issue = locked ? 'Not your turn' : guardIssue(combat, unit.id);
+        const reaction = reactionAbilityIndex(unit);
+        const reactionName = reaction >= 0 ? getAbility(unit.abilities[reaction].id).name : null;
+        return (
+          <Tooltip
+            content={
+              <div className="space-y-1 text-[11px] text-slate-300">
+                <div className="font-display text-sm text-sky-200">Guard (G)</div>
+                <p>
+                  End this hero&apos;s turn on watch. Each leftover AP becomes one reaction: when an enemy moves within range,
+                  {reactionName ? <b className="text-slate-100"> {reactionName}</b> : ' their basic attack'} strikes it, free of cost.
+                </p>
+                <p className="text-slate-500">Lasts until the hero&apos;s next turn. Each guard reacts once per enemy move.</p>
+                {issue && <p className="text-rose-300">{issue}</p>}
+              </div>
+            }
+            width="w-64"
+          >
+            <button
+              type="button"
+              onClick={guard}
+              disabled={!!issue}
+              className="flex h-[68px] w-[92px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/[0.06] text-[10px] font-semibold text-sky-100 transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-sky-300 disabled:opacity-35"
+            >
+              <AbilityIcon icon="target" size={18} />
+              Guard{!issue && unit.ap > 0 ? ` ×${unit.ap}` : ''}
+              <span className="text-[8px] font-normal text-sky-300/70">G</span>
+            </button>
+          </Tooltip>
+        );
+      })()}
 
       <div className="hidden max-w-[220px] text-[11px] leading-snug text-slate-500 xl:block">
         {deploying
@@ -134,7 +170,7 @@ export function ActionBar() {
             : unit.canTurn
               ? 'Click an arrow around your hero to choose where they face. Attacking locks facing toward the target.'
               : unit.ap > 0
-                ? 'Moving costs 1 AP (cyan hexes). You can undo moves until you use an ability.'
+                ? 'Moving costs 1 AP (cyan hexes). Leftover AP can be saved for Guard (G): reaction attacks on enemy turns.'
                 : 'Out of action points. End the turn.'}
       </div>
     </div>

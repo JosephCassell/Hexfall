@@ -3,11 +3,12 @@
 import { playSfx, setMusicMood, type Sfx } from '../audio/audio';
 import { getAbility } from '../engine/data/abilities';
 import { getStatus } from '../engine/data/statuses';
-import { hexDistance, type Point } from '../engine/hex';
+import { COMBOS } from '../engine/combos';
+import { hexDistance, hexKey, type Hex } from '../engine/hex';
 import { getUnit } from '../engine/state';
 import { getEnemy } from '../engine/data/enemies';
-import type { CombatEvent, DamageSource, StatusId, VfxKind } from '../engine/types';
-import { toPixel } from '../ui/layout';
+import type { ComboId, CombatEvent, DamageSource, StatusId, VfxKind } from '../engine/types';
+import { hexToWorld } from '../ui/layout';
 import type { Fx, GameState, LogEntry, UnitView } from './gameStore';
 
 type Get = () => GameState;
@@ -35,9 +36,19 @@ function addFx(get: Get, set: Set, fx: FxInput, lifetime: number): void {
   window.setTimeout(() => set({ fx: get().fx.filter((f) => f.id !== id) }), lifetime);
 }
 
-function floatAt(get: Get, set: Set, at: Point, text: string, tone: Extract<Fx, { kind: 'float' }>['tone'], color?: string) {
-  const stacked = get().fx.filter((f) => f.kind === 'float' && Math.abs(f.at.x - at.x) < 1 && f.at.y <= at.y + 1 && f.at.y > at.y - 60).length;
-  addFx(get, set, { kind: 'float', at: { x: at.x, y: at.y - stacked * 15 }, text, tone, color }, 1150);
+/** Floating text over a unit's head. `liftPx` raises it on screen; floats on the same unit stack upward. */
+function floatAt(
+  get: Get,
+  set: Set,
+  unitId: string,
+  text: string,
+  tone: Extract<Fx, { kind: 'float' }>['tone'],
+  color?: string,
+  liftPx = 0,
+) {
+  if (!get().view[unitId]) return;
+  const stacked = get().fx.filter((f) => f.kind === 'float' && f.unitId === unitId).length;
+  addFx(get, set, { kind: 'float', unitId, lift: liftPx + stacked * 15, text, tone, color }, 1150);
 }
 
 function patchView(get: Get, set: Set, unitId: string, patch: (v: UnitView) => Partial<UnitView>): void {
@@ -47,9 +58,12 @@ function patchView(get: Get, set: Set, unitId: string, patch: (v: UnitView) => P
   set({ view: { ...view, [unitId]: { ...v, ...patch(v) } } });
 }
 
-function unitPoint(get: Get, unitId: string): Point | null {
-  const v = get().view[unitId];
-  return v ? toPixel(v.pos) : null;
+/** Direction from one hex to another on the floor plane (world x/z), normalised. */
+function floorDir(from: Hex, to: Hex): { x: number; z: number } {
+  const a = hexToWorld(from);
+  const b = hexToWorld(to);
+  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  return { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
 }
 
 const NUMBER_EVENTS = new Set<CombatEvent['type']>(['DAMAGE', 'HEAL', 'SHIELD', 'STATUS', 'RESOURCE', 'CLEANSE', 'SKIP']);
@@ -86,6 +100,20 @@ function delayFor(e: CombatEvent, next: CombatEvent | undefined): number {
     case 'TRAP_PLACED':
     case 'TRAP_TRIGGERED':
       return 220;
+    case 'AVOID':
+      return 300;
+    case 'REACTION':
+      return 260;
+    case 'EXPLODE':
+      return 420;
+    case 'COMBO':
+      return 260;
+    case 'TELEGRAPH':
+      return 700;
+    case 'TELEGRAPH_END':
+      return 120;
+    case 'OBJECTIVE':
+      return 500;
     default:
       return 0;
   }
@@ -119,6 +147,15 @@ const STATUS_SFX: Record<StatusId, Sfx> = {
   haste: 'buff',
   regen: 'buff',
   taunt: 'roar',
+  guard: 'buff',
+};
+
+const COMBO_SFX: Record<ComboId, Sfx> = {
+  shatter: 'heavy',
+  rupture: 'bleed',
+  detonate: 'fire',
+  extinguish: 'sizzle',
+  thaw: 'sizzle',
 };
 
 function soundFor(e: CombatEvent, get: Get): Sfx | null {
@@ -178,7 +215,17 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
     case 'TELEPORT':
       return 'blink';
     case 'SKIP':
-      return e.reason === 'Into the pit!' ? 'pit' : null;
+      return e.reason === 'Into the pit!' || e.reason === 'Into the abyss!' ? 'pit' : null;
+    case 'AVOID':
+      return e.reason === 'block' ? 'shield' : 'step';
+    case 'EXPLODE':
+      return 'fire';
+    case 'COMBO':
+      return COMBO_SFX[e.combo];
+    case 'TELEGRAPH':
+      return 'roar';
+    case 'OBJECTIVE':
+      return e.objective.status === 'done' ? 'levelup' : 'curse';
     default:
       return null;
   }
@@ -193,9 +240,12 @@ function pushLog(get: Get, set: Set, entry: Omit<LogEntry, 'id'>): void {
 const DAMAGE_SOURCE_TEXT: Record<DamageSource, string> = {
   attack: '',
   dot: ' over time',
-  hazard: ' from lava',
+  hazard: ' from the terrain',
   bump: ' from the impact',
   trap: ' from the trap',
+  explosion: ' from the blast',
+  thorns: ' from thorns',
+  fall: ' from the fall',
 };
 
 /** Chronicle lines for numeric events (the engine only logs actions, deaths and hazards). */
@@ -213,7 +263,10 @@ function logEvent(e: CombatEvent, get: Get, set: Set): void {
         e.amount > 0
           ? `${nameOf(e.unitId)} takes ${e.amount} damage${DAMAGE_SOURCE_TEXT[e.source]}${blocked}.`
           : `${nameOf(e.unitId)}'s shield absorbs ${e.absorbed}${DAMAGE_SOURCE_TEXT[e.source]}.`;
-      pushLog(get, set, { text, tone: e.source === 'hazard' || e.source === 'trap' ? 'hazard' : e.amount > 0 ? 'damage' : 'shield' });
+      pushLog(get, set, {
+        text,
+        tone: e.source === 'hazard' || e.source === 'trap' || e.source === 'explosion' ? 'hazard' : e.amount > 0 ? 'damage' : 'shield',
+      });
       break;
     }
     case 'HEAL':
@@ -259,98 +312,84 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       set({ banner: { text: `Round ${e.round}`, tone: 'room', tick: Date.now() } });
       break;
     case 'TURN':
-      set({ activeUnitId: e.unitId });
+      set({ activeUnitId: e.unitId, cameraCue: { tick: (get().cameraCue?.tick ?? 0) + 1, unitId: e.unitId } });
       break;
     case 'FACE':
       patchView(get, set, e.unitId, () => ({ facing: e.facing }));
       break;
     case 'ABILITY': {
       const caster = combat ? getUnit(combat, e.unitId) : undefined;
-      const at = unitPoint(get, e.unitId);
-      if (caster && caster.team === 'enemy' && at) floatAt(get, set, { x: at.x, y: at.y - 34 }, getAbility(e.abilityId).name, 'ability');
+      patchView(get, set, e.unitId, (v) => ({ castTick: v.castTick + 1 }));
+      // During enemy actions the follow camera looks at what's being hit.
+      if (caster?.team === 'enemy') set({ cameraCue: { tick: (get().cameraCue?.tick ?? 0) + 1, hex: e.target } });
+      if (caster && caster.team === 'enemy') floatAt(get, set, e.unitId, getAbility(e.abilityId).name, 'ability', undefined, 34);
       break;
     }
     case 'MOVE_STEP':
     case 'PUSH':
-      patchView(get, set, e.unitId, () => ({ pos: e.to }));
+      patchView(get, set, e.unitId, () => ({ pos: e.to, motion: e.type === 'PUSH' ? 'push' : 'walk' }));
       break;
     case 'TELEPORT': {
       const color = combat && getUnit(combat, e.unitId)?.team === 'hero' ? '#a78bfa' : '#d946ef';
-      addFx(get, set, { kind: 'poof', at: toPixel(e.from), color }, 650);
-      patchView(get, set, e.unitId, () => ({ pos: e.to }));
-      addFx(get, set, { kind: 'poof', at: toPixel(e.to), color }, 650);
+      addFx(get, set, { kind: 'poof', at: e.from, color }, 650);
+      patchView(get, set, e.unitId, () => ({ pos: e.to, motion: 'teleport' }));
+      addFx(get, set, { kind: 'poof', at: e.to, color }, 650);
       break;
     }
     case 'ATTACK': {
-      const a = toPixel(e.from);
-      const b = toPixel(e.to);
-      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      patchView(get, set, e.unitId, (v) => ({ lungeTick: v.lungeTick + 1, lunge: { x: ((b.x - a.x) / len) * 16, y: ((b.y - a.y) / len) * 16 } }));
+      const lunge = floorDir(e.from, e.to);
+      patchView(get, set, e.unitId, (v) => ({ lungeTick: v.lungeTick + 1, lunge }));
       break;
     }
     case 'PROJECTILE': {
       const duration = Math.round(Math.min(440, 150 + 50 * hexDistance(e.from, e.to)) / get().speed);
-      addFx(get, set, { kind: 'projectile', from: toPixel(e.from), to: toPixel(e.to), projectile: e.kind, duration }, duration + 40);
+      addFx(get, set, { kind: 'projectile', from: e.from, to: e.to, projectile: e.kind, duration }, duration + 40);
       break;
     }
     case 'AOE': {
-      const c = toPixel(e.center);
       e.hexes.forEach((h) => {
-        const p = toPixel(h);
-        const angle = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
-        addFx(
-          get,
-          set,
-          { kind: 'vfx', at: p, vfx: e.vfx, angle: Number.isFinite(angle) ? angle : 0, delay: (hexDistance(h, e.center) * 50) / get().speed },
-          900,
-        );
+        // Floor-plane angle (radians) pointing away from the blast centre; 0 for the centre itself.
+        const d = floorDir(e.center, h);
+        const angle = hexDistance(h, e.center) === 0 ? 0 : Math.atan2(d.z, d.x);
+        addFx(get, set, { kind: 'vfx', at: h, vfx: e.vfx, angle, delay: (hexDistance(h, e.center) * 50) / get().speed }, 900);
       });
       break;
     }
     case 'DAMAGE': {
       patchView(get, set, e.unitId, (v) => ({ hp: e.hp, shield: e.shield, hitTick: v.hitTick + 1 }));
-      const at = unitPoint(get, e.unitId);
-      if (at) {
-        if (e.backstab) floatAt(get, set, { x: at.x, y: at.y - 12 }, 'Backstab!', 'status', '#e879f9');
-        if (e.amount > 0 || e.absorbed === 0) floatAt(get, set, at, `-${e.amount}`, e.heavy ? 'heavy' : 'damage');
-        if (e.absorbed > 0) floatAt(get, set, at, `-${e.absorbed} shield`, 'shield');
-      }
+      if (e.backstab) floatAt(get, set, e.unitId, 'Backstab!', 'status', '#e879f9', 12);
+      if (e.amount > 0 || e.absorbed === 0) floatAt(get, set, e.unitId, `-${e.amount}`, e.heavy ? 'heavy' : 'damage');
+      if (e.absorbed > 0) floatAt(get, set, e.unitId, `-${e.absorbed} shield`, 'shield');
       if (e.heavy) set({ shakeTick: get().shakeTick + 1 });
       break;
     }
     case 'HEAL': {
       patchView(get, set, e.unitId, (v) => ({ hp: e.hp, healTick: v.healTick + 1 }));
-      const at = unitPoint(get, e.unitId);
-      if (at) floatAt(get, set, at, `+${e.amount}`, 'heal');
+      floatAt(get, set, e.unitId, `+${e.amount}`, 'heal');
       break;
     }
     case 'SHIELD': {
       patchView(get, set, e.unitId, () => ({ shield: e.shield }));
-      const at = unitPoint(get, e.unitId);
-      if (at) floatAt(get, set, at, `+${e.amount} shield`, 'shield');
+      floatAt(get, set, e.unitId, `+${e.amount} shield`, 'shield');
       break;
     }
     case 'STATUS': {
-      const at = unitPoint(get, e.unitId);
       const def = getStatus(e.status);
-      if (at) floatAt(get, set, at, def.name, 'status', def.color);
+      floatAt(get, set, e.unitId, def.name, 'status', def.color);
       break;
     }
     case 'CLEANSE': {
-      const at = unitPoint(get, e.unitId);
-      if (at) floatAt(get, set, at, 'Cleansed', 'heal');
+      floatAt(get, set, e.unitId, 'Cleansed', 'heal');
       break;
     }
     case 'RESOURCE': {
-      const at = unitPoint(get, e.unitId);
-      const text = [e.mp ? `+${e.mp} MP` : '', e.ap ? `+${e.ap} AP` : ''].filter(Boolean).join(' ');
-      if (at && text) floatAt(get, set, at, text, 'info');
+      const text = [e.mp ? `+${e.mp} MP` : '', e.ap ? `+${e.ap} AP` : '', e.mana ? `+${e.mana} Mana` : ''].filter(Boolean).join(' ');
+      if (text) floatAt(get, set, e.unitId, text, 'info');
       break;
     }
     case 'BUMP': {
-      const at = unitPoint(get, e.unitId);
-      const b = toPixel(e.at);
-      if (at) addFx(get, set, { kind: 'bump', at: { x: (at.x + b.x) / 2, y: (at.y + b.y) / 2 } }, 600);
+      const at = get().view[e.unitId]?.pos;
+      if (at) addFx(get, set, { kind: 'bump', at, toward: e.at }, 600);
       break;
     }
     case 'DEATH':
@@ -369,25 +408,69 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
             shield: 0,
             alive: true,
             dying: false,
+            motion: 'walk',
+            castTick: 0,
             lungeTick: 0,
-            lunge: { x: 0, y: 0 },
+            lunge: { x: 0, z: 1 },
             hitTick: 0,
             healTick: 0,
           },
         },
       });
-      addFx(get, set, { kind: 'poof', at: toPixel(e.unit.pos), color: '#22d3ee' }, 650);
+      addFx(get, set, { kind: 'poof', at: e.unit.pos, color: '#22d3ee' }, 650);
       break;
     }
     case 'TRAP_PLACED':
-      addFx(get, set, { kind: 'trap', at: toPixel(e.trap.pos) }, 700);
+      addFx(get, set, { kind: 'trap', at: e.trap.pos }, 700);
       break;
     case 'TRAP_TRIGGERED':
-      addFx(get, set, { kind: 'vfx', at: toPixel(e.at), vfx: 'slash', angle: 90, delay: 0 }, 800);
+      addFx(get, set, { kind: 'vfx', at: e.at, vfx: 'slash', angle: Math.PI / 2, delay: 0 }, 800);
       break;
     case 'SKIP': {
-      const at = unitPoint(get, e.unitId);
-      if (at) floatAt(get, set, { x: at.x, y: at.y - 10 }, e.reason, 'info');
+      floatAt(get, set, e.unitId, e.reason, 'info', undefined, 10);
+      break;
+    }
+    case 'AVOID': {
+      const text = e.reason === 'miss' ? 'Miss' : e.reason === 'dodge' ? 'Dodged!' : 'Blocked!';
+      const color = e.reason === 'miss' ? '#cbd5e1' : e.reason === 'dodge' ? '#fbbf24' : '#93c5fd';
+      floatAt(get, set, e.unitId, text, 'status', color, 10);
+      break;
+    }
+    case 'REACTION':
+      floatAt(get, set, e.unitId, 'Reaction!', 'ability', '#38bdf8', 34);
+      break;
+    case 'EXPLODE': {
+      e.hexes.forEach((h) => {
+        const d = floorDir(e.at, h);
+        const angle = hexDistance(h, e.at) === 0 ? 0 : Math.atan2(d.z, d.x);
+        addFx(get, set, { kind: 'vfx', at: h, vfx: 'fire', angle, delay: (hexDistance(h, e.at) * 60) / get().speed }, 900);
+      });
+      set({ shakeTick: get().shakeTick + 1 });
+      break;
+    }
+    case 'TERRAIN': {
+      // The board drew the barrel until now; let it go.
+      const k = hexKey(e.at);
+      set({ ghostBarrels: get().ghostBarrels.filter((g) => g !== k) });
+      break;
+    }
+    case 'COMBO': {
+      const c = COMBOS[e.combo];
+      floatAt(get, set, e.unitId, `${c.name}!`, 'status', c.color, 22);
+      break;
+    }
+    case 'TELEGRAPH': {
+      set({ telegraphs: [...get().telegraphs.filter((t) => t.id !== e.telegraph.id), e.telegraph] });
+      floatAt(get, set, e.telegraph.unitId, 'Winding up!', 'ability', '#f97316', 50);
+      set({ banner: { text: getAbility(e.telegraph.abilityId).name, sub: 'Get clear of the marked hexes — or interrupt it', tone: 'enemy', tick: Date.now() } });
+      break;
+    }
+    case 'TELEGRAPH_END':
+      set({ telegraphs: get().telegraphs.filter((t) => t.id !== e.id) });
+      break;
+    case 'OBJECTIVE': {
+      const done = e.objective.status === 'done';
+      set({ banner: { text: done ? 'Objective Complete' : 'Objective Failed', sub: done ? 'Bonus treasure awaits' : 'The phylactery bonus is lost', tone: done ? 'victory' : 'enemy', tick: Date.now() } });
       break;
     }
   }

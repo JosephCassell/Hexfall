@@ -1,0 +1,131 @@
+/**
+ * Everything the board highlights for the player, derived from combat + UI state.
+ * Pure derivation from the stores (no rendering), consumed by the 3D scene and its DOM label layer.
+ */
+
+import { useMemo } from 'react';
+import { heroMoveOptions, previewAbility, type AbilityPreview, type MoveOptions } from '../../engine/combat';
+import { getStatus } from '../../engine/data/statuses';
+import { hexEquals, hexesInRange, hexKey, hexLine, pathFromReach, type Hex } from '../../engine/hex';
+import { activeUnit, deployHexes, getUnit, inBoard, isPillar, unitAt } from '../../engine/state';
+import { threatZone, type ThreatZone } from '../../engine/threat';
+import { abilityAt, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
+import type { AbilityDef, AbilityInstance, CombatState, Unit } from '../../engine/types';
+import { useGame } from '../../store/gameStore';
+
+export function isSupportAbility(def: AbilityDef): boolean {
+  return !def.effects.some(
+    (e) => e.type === 'damage' || e.type === 'push' || (e.type === 'status' && getStatus(e.status).harmful) || e.type === 'trap',
+  );
+}
+
+export interface HoverIssue {
+  text: string;
+  /** The hex that blocks the sight line / path, if any. */
+  blocker: Hex | undefined;
+  /** Draw a crossed-out sight line from caster to hover hex. */
+  sight: boolean;
+}
+
+export interface BoardOverlays {
+  deploying: boolean;
+  turnUnit: Unit | undefined;
+  /** It's the selected hero's turn and nothing is animating. */
+  canInteract: boolean;
+  selected: Unit | undefined;
+  entry: { inst: AbilityInstance; def: AbilityDef } | null;
+  hoverKey: string | null;
+  moveOpts: MoveOptions | null;
+  movePath: Hex[] | null;
+  targetKeys: Set<string>;
+  blockedKeys: string[];
+  preview: AbilityPreview | null;
+  hoverIssue: HoverIssue | null;
+  focusEnemyId: string | null;
+  threat: ThreatZone | null;
+  deployZone: Hex[];
+  /** The selected ability only helps (heal/shield/buff): previews are green instead of red. */
+  support: boolean;
+}
+
+export function useBoardOverlays(combat: CombatState): BoardOverlays {
+  const selectedUnitId = useGame((s) => s.selectedUnitId);
+  const selectedAbility = useGame((s) => s.selectedAbility);
+  const hoverHex = useGame((s) => s.hoverHex);
+  const isAnimating = useGame((s) => s.isAnimating);
+  const inspectUnitId = useGame((s) => s.inspectUnitId);
+
+  const deploying = combat.phase === 'DEPLOY';
+  const turnUnit = activeUnit(combat);
+  const canInteract = !isAnimating && combat.phase === 'COMBAT' && !!turnUnit && turnUnit.team === 'hero' && turnUnit.id === selectedUnitId;
+  const selected = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
+  const entry = selected && selected.alive && selectedAbility !== null ? abilityAt(selected, selectedAbility) : null;
+  const hoverKey = hoverHex ? hexKey(hoverHex) : null;
+
+  const moveOpts = useMemo(
+    () => (canInteract && selected && selected.alive && !entry ? heroMoveOptions(combat, selected.id) : null),
+    [canInteract, combat, selected, entry],
+  );
+  const targetKeys = useMemo(
+    () => (canInteract && selected && entry ? new Set(validTargets(combat, selected, entry.def).map(hexKey)) : new Set<string>()),
+    [canInteract, combat, selected, entry],
+  );
+  const preview = useMemo(() => {
+    if (!canInteract || !selected || selectedAbility === null || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
+    return previewAbility(combat, selected.id, selectedAbility, hoverHex);
+  }, [canInteract, combat, selected, selectedAbility, hoverHex, hoverKey, targetKeys]);
+  /** In-range hexes the ability can't reach because of terrain (line of sight / blocked path). */
+  const blockedKeys = useMemo(() => {
+    if (!canInteract || !selected || !entry || entry.def.target === 'self') return [] as string[];
+    return hexesInRange(selected.pos, entry.def.range.max)
+      .filter((hx) => inBoard(combat, hx) && !isPillar(combat, hx) && !targetKeys.has(hexKey(hx)))
+      .filter((hx) => {
+        const why = geometryIssue(combat, selected.pos, entry.def, hx);
+        return why === 'No line of sight' || why === 'Path is blocked';
+      })
+      .map(hexKey);
+  }, [canInteract, combat, selected, entry, targetKeys]);
+  const hoverIssue = useMemo((): HoverIssue | null => {
+    if (!canInteract || !selected || !entry || !hoverHex || !hoverKey || !combat.tiles[hoverKey] || targetKeys.has(hoverKey)) return null;
+    if (hexEquals(hoverHex, selected.pos)) return null;
+    const why = targetIssue(combat, selected, entry.def, hoverHex);
+    // Far-away empty hexes are obviously out of range; only explain it when pointing at a unit.
+    if (!why || (why === 'Out of range' && !unitAt(combat, hoverHex))) return null;
+    const sight = why === 'No line of sight' || why === 'Path is blocked';
+    const blocker = sight
+      ? hexLine(selected.pos, hoverHex)
+          .slice(1, -1)
+          .find((hx) => isPillar(combat, hx) || (why === 'Path is blocked' && !!unitAt(combat, hx)))
+      : undefined;
+    return { text: why, blocker, sight };
+  }, [canInteract, combat, selected, entry, hoverHex, hoverKey, targetKeys]);
+  const movePath = moveOpts && hoverKey && moveOpts.destinations.has(hoverKey) ? pathFromReach(moveOpts.reach, hoverKey) : null;
+
+  const hoveredUnit = hoverHex ? unitAt(combat, hoverHex) : undefined;
+  const focusEnemyId = deploying ? null : hoveredUnit?.team === 'enemy' ? hoveredUnit.id : inspectUnitId;
+  const threat = useMemo(() => {
+    if (entry || isAnimating || combat.phase !== 'COMBAT' || !focusEnemyId) return null;
+    const u = getUnit(combat, focusEnemyId);
+    return u && u.alive && u.team === 'enemy' ? threatZone(combat, u.id) : null;
+  }, [entry, isAnimating, combat, focusEnemyId]);
+  const deployZone = useMemo(() => (deploying ? deployHexes(combat) : []), [deploying, combat]);
+
+  return {
+    deploying,
+    turnUnit,
+    canInteract,
+    selected,
+    entry,
+    hoverKey,
+    moveOpts,
+    movePath,
+    targetKeys,
+    blockedKeys,
+    preview,
+    hoverIssue,
+    focusEnemyId,
+    threat,
+    deployZone,
+    support: entry ? isSupportAbility(entry.def) : false,
+  };
+}

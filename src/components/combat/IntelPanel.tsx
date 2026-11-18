@@ -1,22 +1,26 @@
 import { useEffect, useRef } from 'react';
 import { getAbility } from '../../engine/data/abilities';
-import { BUMP_DAMAGE, LAVA_DAMAGE } from '../../engine/data/constants';
+import { BUMP_DAMAGE, LAVA_DAMAGE, RUBBLE_EXTRA_MP, SPIKE_DAMAGE } from '../../engine/data/constants';
+import { BARREL_TEXT } from '../../engine/combos';
 import { getEnemy } from '../../engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { ATTRIBUTE_INFO } from '../../engine/describe';
-import { hexKey } from '../../engine/hex';
+import { hexEquals, hexKey } from '../../engine/hex';
 import { getUnit, trapAt, unitAt } from '../../engine/state';
 import type { CombatState, LogTone, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { AbilityTooltipContent } from '../ui/AbilityTooltip';
 import { HpBar } from '../ui/Bars';
+import { ItemChip, StatGrid } from '../ui/ItemChip';
+import { heroStats } from '../../engine/stats';
 import { Portrait } from '../ui/Portrait';
 import { StatusBadge } from '../ui/StatusBadge';
 import { Tooltip } from '../ui/Tooltip';
 
 function UnitDetails({ unit }: { unit: Unit }) {
   const view = useGame((s) => s.view[unit.id]);
+  const runHero = useGame((s) => s.party.find((h) => h.id === unit.id));
   const heroClass = isHeroClassId(unit.defId) ? getHeroClass(unit.defId) : null;
   const description = heroClass ? heroClass.description : getEnemy(unit.defId).description;
   return (
@@ -32,12 +36,22 @@ function UnitDetails({ unit }: { unit: Unit }) {
       </div>
       <HpBar hp={view?.hp ?? unit.hp} maxHp={unit.maxHp} shield={view?.shield ?? unit.shield} />
       <p className="text-[11px] leading-snug text-slate-400">{description}</p>
+      {runHero && (
+        <div className="space-y-1.5">
+          <StatGrid stats={heroStats(runHero)} />
+          <div className="flex flex-wrap gap-1">
+            {runHero.items.map((it) => (
+              <ItemChip key={it.uid} item={it} />
+            ))}
+          </div>
+        </div>
+      )}
       {unit.team === 'enemy' && (
         <p className="text-[10px] leading-snug text-rose-300/80">
           Red hexes: where it can move (filled) and strike (outlined) on its next turn.
         </p>
       )}
-      {(unit.attributes.length > 0 || unit.stable || unit.team === 'hero') && (
+      {(unit.attributes.length > 0 || unit.stable || unit.team === 'hero' || unit.block.front > 0 || unit.immortal || unit.dormant) && (
         <div className="flex flex-wrap gap-1">
           {unit.team === 'hero' && (
             <span className="rounded border border-sky-400/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
@@ -51,6 +65,20 @@ function UnitDetails({ unit }: { unit: Unit }) {
               </span>
             </Tooltip>
           ))}
+          {unit.team === 'enemy' && (unit.block.front > 0 || unit.block.frontLeft > 0 || unit.block.frontRight > 0) && (
+            <Tooltip
+              content={<p className="text-[11px] text-slate-300">Chance to block attacks from the front / shield side / weapon side. Hit it from behind.</p>}
+              width="w-56"
+            >
+              <span className="rounded border border-sky-300/40 bg-sky-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                Block {unit.block.front}/{unit.block.frontLeft}/{unit.block.frontRight}%
+              </span>
+            </Tooltip>
+          )}
+          {unit.immortal && (
+            <span className="rounded border border-amber-300/50 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100">Immortal</span>
+          )}
+          {unit.dormant && <span className="rounded border border-sky-300/50 bg-sky-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-100">Dormant</span>}
           {unit.stable && (
             <Tooltip content={<p className="text-[11px] text-slate-300">Immune to push and pull.</p>} width="w-56">
               <span className="rounded border border-slate-400/40 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">Stable</span>
@@ -83,6 +111,7 @@ function UnitDetails({ unit }: { unit: Unit }) {
 function HoverInfo({ combat }: { combat: CombatState }) {
   const hoverHex = useGame((s) => s.hoverHex);
   const inspectUnitId = useGame((s) => s.inspectUnitId);
+  const telegraphs = useGame((s) => s.telegraphs);
   const hovered = hoverHex ? unitAt(combat, hoverHex) : undefined;
   const found = hovered ?? (inspectUnitId ? getUnit(combat, inspectUnitId) : undefined);
   // Enemies are hidden during deployment.
@@ -91,10 +120,38 @@ function HoverInfo({ combat }: { combat: CombatState }) {
   if (combat.phase === 'DEPLOY' && hoverHex && hoverHex.r >= combat.radius - 1)
     return <p className="text-[11px] text-violet-200"><b>Deployment zone</b> — select a hero, then click here to place them.</p>;
   const tile = hoverHex ? combat.tiles[hexKey(hoverHex)] : undefined;
+  const windup = hoverHex ? telegraphs.find((t) => t.hexes.some((h) => hexEquals(h, hoverHex))) : undefined;
+  if (windup) {
+    const caster = getUnit(combat, windup.unitId);
+    return (
+      <p className="text-[11px] text-orange-200">
+        <b>{getAbility(windup.abilityId).name}</b> lands here at the start of {caster?.name ?? 'the boss'}’s next turn. Get clear — or interrupt it:
+        knock it off its hex, or deal {windup.breakHp} more damage to it.
+      </p>
+    );
+  }
   if (tile?.terrain === 'lava')
     return (
       <p className="text-[11px] text-orange-200">
         <b>Lava</b> — any unit entering takes {LAVA_DAMAGE} damage and Burns. Enemies avoid it… unless you push them in.
+      </p>
+    );
+  if (tile?.terrain === 'rubble')
+    return (
+      <p className="text-[11px] text-stone-300">
+        <b>Rubble</b> — slow going: entering costs {1 + RUBBLE_EXTRA_MP} MP instead of 1 (flyers glide over).
+      </p>
+    );
+  if (tile?.terrain === 'spikes')
+    return (
+      <p className="text-[11px] text-slate-200">
+        <b>Spikes</b> — any unit stepping or pushed onto it takes {SPIKE_DAMAGE} damage. Enemies avoid it (except the mindless).
+      </p>
+    );
+  if (tile?.terrain === 'barrel')
+    return (
+      <p className="text-[11px] text-amber-200">
+        <b>Oil barrel</b> — {BARREL_TEXT}
       </p>
     );
   if (tile?.terrain === 'pit')

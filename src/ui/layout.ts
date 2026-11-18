@@ -1,17 +1,7 @@
-import { axialToPixel, HEX_DIRECTIONS, type Hex, type Point } from '../engine/hex';
-import type { ProjectileKind, VfxKind } from '../engine/types';
+/** Shared visual constants and the single hex → 3D-world mapping used by the board. */
 
-export const HEX_SIZE = 44;
-
-export function toPixel(h: Hex): Point {
-  return axialToPixel(h, HEX_SIZE);
-}
-
-/** Screen angle in degrees (0 = east, clockwise because SVG y points down) of a facing direction. */
-export function facingAngle(dir: number): number {
-  const p = axialToPixel(HEX_DIRECTIONS[((dir % 6) + 6) % 6], 1);
-  return (Math.atan2(p.y, p.x) * 180) / Math.PI;
-}
+import { axialToPixel, HEX_DIRECTIONS, type Hex } from '../engine/hex';
+import type { ProjectileKind, Terrain, VfxKind } from '../engine/types';
 
 export const VFX_COLORS: Record<VfxKind, string> = {
   slash: '#f8fafc',
@@ -41,3 +31,45 @@ export const PROJECTILE_COLORS: Record<ProjectileKind, string> = {
   bone: '#e7e5e4',
   hook: '#94a3b8',
 };
+
+// ------------------------------------------------------------------ 3D world mapping
+// The 3D board lives on a y-up plane: engine (q, r) -> axialToPixel(h, 1) -> world (x, z).
+// One world unit is one hex circumradius. These helpers are the only hex -> world mapping.
+
+/** World units per hex circumradius. */
+export const TILE = 1;
+
+export interface WorldXZ {
+  x: number;
+  z: number;
+}
+
+export function hexToWorld(h: Hex): WorldXZ {
+  const p = axialToPixel(h, TILE);
+  return { x: p.x, z: p.y };
+}
+
+/** Rotation about +y (radians) that turns a model's local +z toward facing direction `dir` (0–5). */
+export function facingYaw(dir: number): number {
+  const p = axialToPixel(HEX_DIRECTIONS[((dir % 6) + 6) % 6], 1);
+  return Math.atan2(p.x, p.y);
+}
+
+/** Small deterministic per-hex value in [0, 1) for visual variety (never gameplay). */
+export function hexNoise(h: Hex): number {
+  let n = Math.imul(h.q | 0, 374761393) ^ Math.imul(h.r | 0, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Height of the walkable top of a floor tile. */
+export const FLOOR_Y = 0;
+/** Lava sits recessed below the floor; overlays and units rest at this height on it. */
+export const LAVA_Y = -0.12;
+
+/** World y of a tile's top surface, where units stand and overlay decals are drawn. Pits use their rim. */
+export function tileTopY(terrain: Terrain, h: Hex): number {
+  if (terrain === 'lava') return LAVA_Y;
+  if (terrain === 'pit') return FLOOR_Y;
+  return FLOOR_Y + hexNoise(h) * 0.07;
+}

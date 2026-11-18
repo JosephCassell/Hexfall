@@ -1,3 +1,4 @@
+import { STAT_INFO } from '../../engine/data/items';
 import { getAbility } from '../../engine/data/abilities';
 import { MAX_ABILITY_LEVEL } from '../../engine/data/constants';
 import { cooldownLabel, describeAbility } from '../../engine/describe';
@@ -85,6 +86,14 @@ export function AbilityTooltipContent({ abilityId, level = 1, compareLevel }: { 
         )}
         <span className="text-slate-500">Cooldown</span>
         <span className="text-right text-slate-200">{cooldownLabel(d.cooldown)}</span>
+        {def.scaling && def.owner !== 'enemy' && def.effects.some((e) => e.type === 'damage') && (
+          <>
+            <span className="text-slate-500">Scales with</span>
+            <span className="text-right font-semibold" style={{ color: STAT_INFO[def.scaling].color }}>
+              {STAT_INFO[def.scaling].name}
+            </span>
+          </>
+        )}
       </div>
       <ul className="space-y-1">
         {d.effects.map((e, i) => (

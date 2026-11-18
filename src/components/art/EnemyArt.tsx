@@ -159,6 +159,98 @@ function Lich() {
   );
 }
 
+function Zombie() {
+  return (
+    <g>
+      <path d="M-9 21 L-7 8 M7 21 L6 8" stroke="#2f3340" strokeWidth="4" strokeLinecap="round" />
+      <path d="M-10 9 Q-11 -2 0 -3 Q11 -2 9 9 Z" fill="#5b4a3a" stroke="#1c1917" strokeWidth="1" />
+      <path d="M-9 -1 L-19 -4 M9 -1 L19 -5" stroke="#78a85a" strokeWidth="3" strokeLinecap="round" />
+      <g transform="rotate(-18 0 -11)">
+        <ellipse cx="0" cy="-11" rx="8" ry="8.5" fill="#78a85a" stroke="#1a2e05" strokeWidth="1" />
+        <circle cx="-3" cy="-12" r="1.6" fill="#d9f99d" />
+        <circle cx="3" cy="-12" r="1.6" fill="#d9f99d" />
+        <path d="M-3 -6 Q0 -3 3 -6" stroke="#1a2e05" strokeWidth="1.2" fill="#3b0a0a" />
+      </g>
+    </g>
+  );
+}
+
+function Vampire() {
+  return (
+    <g>
+      <path d="M-16 22 L-11 -4 L0 -1 L11 -4 L16 22 Z" fill="#0f0b12" stroke="#be123c" strokeWidth="1.2" />
+      <path d="M-4 -1 L0 20 L4 -1 Z" fill="#be123c" opacity="0.7" />
+      <path d="M-11 -4 L-15 -16 L-6 -6 M11 -4 L15 -16 L6 -6" fill="#7f1d1d" stroke="#be123c" strokeWidth="0.8" />
+      <ellipse cx="0" cy="-11" rx="6.5" ry="8" fill="#e7e1ea" stroke="#3f3a46" strokeWidth="0.8" />
+      <path d="M-6.5 -13 Q0 -22 6.5 -13 L0 -15 Z" fill="#111014" />
+      <circle cx="-2.6" cy="-11" r="1.3" fill="#be123c" />
+      <circle cx="2.6" cy="-11" r="1.3" fill="#be123c" />
+      <path d="M-1.6 -6 L-1 -4 M1.6 -6 L1 -4" stroke="#fff" strokeWidth="0.9" />
+    </g>
+  );
+}
+
+function Bloater() {
+  return (
+    <g>
+      <path d="M-9 21 V15 M9 21 V15" stroke="#4d4a1c" strokeWidth="4" strokeLinecap="round" />
+      <ellipse cx="0" cy="5" rx="16" ry="14" fill="#a3a635" stroke="#3f3f12" strokeWidth="1.2" />
+      <circle cx="-6" cy="3" r="2.2" fill="#fb923c" />
+      <circle cx="5" cy="8" r="2.6" fill="#fb923c" />
+      <circle cx="8" cy="-1" r="1.6" fill="#fdba74" />
+      <circle cx="-3" cy="11" r="1.5" fill="#fdba74" />
+      <path d="M-11 0 Q-4 4 2 -2" stroke="#ea580c" strokeWidth="0.9" fill="none" />
+      <ellipse cx="0" cy="-12" rx="6" ry="5.5" fill="#a3a635" stroke="#3f3f12" strokeWidth="1" />
+      <circle cx="-2.2" cy="-12.5" r="1.2" fill="#fde047" />
+      <circle cx="2.2" cy="-12.5" r="1.2" fill="#fde047" />
+    </g>
+  );
+}
+
+function Shieldbearer() {
+  return (
+    <g>
+      <path d="M-8 21 L-6 10 M8 21 L6 10" stroke="#cbd5e1" strokeWidth="2" strokeLinecap="round" />
+      <Ribs y={1} w={7} />
+      <path d="M13 -10 L19 -14" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" />
+      <Skull y={-12} s={0.8} eye="#f87171" />
+      <path d="M-9 -14 Q0 -24 9 -14" fill="#5b616e" stroke="#1f2937" strokeWidth="1" />
+      <path d="M-20 -6 H-4 V14 Q-12 22 -20 14 Z" fill="#5b616e" stroke="#1f2937" strokeWidth="1.2" />
+      <path d="M-17 -3 H-7 V12 Q-12 17 -17 12 Z" fill="#7c4a2d" />
+      <circle cx="-12" cy="4" r="2" fill="#9ca3af" />
+    </g>
+  );
+}
+
+function Acolyte() {
+  return (
+    <g>
+      <path d="M-14 22 Q-11 2 0 -6 Q11 2 14 22 Z" fill="#1e2b2e" stroke="#5eead4" strokeWidth="1" />
+      <path d="M0 -4 V20" stroke="#5eead4" strokeWidth="1.6" />
+      <path d="M-10 -9 Q-10 -22 0 -22 Q10 -22 10 -9 Q8 -2 0 -1 Q-8 -2 -10 -9 Z" fill="#1e2b2e" stroke="#0f1719" strokeWidth="1" />
+      <ellipse cx="0" cy="-10" rx="5" ry="5.5" fill="#cbd5e1" />
+      <circle cx="-2" cy="-10.5" r="1.1" fill="#14b8a6" />
+      <circle cx="2" cy="-10.5" r="1.1" fill="#14b8a6" />
+      <path d="M16 -16 V22" stroke="#7c5a3a" strokeWidth="1.8" />
+      <circle cx="16" cy="-12" r="3" fill="#5eead4" opacity="0.9" />
+    </g>
+  );
+}
+
+function Phylactery() {
+  return (
+    <g>
+      <path d="M-12 22 L-9 12 H9 L12 22 Z" fill="#3b3f4c" stroke="#1f2229" strokeWidth="1" />
+      <path d="M-7 12 Q-10 -2 -5 -8 H5 Q10 -2 7 12 Z" fill="#a7f3d0" fillOpacity="0.35" stroke="#b08d3a" strokeWidth="1.2" />
+      <path d="M0 -4 L4 2 L0 8 L-4 2 Z" fill="#34d399" />
+      <rect x="-5" y="-12" width="10" height="4" rx="1" fill="#b08d3a" />
+      <circle cx="0" cy="-14" r="1.8" fill="#b08d3a" />
+      <rect x="-19" y="-2" width="4" height="7" rx="1" fill="#3b3f4c" stroke="#34d399" strokeWidth="0.8" />
+      <rect x="15" y="-2" width="4" height="7" rx="1" fill="#3b3f4c" stroke="#34d399" strokeWidth="0.8" />
+    </g>
+  );
+}
+
 export function EnemyArt({ defId }: { defId: string }) {
   switch (defId) {
     case 'thrall':
@@ -175,6 +267,18 @@ export function EnemyArt({ defId }: { defId: string }) {
       return <HexCaster />;
     case 'necromancer':
       return <Necromancer />;
+    case 'zombie':
+      return <Zombie />;
+    case 'vampire':
+      return <Vampire />;
+    case 'bloater':
+      return <Bloater />;
+    case 'shieldbearer':
+      return <Shieldbearer />;
+    case 'acolyte':
+      return <Acolyte />;
+    case 'phylactery':
+      return <Phylactery />;
     case 'colossus':
       return <Colossus />;
     case 'lich':

@@ -9,7 +9,7 @@ import {
 } from './hex';
 import { getAbility } from './data/abilities';
 import { getStatus } from './data/statuses';
-import { areFoes, inBoard, isLava, isPillar, isPit, livingUnits, statusFlags, unitAt } from './state';
+import { areFoes, inBoard, isBarrel, isHazard, isObstacle, isPillar, isPit, livingUnits, statusFlags, unitAt } from './state';
 import type { AbilityDef, AbilityInstance, CombatState, Effect, Unit } from './types';
 
 export function scaledAmount(amount: number, perLevel: number | undefined, level: number): number {
@@ -43,7 +43,7 @@ export function canCast(unit: Unit, index: number): CastCheck {
 function pathIsClear(state: CombatState, from: Hex, to: Hex): boolean {
   return hexLine(from, to)
     .slice(1, -1)
-    .every((h) => inBoard(state, h) && !isPillar(state, h) && !isLava(state, h) && !isPit(state, h) && !unitAt(state, h));
+    .every((h) => inBoard(state, h) && !isObstacle(state, h) && !isHazard(state, h) && !isPit(state, h) && !unitAt(state, h));
 }
 
 /**
@@ -86,6 +86,7 @@ export function targetIssue(state: CombatState, caster: Unit, def: AbilityDef, t
       return null;
     case 'emptyTile':
       if (occupant) return 'Occupied';
+      if (isBarrel(state, target)) return 'Blocked by a barrel';
       return isPit(state, target) ? 'Over a pit' : null;
   }
 }

@@ -235,14 +235,15 @@ export interface ReachNode {
 }
 
 /**
- * Dijkstra flood fill limited to `maxSteps`. Every step costs 1 MP; hazardous
- * hexes add a tiny tie-break weight so equal-length safe routes are preferred.
+ * Dijkstra flood fill limited to `maxSteps` MP. Every step costs 1 MP unless `stepCost` says otherwise
+ * (`steps` is the MP spent); hazardous hexes add a tiny tie-break weight so equal-cost safe routes are preferred.
  */
 export function reachableHexes(
   start: Hex,
   maxSteps: number,
   canEnter: (h: Hex) => boolean,
   isHazard?: (h: Hex) => boolean,
+  stepCost?: (h: Hex) => number,
 ): Map<string, ReachNode> {
   const startKey = hexKey(start);
   const nodes = new Map<string, ReachNode>([[startKey, { hex: start, steps: 0, prev: null, weight: 0 }]]);
@@ -263,10 +264,12 @@ export function reachableHexes(
     for (const n of hexNeighbors(cur.hex)) {
       const nk = hexKey(n);
       if (done.has(nk) || !canEnter(n)) continue;
-      const weight = cur.weight + 1 + (isHazard && isHazard(n) ? 0.01 : 0);
+      const cost = stepCost ? stepCost(n) : 1;
+      if (cur.steps + cost > maxSteps) continue;
+      const weight = cur.weight + cost + (isHazard && isHazard(n) ? 0.01 : 0);
       const existing = nodes.get(nk);
       if (!existing || weight < existing.weight) {
-        nodes.set(nk, { hex: n, steps: cur.steps + 1, prev: key, weight });
+        nodes.set(nk, { hex: n, steps: cur.steps + cost, prev: key, weight });
         open.push(nk);
       }
     }

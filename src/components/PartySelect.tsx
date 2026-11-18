@@ -7,6 +7,8 @@ import { AbilityIcon } from './art/AbilityIcon';
 import { HeroArt } from './art/HeroArt';
 import { AbilityTooltipContent } from './ui/AbilityTooltip';
 import { Portrait } from './ui/Portrait';
+import { ItemDefChip } from './ui/ItemChip';
+import { STARTING_ITEMS } from '../engine/data/items';
 import { Tooltip } from './ui/Tooltip';
 import { FINAL_ROOM } from '../engine/data/constants';
 import { loadRun, type SavedRun } from '../store/persist';
@@ -82,6 +84,12 @@ function ClassCard({ id, picked, order, onToggle, disabled }: { id: HeroClassId;
             </Tooltip>
           ))}
         </div>
+        <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest text-slate-500">Starting gear</div>
+        <div className="flex flex-wrap gap-1.5">
+          {STARTING_ITEMS[id].map((itemId) => (
+            <ItemDefChip key={itemId} defId={itemId} />
+          ))}
+        </div>
         <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest text-slate-500">Unlockable</div>
         <div className="flex flex-wrap gap-1">
           {cls.pool.map((a) => (
@@ -113,7 +121,7 @@ function ContinueRun({ run, onContinue, onDiscard }: { run: SavedRun; onContinue
         <div className="panel-title">Run in progress</div>
         <div className="text-sm text-slate-200">
           Room {run.room} / {FINAL_ROOM}
-          {run.screen === 'draft' ? ' · drafting' : ''} · {alive}/{run.party.length} standing
+          {run.screen === 'draft' ? ' · drafting' : run.screen === 'path' ? ' · choosing a path' : run.screen === 'encounter' ? ' · encounter' : ''} · {alive}/{run.party.length} standing
         </div>
         <div className="text-[10px] text-slate-500">Saved {when}</div>
       </div>
@@ -139,6 +147,7 @@ export function PartySelect() {
   const startRun = useGame((s) => s.startRun);
   const continueRun = useGame((s) => s.continueRun);
   const discardRun = useGame((s) => s.discardRun);
+  const openDev = useGame((s) => s.openDev);
   const toggle = (id: HeroClassId) =>
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < PARTY_SIZE ? [...p, id] : p));
 
@@ -204,6 +213,9 @@ export function PartySelect() {
         {saved && picked.length === PARTY_SIZE && (
           <p className="text-[11px] text-amber-300/80">Descending starts a new run and replaces your saved one.</p>
         )}
+        <button type="button" onClick={openDev} className="text-[11px] text-emerald-300/70 underline decoration-dotted hover:text-emerald-200">
+          Dev Room (sandbox)
+        </button>
         <p className="text-[11px] text-slate-500">
           {picked.length < PARTY_SIZE ? `Choose ${PARTY_SIZE - picked.length} more hero${PARTY_SIZE - picked.length === 1 ? '' : 'es'}.` : 'Your party is ready.'}
         </p>

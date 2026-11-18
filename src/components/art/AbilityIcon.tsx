@@ -214,6 +214,27 @@ const ICONS: Record<IconId, ReactNode> = {
       <path d="M12 12.5V20M8.5 20h7" />
     </>
   ),
+  staff: (
+    <>
+      <path d="M6 21 15.5 8.5" />
+      <circle cx="17.5" cy="6" r="3" />
+      <path d="M17.5 1.5v1.5M22 6h-1.5M20.7 2.8l-1 1" />
+    </>
+  ),
+  mace: (
+    <>
+      <path d="M4 20 12 12" />
+      <path d="M15 5.5a3.5 3.5 0 1 1 3.5 3.5" />
+      <path d="M14.5 9.5a3.5 3.5 0 1 0 0-.1Z" />
+      <path d="M17 3l1-1.5M21 7l1.5-1M13 12.5l-1 1.5" />
+    </>
+  ),
+  gem: (
+    <>
+      <path d="M7 3h10l4 6-9 12L3 9Z" />
+      <path d="M3 9h18M9.5 3 8 9l4 12 4-12-1.5-6" />
+    </>
+  ),
 };
 
 interface Props {
@@ -239,22 +260,5 @@ export function AbilityIcon({ icon, size = 24, className, strokeWidth = 1.7 }: P
     >
       {ICONS[icon]}
     </svg>
-  );
-}
-
-/** Same glyphs for use inside an existing SVG (board overlays). */
-export function IconGlyph({ icon, size = 12, color = 'currentColor' }: { icon: IconId; size?: number; color?: string }) {
-  const s = size / 24;
-  return (
-    <g
-      transform={`translate(${-size / 2} ${-size / 2}) scale(${s})`}
-      fill="none"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {ICONS[icon]}
-    </g>
   );
 }

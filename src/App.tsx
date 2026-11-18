@@ -3,9 +3,12 @@ import { playSfx, startMusic, toggleMusic, unlockAudio } from './audio/audio';
 import { ArtDefs } from './components/art/HeroArt';
 import { AudioControls } from './components/ui/AudioControls';
 import { CombatScreen } from './components/combat/CombatScreen';
+import { DevRoom } from './components/DevRoom';
 import { DraftModal } from './components/DraftModal';
+import { EncounterScreen } from './components/EncounterScreen';
 import { EndScreen } from './components/EndScreen';
 import { PartySelect } from './components/PartySelect';
+import { PathScreen } from './components/PathScreen';
 import { useGame } from './store/gameStore';
 
 export default function App() {
@@ -41,8 +44,11 @@ export default function App() {
       </svg>
       {screen !== 'combat' && <AudioControls className="fixed right-4 top-4 z-50" />}
       {screen === 'select' && <PartySelect />}
+      {screen === 'dev' && <DevRoom />}
       {screen === 'combat' && <CombatScreen />}
       {screen === 'draft' && <DraftModal />}
+      {screen === 'path' && <PathScreen />}
+      {screen === 'encounter' && <EncounterScreen />}
       {screen === 'victory' && <EndScreen victory />}
       {screen === 'defeat' && <EndScreen victory={false} />}
     </div>

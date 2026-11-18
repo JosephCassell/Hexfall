@@ -57,6 +57,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     mp: 5,
     ap: 2,
     initiative: 8,
+    dodge: 20,
     starting: ['r_backstab', 'r_shadowstep'],
     pool: ['r_serrated_blade', 'r_fan_of_knives', 'r_throwing_dagger', 'r_smoke_bomb', 'r_eviscerate', 'r_adrenaline'],
     names: ['Vex', 'Nyx', 'Kestrel', 'Sable'],

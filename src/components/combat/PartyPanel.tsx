@@ -89,15 +89,16 @@ export function PartyPanel() {
         {combat.phase === 'DEPLOY' ? (
           <div>
             <b className="text-slate-400">Click</b> a hero, then a violet hex to place them · <b className="text-slate-400">Tab</b> next hero ·{' '}
-            <b className="text-slate-400">E</b> start battle
+            <b className="text-slate-400">Enter</b> start battle
           </div>
         ) : (
           <>
             <div>
-              Move (1 AP) on cyan hexes · <b className="text-slate-400">Z</b> undo move · <b className="text-slate-400">1–4</b> abilities
+              Move (1 AP) on cyan hexes · <b className="text-slate-400">Z</b> undo move/miss · <b className="text-slate-400">1–4</b> abilities
             </div>
             <div>
-              <b className="text-slate-400">Tab</b> switch hero (shared turn) · <b className="text-slate-400">Esc</b> cancel · <b className="text-slate-400">E</b> end turn
+              <b className="text-slate-400">Tab</b> switch hero (shared turn) · <b className="text-slate-400">Esc</b> cancel · <b className="text-slate-400">G</b> guard ·{' '}
+              <b className="text-slate-400">Enter</b> end turn
             </div>
           </>
         )}

@@ -18,8 +18,8 @@ import { getAbility } from './data/abilities';
 import { getEnemy } from './data/enemies';
 import { MAX_ENEMIES_ON_BOARD } from './data/constants';
 import { getStatus } from './data/statuses';
-import { computeDamage, damageBase, recipients } from './formulas';
-import { canEnterHex, canStopAt, cloneCombat, getUnit, isLava, livingUnits, statusFlags, unitAt } from './state';
+import { computeDamage, damageBase, hitChance, recipients } from './formulas';
+import { canEnterHex, canStopAt, cloneCombat, getUnit, hasAttr, isLava, livingUnits, moveCost, statusFlags, unitAt } from './state';
 import { affectedHexes, scaledAmount, validTargets } from './targeting';
 import type { AbilityDef, CombatState, Unit } from './types';
 
@@ -60,18 +60,22 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
   const inArea = unitsIn(state, affected);
   let value = 0;
   let hitsFoe = false;
+  /** Support units (heal / ward) are worth casting even without a foe in the area. */
+  let helps = false;
   for (const effect of def.effects) {
     const recips = recipients(effect, caster, inArea, def);
     switch (effect.type) {
       case 'damage':
         for (const u of recips) {
-          const dmg = computeDamage(caster, u, damageBase(state, effect, level, caster, u), 'attack');
+          const dmg = computeDamage(caster, u, damageBase(state, effect, level, caster, u, def), 'attack');
+          // Expected value: scaled by the odds of missing, being dodged or blocked.
+          const chance = hitChance(def, caster.pos, u).chance;
           if (u.team !== caster.team) {
             const effective = Math.min(dmg, u.hp + u.shield);
-            value += effective + (dmg >= u.hp + u.shield ? 10 : 0) + (u.hp < u.maxHp * 0.4 ? 1 : 0);
+            value += (effective + (dmg >= u.hp + u.shield ? 10 : 0)) * chance + (u.hp < u.maxHp * 0.4 ? 1 : 0);
             hitsFoe = true;
           } else {
-            value -= dmg * 1.5;
+            value -= dmg * chance * 1.5;
           }
         }
         break;
@@ -82,15 +86,24 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
         const harmful = getStatus(effect.status).harmful;
         for (const u of recips) {
           if (harmful && u.team !== caster.team) value += 2 + effect.duration;
-          if (!harmful && u.team === caster.team) value += 2;
+          // Buffs are worth more on fighters than on structures or the caster itself.
+          if (!harmful && u.team === caster.team && !hasAttr(u, 'object')) value += u.id === caster.id ? 1 : 2;
         }
         break;
       }
       case 'heal':
-        for (const u of recips) value += Math.min(scaledAmount(effect.amount, effect.perLevel, level), u.maxHp - u.hp) * 0.6;
+        for (const u of recips) {
+          const gain = Math.min(scaledAmount(effect.amount, effect.perLevel, level), u.maxHp - u.hp) * 0.6;
+          value += gain;
+          if (gain > 0 && effect.affects !== 'caster') helps = true;
+        }
         break;
       case 'shield':
-        value += recips.length * effect.amount * 0.4;
+        for (const u of recips) {
+          if (hasAttr(u, 'object')) continue;
+          value += effect.amount * 0.4;
+          helps = true;
+        }
         break;
       case 'summon': {
         if (isLava(state, target)) return -1;
@@ -103,7 +116,9 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
         break;
     }
   }
-  return hitsFoe ? value : 0;
+  // A wind-up can be dodged or interrupted: worth a bit less than a sure hit.
+  if (def.telegraph) value *= 0.75;
+  return hitsFoe || helps ? value : 0;
 }
 
 function positionalScore(caster: Unit, dest: Hex, heroes: Unit[]): number {
@@ -122,12 +137,23 @@ function resolveConstraint(state: CombatState, enemy: Unit): Constraint {
   return { kind: 'none' };
 }
 
-function nearestHero(state: CombatState, enemy: Unit): Unit | undefined {
-  const heroes = livingUnits(state, 'hero');
+/** Pathing step cost for an enemy (rubble is slow). */
+const stepCostFor = (state: CombatState, enemy: Unit) => (h: Hex) => moveCost(state, h, enemy);
+
+/** Whom a unit walks toward when it has nothing to do: the nearest hero, or for healers the nearest friend. */
+function chaseTarget(state: CombatState, enemy: Unit): Unit | undefined {
+  if (getEnemy(enemy.defId).ai === 'support' && !enemy.abilities.some((a) => getAbility(a.id).effects.some((e) => e.type === 'damage'))) {
+    const friends = livingUnits(state, 'enemy').filter((u) => u.id !== enemy.id && !hasAttr(u, 'object'));
+    if (friends.length > 0) return nearestOf(state, enemy, friends);
+  }
+  return nearestOf(state, enemy, livingUnits(state, 'hero'));
+}
+
+function nearestOf(state: CombatState, enemy: Unit, units: Unit[]): Unit | undefined {
   let best: Unit | undefined;
   let bestLen = Infinity;
-  for (const h of heroes) {
-    const path = aStar(enemy.pos, h.pos, (x) => canEnterHex(state, x, enemy, false), { stopAdjacent: true });
+  for (const h of units) {
+    const path = aStar(enemy.pos, h.pos, (x) => canEnterHex(state, x, enemy, false), { stopAdjacent: true, stepCost: stepCostFor(state, enemy) });
     const len = path ? path.length : 100 + hexDistance(enemy.pos, h.pos);
     if (len < bestLen || (len === bestLen && best && h.hp < best.hp)) {
       best = h;
@@ -140,7 +166,10 @@ function nearestHero(state: CombatState, enemy: Unit): Unit | undefined {
 /** Best reachable stopping hex on the way toward `target`. */
 function advanceDestination(state: CombatState, enemy: Unit, target: Unit, dests: Map<string, ReachNode>): string {
   const startKey = hexKey(enemy.pos);
-  const path = aStar(enemy.pos, target.pos, (x) => canEnterHex(state, x, enemy, false), { stopAdjacent: true });
+  const path = aStar(enemy.pos, target.pos, (x) => canEnterHex(state, x, enemy, false), {
+    stopAdjacent: true,
+    stepCost: stepCostFor(state, enemy),
+  });
   if (path) {
     for (let i = path.length - 1; i >= 0; i--) {
       const k = hexKey(path[i]);
@@ -172,7 +201,7 @@ export function planTurn(state: CombatState, enemyId: string, opts: { stay?: boo
   const originKey = hexKey(origin);
   const reach: Map<string, ReachNode> = flags.preventsMove || opts.stay
     ? new Map([[originKey, { hex: origin, steps: 0, prev: null, weight: 0 }]])
-    : reachableHexes(origin, enemy.mp, (h) => canEnterHex(s, h, enemy, false));
+    : reachableHexes(origin, enemy.mp, (h) => canEnterHex(s, h, enemy, false), undefined, stepCostFor(s, enemy));
   const dests = new Map<string, ReachNode>();
   for (const [k, node] of reach) {
     if (k === originKey || canStopAt(s, node.hex, enemy.id)) dests.set(k, node);
@@ -210,7 +239,7 @@ export function planTurn(state: CombatState, enemyId: string, opts: { stay?: boo
 
   // No attack available: advance toward the taunter or the nearest hero.
   const lockedTarget = constraint.kind === 'unit' ? getUnit(s, constraint.unitId) : undefined;
-  const chase = lockedTarget ?? nearestHero(s, enemy);
+  const chase = lockedTarget ?? chaseTarget(s, enemy);
   if (!chase || flags.preventsMove || opts.stay) return emptyPlan(flags.preventsAction ? 'stunned' : 'idle');
   const destKey = advanceDestination(s, enemy, chase, dests);
   return { kind: 'move', path: pathFromReach(reach, destKey) };

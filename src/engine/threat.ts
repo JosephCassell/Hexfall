@@ -3,7 +3,7 @@
 import { hexesInRange, hexKey, reachableHexes } from './hex';
 import { getAbility } from './data/abilities';
 import { getStatus } from './data/statuses';
-import { canEnterHex, canStopAt, getUnit, inBoard, isPillar, statusFlags } from './state';
+import { canEnterHex, canStopAt, getUnit, inBoard, isPillar, moveCost, statusFlags } from './state';
 import { affectedHexes, geometryIssue } from './targeting';
 import type { AbilityDef, CombatState } from './types';
 
@@ -31,7 +31,11 @@ export function threatZone(state: CombatState, unitId: string): ThreatZone {
   if (!unit || !unit.alive) return zone;
 
   const flags = statusFlags(unit);
-  const reach = flags.preventsMove ? null : reachableHexes(unit.pos, unit.maxMp + flags.mpBonus, (h) => canEnterHex(state, h, unit, false));
+  const reach = flags.preventsMove
+    ? null
+    : reachableHexes(unit.pos, unit.maxMp + flags.mpBonus, (h) => canEnterHex(state, h, unit, false), undefined, (h) =>
+        moveCost(state, h, unit),
+      );
   const spots = reach
     ? [...reach.values()].filter((n) => n.steps === 0 || canStopAt(state, n.hex, unit.id)).map((n) => n.hex)
     : [unit.pos];

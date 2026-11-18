@@ -1,41 +1,81 @@
 ---
-alwaysApply: true
----
-description: Core architecture, hex grid math conventions, data-driven content patterns, and CSS/SVG visual rules for the tactical roguelike game.
+description: Architecture, hex/world conventions, procedural 3D art, rendering performance and UX rules for the Hexfall tactical hex roguelike.
 alwaysApply: true
 ---
 
-# Tactical Hex Roguelike — Project Rules
+# Hexfall — Tactical Hex Roguelike — Project Rules
 
 ## Tech Stack & Asset Policy
-- Stack: Vite + React + TypeScript (strict mode, no `any`) + Tailwind CSS + Zustand.
-- **Zero External Assets:** Do NOT use external image URLs, `<img>` tags, or external sprite sheets. All characters, enemies, obstacles, ability icons, and VFX must be built with custom inline SVGs, Tailwind styles, and CSS animations.
+- Stack: Vite + React 19 + TypeScript (strict, no `any`) + Tailwind CSS + Zustand. 3D: three.js, @react-three/fiber, @react-three/drei, @react-three/postprocessing (High quality only).
+- **No external asset files; 3D art is procedural.** No image/model/texture/font/HDR files or URLs: no `<img>`, no `.glb`/`.gltf`, no `useTexture`/`useGLTF` loading, no CDN fonts.
+  - Every hero, enemy, tile, prop and VFX is built in code from three.js geometry (primitives, lathe, extrude, tube, merged geometry), materials and shaders. Textures may only be generated in code (e.g. a `CanvasTexture` gradient).
+  - Do not use drei helpers that fetch at runtime: `Text`/`Text3D` (troika downloads a font), `Environment` presets (download HDRs). Image-based light comes from three's procedural `RoomEnvironment`.
+  - DOM UI art (portraits, ability icons, HUD) stays inline SVG + Tailwind.
+- After building, check the bundle has no asset URLs: `grep -oh "https\?://[^\"' ]*" dist/assets/*.js` should show only XML namespaces and library doc links.
+- `three` is pinned to `~0.187.0` because `postprocessing` supports three `< 0.188`. Keep React `< 19.4` until @react-three/fiber widens its peer range.
 
-## Architecture: Engine vs. UI Separation
-- `src/engine/` MUST remain 100% pure, deterministic TypeScript with **zero imports** from React, Zustand, or DOM APIs.
-- Combat actions in `src/engine/` should return updated state plus a structured list of animation/combat events (e.g., `MOVE_STEP`, `ATTACK`, `PROJECTILE`, `DAMAGE`, `SHIELD`, `PUSH`, `STATUS`, `DEATH`) rather than calling `setTimeout` inside engine logic.
-- `src/components/` handles rendering, SVG layout, user input, and sequentially playing animations from engine events.
+## Architecture
+- `src/engine/` is 100% pure, deterministic TypeScript with zero React/DOM/three imports. Do not change engine logic or its event model to make rendering easier — ask first if an engine change seems necessary.
+- Engine actions return new state plus an ordered list of events (`MOVE_STEP`, `ABILITY`, `PROJECTILE`, `AOE`, `DAMAGE`, `PUSH`, `DEATH`, …). No timers in the engine.
+- `src/store/gameStore.ts` + `src/store/playback.ts` sequence events into view state: `isAnimating`, `view` (`UnitView` per unit: pos, facing, motion, cast/lunge/hit/heal ticks, dying) and `fx` (hex-based effects). Playback delays scale with the 1×/2×/3× speed setting.
+- `src/three/` is the 3D board (lazy-loaded). It renders **only** from `combat`, `view`, `fx` and the shared overlay hook `src/components/board/useBoardOverlays.ts`; it never mutates game state except through store actions (`setHover`, `clickHex`, `faceDirection`, `selectAbility`).
+- Presentation-only state lives outside the game store: `src/three/camera/cameraStore.ts` (camera, follow, framing) and `src/store/viewSettings.ts` (quality, edge-scroll, FPS readout).
+- HUD panels (`TopHud`, `ActionBar`, `TurnOrder`, `PartyPanel`, `IntelPanel`, modals, tooltips) are DOM overlays above the canvas — never port them into 3D.
+- Text and bars over the board (HP/status bars, preview chips, invalid-target labels, floating combat text) are plain DOM in `src/three/labels/LabelLayer.tsx`, pinned to 3D anchors by `LabelProjector`. Do **not** use drei `<Html>`: each one creates its own React root, which races under React 19 StrictMode and wipes labels.
 
-## Hex Grid Standards (Critical)
-- Always use **axial coordinates `(q, r)`** following Red Blob Games conventions.
-- Use **pointy-top hexagons** consistently across both `src/engine/hex.ts` and SVG pixel conversion (`axialToPixel` / `pixelToAxial`). Never mix pointy-top and flat-top formulas.
-- Never duplicate hex math inside React components; all distance, neighbor, BFS reachable-tile, A* pathfinding, AoE shape, and push calculations belong in `src/engine/hex.ts`.
+## Hex Grid & World Space (Critical)
+- Axial `(q, r)` coordinates, **pointy-top** hexagons (Red Blob Games conventions), everywhere.
+- All hex math (distance, neighbours, lines, line of sight, reachability, A*, AoE shapes, pushes) lives in `src/engine/hex.ts`. Never duplicate it in components.
+- The only hex → 3D mapping is in `src/ui/layout.ts`: `hexToWorld(h)` maps engine `(q, r)` to world `(x, z)` on a y-up plane (1 world unit = hex circumradius); `facingYaw(dir)` turns a model's local +z toward facing direction `dir`; `tileTopY(terrain, h)` is where units stand and decals sit.
 
 ## Data-Driven Content
-- Define all Heroes, Abilities, Enemies, Status Effects, and Room scaling curves as typed config objects inside `src/engine/data/`.
-- Abilities must use declarative properties (AP cost, range, target type, AoE shape, and an array of structured effects like damage, shield, heal, push/pull, apply status) rather than hardcoded per-ability `if/else` chains in the combat engine.
-- Every ability and enemy must have clear tooltip-ready descriptions derived from its data values.
+- Heroes, abilities, enemies, statuses and room scaling are typed config objects in `src/engine/data/`.
+- Abilities are declarative (AP/mana cost, range, target type, AoE shape, structured effects) — no per-ability `if/else` in the combat engine.
+- Every ability, enemy and status has tooltip-ready text derived from its data.
 
 ## Combat & UX Guardrails
-- **Input Locking:** Disable board and action-bar clicks whenever `isAnimating` is true or `phase !== 'PLAYER'`.
-- **Action Previews:** Hovering a target hex while an ability is selected must preview affected AoE hexes, push destination hexes, and expected damage/shield numbers.
-- **Turn Integrity:** Units cannot move through obstacles or occupied enemy tiles; movement deducts MP per step along the shortest valid path.
+- **Input locking:** board and action-bar input is ignored while `isAnimating`, when `combat.phase !== 'COMBAT'` (except deployment), or when the active unit isn't a hero — see `locked()` / `deploying()` in `gameStore.ts`.
+- **Previews:** with an ability selected, hovering shows affected hexes, push arrows and outcome chips; invalid hexes explain why (No line of sight / Too close / Out of range …) with a crossed-out sight line.
+- **Board highlights** (decals on tile tops): reachable cyan, valid targets amber, blocked line of sight slate, AoE red/green, enemy threat zone red, deploy zone violet, boss wind-up (telegraph) orange. Same meanings at every graphics quality.
+- **Undo:** moves and missed attacks (an ability that touched no unit and placed nothing) can be undone with Z; anything that hits a unit cannot.
+- **Turn integrity:** units can't move through obstacles or occupied enemy tiles; movement costs MP per step along the shortest valid path.
+- **Hit chance:** attacks (abilities with a damage effect) hit 100%, projectiles 80%; then the target's dodge (stat, %), then block (from items, by side: front / front-left = shield side / front-right = weapon side, relative to facing). Each target rolls once per attack; a miss/dodge/block cancels every harmful effect on it (`AVOID` event). Previews never roll (`assumeHit`) and show the odds as a % chip; a rolled miss can't be undone.
+- **Stats:** STR/DEX/INT add +1 damage per point to abilities that scale with them (`AbilityDef.scaling`, defaulted per class); armor removes 1 per point from each attack (min 1); mobility is MP.
+- **Guard:** ending a hero's turn with Guard (G) turns leftover AP into reactions (`guard` status, potency = reactions). An enemy stepping into range of the hero's first single-target attack triggers it for free (`REACTION` event), once per guard per move; cleared at the hero's next turn.
+- **Ambush:** some '?' doors are ambushes: `CombatState.ambush` deploys the party in the centre seven hexes with enemies spread around them.
+- **Doors:** `generatePath` rolls every door up front (`Door`: seed, theme, ambush, tags), and `createCombat` rebuilds the room from that seed + theme, so door hints and Campfire scouting always tell the truth.
+- **Terrain:** floor, pillar, lava (10 dmg + Burn), pit, rubble (+1 MP), spikes (4 dmg), oil barrel (blocks movement; fire attacks make it explode). Terrain props are drawn in `src/three/terrain/TerrainProps.tsx`; a barrel stays drawn (`ghostBarrels`) until its explosion plays.
+- **Edges & size:** the ring just outside the board (`CombatState.edges`) is wall (push = bump) or chasm (push = fall, except big/flying units). Board radius (4–6) comes from the room's enemies (`roomRadius`), so size trends up over the run without growing every room.
+- **Item passives:** `ItemDef.passives` (mana on kill, melee push, start shield, spell burn, lifesteal, thorns) are copied onto hero units and applied in `combat.ts`. The Colossus drops a choice of boss relics after a full heal and a rare-technique draft.
+- **Dev room:** "Dev Room (sandbox)" on the menu opens `DevRoom.tsx` (any heroes / abilities / items / enemies, board size, terrain, edges). `src/engine/dev.ts` builds it; units can be `immortal` (hits show, HP never drops) or `dormant` (skip turns), and `CombatState.dev` stops a cleared room from ending. Dev fights are never saved (`devMode`).
+- **Telegraphs:** abilities with `telegraph` only mark hexes when cast and land at the start of the caster's next turn; knocking the caster off its hex or dealing `breakPct` of its max HP interrupts them. Elemental reactions (Shatter, Extinguish, Thaw, Rupture, Detonate) live in `src/engine/combos.ts`.
 
-## CSS Assets & Animations
-- Put custom `@keyframes` in `src/styles/animations.css` (idle breathing, attack lunge, projectile travel, hit flash/shake, floating damage/heal numbers).
-- Animate unit hex-to-hex movement smoothly using CSS transforms (`transition: transform ...`) on pixel coordinates rather than instant snapping.
-- Keep SVG unit tokens clean and readable at board scale: distinct class/enemy silhouettes, clear team-color rings, and crisp HP/Shield/MP badges.
+## Unit Models
+- Models sit behind `UnitModel` (`src/three/units/models/types.ts`): `root`, `anchors.head` / `anchors.hand`, `height`, `radius`, optional `update(t)`, `dispose()`. Built via `buildHeroModel(classId)` / `buildEnemyModel(enemyId)` so a `.glb` could replace them without touching gameplay or scene code.
+- Builders use `src/three/units/models/kit.ts`: cached primitives/materials, `fromTemplate()` builds each type once, merges static parts per material and clones per unit (shared geometry/materials).
+- Conventions: models face **+z**, stand on y = 0, right hand at **−x**. A limb hanging along −y swings *forward* with a **negative** x rotation. Name the swinging part `weapon` (via `node()`); spinning/bobbing details use `idle()`.
+- Every enemy type must have its own builder (`tests/models.test.ts` enforces this and a draw-call budget).
+
+## 3D Rendering & Performance
+- Animate in `useFrame` with refs — never per-frame React state. After mount the frame loop owns moving transforms: pass initial `position`/`rotation` props once (re-applying props on re-render snaps objects).
+- Unit animation is driven by `UnitView` ticks/flags (walk/push/teleport tweens, cast, lunge, hit/heal flash, death, spawn); durations divide by playback speed. Flashes use per-unit additive shells, never by mutating shared materials.
+- Share and dispose GPU resources: `shared(key, make)` in `src/three/resources.ts`, released with `retainShared()` when the board unmounts. Instance repeated meshes (tiles, decals, rubble). Particles come from the pooled `ParticleSystem` (`emit()`), never per-effect geometry.
+- Graphics quality (`src/three/quality.ts`): Low / Medium (default, 60 fps target on a mid-range laptop) / High. Presets control pixel ratio, antialiasing, shadows and map size, particle multiplier, lava/brazier point lights, embers and post-processing. Post-processing (bloom, Neutral tone mapping, vignette) is High-only and lazy-loaded.
+- Room mood (`src/three/lighting/mood.ts`) is derived from room number and boss — rooms have no theme field.
+
+## Camera & Input
+- Tactical camera = drei `CameraControls` (`src/three/camera/TacticalCamera.tsx`): right/middle-drag orbit, wheel zoom with damping, clamped pitch and distance, pan limited to the board. Left mouse is reserved for gameplay.
+- Picking raycasts invisible hex tops, pillars and unit models (`src/three/PickLayer.tsx`). A click that moved more than `CLICK_SLOP_PX` is a drag, not a click; hover is ignored while dragging. Right *click* cancels the selected ability; right *drag* orbits.
+- Follow camera glides to the acting unit (TURN) and to enemy targets (enemy ABILITY) via `cameraCue`, only when off-centre, pausing 2.5 s after manual camera input; toggle in the HUD.
+
+## Hotkeys
+- Camera: **Q/E** rotate, **WASD/arrows** pan, **wheel** zoom, **T** tactical (near top-down) view, **C** or double-click frame unit, **R** reset view.
+- Game: **Enter** end turn / start battle (prevents a focused button from double-firing), **1–4** abilities, **Esc** cancel, **Z** undo move/miss, **Tab** next hero, **F** animation speed, **M** music.
+- Hotkeys are ignored while typing in a field and only active on the combat screen. Keep `ControlsCard`, `PartyPanel` hints and button titles in sync when keys change.
+
+## CSS
+- `src/styles/animations.css` holds keyframes for the DOM UI only (menus, HUD, banners, floating text). Remove keyframes that nothing uses.
 
 ## Verification
-- After adding or refactoring features, run `npx tsc --noEmit` and `npm run build` and resolve any TypeScript or bundling errors before concluding.
----
+- After changes run `npx tsc --noEmit`, `npm run build` and `npm test`, and fix everything before concluding.
+- Do not run `npm run sim` or the sim bots unless explicitly asked.

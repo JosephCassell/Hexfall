@@ -9,9 +9,9 @@ import {
   useAbility,
 } from '../src/engine/combat';
 import { BUMP_DAMAGE, LAVA_DAMAGE } from '../src/engine/data/constants';
-import { hexEquals } from '../src/engine/hex';
+import { hexEquals, type Hex } from '../src/engine/hex';
 import { activeUnit, getUnit } from '../src/engine/state';
-import type { CombatEvent, CombatState } from '../src/engine/types';
+import type { CombatEvent, CombatState, Terrain, Unit } from '../src/engine/types';
 import { combatState, deployState, hex, makeUnit, withAbilities } from './helpers';
 
 const unit = (s: CombatState, id: string) => {
@@ -23,7 +23,7 @@ const damageTo = (events: CombatEvent[], id: string) =>
   events.reduce((sum, e) => (e.type === 'DAMAGE' && e.unitId === id ? sum + e.amount + e.absorbed : sum), 0);
 
 /** Guardian at (0,1) bashes a sturdy thrall at (0,0), knocking it toward (0,-1). */
-function bashSetup(terrain: Parameters<typeof combatState>[1]['terrain'] = [], target: Partial<Parameters<typeof makeUnit>[3]> = {}) {
+function bashSetup(terrain: [Hex, Terrain][] = [], target: Partial<Unit> = {}) {
   const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
   const x = makeUnit('x', 'thrall', hex(0, 0), { hp: 40, maxHp: 40, ...target });
   return combatState([g, x], { terrain });
@@ -90,7 +90,7 @@ describe('pushes and terrain', () => {
 
 describe('backstabs', () => {
   // The thrall at (0,0) faces SE (direction 5), so its back is toward (0,-1).
-  const setup = (rogueAt: ReturnType<typeof hex>) =>
+  const setup = (rogueAt: Hex) =>
     combatState([
       withAbilities(makeUnit('r', 'rogue', rogueAt), 'r_backstab'),
       makeUnit('x', 'thrall', hex(0, 0), { hp: 40, maxHp: 40, facing: 5 }),
@@ -213,5 +213,56 @@ describe('previewAbility', () => {
     expect(p.outcomes.x.killed).toBe(true);
     expect(hexEquals(p.outcomes.x.pushedTo!, hex(0, -1))).toBe(true);
     expect(JSON.stringify(s)).toBe(before);
+  });
+});
+
+describe('undoing missed attacks', () => {
+  const far = () => makeUnit('x', 'thrall', hex(-3, 0), { hp: 40, maxHp: 40 });
+
+  it('restores AP, mana and cooldown after an attack into an empty hex', () => {
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3)), 'm_fireball');
+    const s = combatState([mage, far()]);
+    const cast = useAbility(s, 'm', 0, hex(2, 0));
+    expect(cast.ok).toBe(true);
+    expect(cast.state.undo).toHaveLength(1);
+    const undone = undoMove(cast.state);
+    expect(undone.ok).toBe(true);
+    const m = unit(undone.state, 'm');
+    expect(m.ap).toBe(mage.ap);
+    expect(m.mana).toBe(mage.mana);
+    expect(m.abilities[0].cooldown).toBe(0);
+  });
+
+  it('cannot undo an attack that hits a unit', () => {
+    const archer = withAbilities(makeUnit('a', 'archer', hex(0, 3)), 'a_quick_shot');
+    const s = combatState([archer, makeUnit('x', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 })]);
+    const cast = useAbility(s, 'a', 0, hex(0, 0));
+    expect(cast.state.undo).toHaveLength(0);
+    expect(undoMove(cast.state).ok).toBe(false);
+  });
+
+  it('cannot undo placing a trap or blinking', () => {
+    const archer = withAbilities(makeUnit('a', 'archer', hex(0, 3)), 'a_snare_trap');
+    const trap = useAbility(combatState([archer, far()]), 'a', 0, hex(0, 1));
+    expect(trap.ok).toBe(true);
+    expect(trap.state.undo).toHaveLength(0);
+
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3)), 'm_blink');
+    const blink = useAbility(combatState([mage, far()]), 'm', 0, hex(0, 1));
+    expect(blink.ok).toBe(true);
+    expect(blink.state.undo).toHaveLength(0);
+  });
+
+  it('keeps an earlier move undoable after undoing a miss', () => {
+    const archer = withAbilities(makeUnit('a', 'archer', hex(0, 3)), 'a_quick_shot');
+    const moved = moveUnit(combatState([archer, far()]), 'a', hex(1, 2));
+    const miss = useAbility(moved.state, 'a', 0, hex(1, -1));
+    expect(miss.ok).toBe(true);
+    expect(miss.state.undo).toHaveLength(2);
+    const undoMiss = undoMove(miss.state);
+    expect(unit(undoMiss.state, 'a').pos).toEqual(hex(1, 2));
+    const undoMoveToo = undoMove(undoMiss.state);
+    expect(unit(undoMoveToo.state, 'a').pos).toEqual(hex(0, 3));
+    expect(unit(undoMoveToo.state, 'a').ap).toBe(archer.ap);
   });
 });

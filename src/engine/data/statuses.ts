@@ -101,6 +101,15 @@ export const STATUSES: Record<StatusId, StatusDef> = {
     stacking: 'refresh',
     taunt: true,
   },
+  guard: {
+    id: 'guard',
+    name: 'Guarding',
+    harmful: false,
+    icon: 'target',
+    color: '#38bdf8',
+    stacking: 'refresh',
+    guard: true,
+  },
 };
 
 export function getStatus(id: StatusId): StatusDef {

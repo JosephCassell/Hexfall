@@ -3,6 +3,7 @@
 import { getAbility } from './data/abilities';
 import { getEnemy } from './data/enemies';
 import { getStatus } from './data/statuses';
+import { isFireAbility } from './combos';
 import { hasFriendlyFire } from './formulas';
 import { allowsEmptyTarget, scaledAmount } from './targeting';
 import type { AbilityDef, AoEShape, Effect, StatusId, UnitAttribute } from './types';
@@ -22,6 +23,7 @@ export function describeStatus(id: StatusId, potency: number, duration?: number)
   if (def.damageTakenMult !== undefined) parts.push(`takes ${Math.round((def.damageTakenMult - 1) * 100)}% more damage`);
   if (def.mpBonus) parts.push(`gains +${potency} MP per turn`);
   if (def.taunt) parts.push('must target the taunter');
+  if (def.guard) parts.push(`attacks the next ${potency === 1 ? 'enemy' : `${potency} enemies`} that move within range of its basic attack, until its next turn`);
   if (def.stacking === 'intensify') parts.push('stacks');
   const text = parts.join(', ');
   const dur = duration !== undefined ? ` (${plural(duration, 'turn')})` : '';
@@ -31,6 +33,9 @@ export function describeStatus(id: StatusId, potency: number, duration?: number)
 export const ATTRIBUTE_INFO: Record<UnitAttribute, { name: string; text: string }> = {
   flying: { name: 'Flying', text: 'Glides over lava, pits and traps without harm, and can stop on them. Knockback into a pit does nothing.' },
   big: { name: 'Big', text: 'Too big to fall into a pit: pushing it into one is like hitting a wall. Lava still burns it.' },
+  volatile: { name: 'Volatile', text: 'Bursts when set on fire, dealing damage and Burn to every unit next to it — its allies included.' },
+  mindless: { name: 'Mindless', text: 'Always takes the shortest path to a hero — straight through lava and spikes, and even into pits.' },
+  object: { name: 'Structure', text: 'Never moves and cannot be pushed.' },
 };
 
 export function shapeLabel(shape: AoEShape): string {
@@ -91,6 +96,7 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
       if (def.aoe.kind === 'chain') text += `, arcing to ${plural(def.aoe.jumps, 'more enemy')}`.replace('enemys', 'enemies');
       if (effect.bonusVsStatus) text += ` (+${effect.bonusVsStatus.amount} vs ${getStatus(effect.bonusVsStatus.status).name})`;
       if (effect.backstabBonus) text += ` (+${effect.backstabBonus} more on a backstab)`;
+      if (effect.lifesteal) text += effect.lifesteal >= 1 ? ', healing for the damage dealt' : `, healing for ${Math.round(effect.lifesteal * 100)}% of it`;
       return `${text}.`;
     }
     case 'heal':
@@ -152,7 +158,13 @@ export function describeAbility(id: string, level = 1): AbilityDescription {
     target: targetLabel(def),
     area: shapeLabel(def.aoe),
     los: def.los,
-    effects: def.effects.map((e) => describeEffect(e, def, level)),
+    effects: [
+      ...(def.telegraph
+        ? [`Wind-up: marks the area now and strikes at the start of the next turn. Knock the caster off its hex or deal ${Math.round(def.telegraph.breakPct * 100)}% of its max HP to interrupt.`]
+        : []),
+      ...def.effects.map((e) => describeEffect(e, def, level)),
+      ...(isFireAbility(def) ? ['Fire: ignites oil barrels and detonates Volatile foes.'] : []),
+    ],
   };
 }
 

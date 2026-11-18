@@ -46,6 +46,8 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
     facing: hero ? 1 : 4,
     canTurn: false,
     damageMult: 1,
+    stats: { strength: 0, dexterity: 0, intellect: 0, armor: 0, dodge: 0 },
+    block: { front: 0, frontLeft: 0, frontRight: 0 },
     abilities: abilityIds.map((a) => ({ id: a, level: 1, cooldown: 0 })),
     statuses: [],
     alive: true,

@@ -1,6 +1,7 @@
 import { directionBetween, hexDistance, hexEquals, hexKey, ORIGIN, type Hex } from './hex';
+import { RUBBLE_EXTRA_MP } from './data/constants';
 import { getStatus } from './data/statuses';
-import type { CombatState, StatusInstance, Team, Tile, Trap, Unit, UnitAttribute } from './types';
+import type { CombatState, EdgeKind, StatusInstance, Team, Tile, Trap, Unit, UnitAttribute } from './types';
 
 export function cloneCombat(state: CombatState): CombatState {
   return JSON.parse(JSON.stringify(state)) as CombatState;
@@ -36,6 +37,45 @@ export function isLava(state: CombatState, h: Hex): boolean {
 
 export function isPit(state: CombatState, h: Hex): boolean {
   return tileAt(state, h)?.terrain === 'pit';
+}
+
+/** What lies just past the board at `h` (only meaningful one step outside it). */
+export function edgeAt(state: CombatState, h: Hex): EdgeKind {
+  return state.edges?.[hexKey(h)] ?? 'wall';
+}
+
+/** A unit pushed here goes over the edge into the chasm (big and flying units bounce off instead). */
+export function isChasmFor(state: CombatState, h: Hex, unit: Unit): boolean {
+  return !inBoard(state, h) && edgeAt(state, h) === 'chasm' && !hasAttr(unit, 'big') && !hasAttr(unit, 'flying');
+}
+
+export function isSpikes(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'spikes';
+}
+
+export function isRubble(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'rubble';
+}
+
+export function isBarrel(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'barrel';
+}
+
+/** Blocks movement and pushes (pillars and oil barrels). Only pillars block line of sight. */
+export function isObstacle(state: CombatState, h: Hex): boolean {
+  const t = tileAt(state, h)?.terrain;
+  return t === 'pillar' || t === 'barrel';
+}
+
+/** Hurts a walker that enters it (lava, spikes). */
+export function isHazard(state: CombatState, h: Hex): boolean {
+  const t = tileAt(state, h)?.terrain;
+  return t === 'lava' || t === 'spikes';
+}
+
+/** MP it costs `unit` to step into `h` (rubble is slow going, except for flyers). */
+export function moveCost(state: CombatState, h: Hex, unit: Unit): number {
+  return isRubble(state, h) && !hasAttr(unit, 'flying') ? 1 + RUBBLE_EXTRA_MP : 1;
 }
 
 export function trapAt(state: CombatState, h: Hex): Trap | undefined {
@@ -88,12 +128,16 @@ export function hasAttr(u: Unit, attr: UnitAttribute): boolean {
   return u.attributes.includes(attr);
 }
 
-/** Walkable for `unit`: on board, not a pillar, not held by a foe. Pits block (except flyers); lava is optional for walkers. */
-export function canEnterHex(state: CombatState, h: Hex, unit: Unit, allowLava: boolean): boolean {
-  if (!inBoard(state, h) || isPillar(state, h)) return false;
+/**
+ * Walkable for `unit`: on board, not an obstacle, not held by a foe. Pits block (except flyers and the mindless,
+ * who blunder in); lava and spikes are optional for walkers (`allowHazard`), and the mindless always walk them.
+ */
+export function canEnterHex(state: CombatState, h: Hex, unit: Unit, allowHazard: boolean): boolean {
+  if (!inBoard(state, h) || isObstacle(state, h)) return false;
   const flying = hasAttr(unit, 'flying');
-  if (!flying && isPit(state, h)) return false;
-  if (!flying && !allowLava && isLava(state, h)) return false;
+  const mindless = hasAttr(unit, 'mindless');
+  if (!flying && !mindless && isPit(state, h)) return false;
+  if (!flying && !mindless && !allowHazard && isHazard(state, h)) return false;
   const occupant = unitAt(state, h);
   return !occupant || occupant.team === unit.team;
 }
@@ -104,9 +148,13 @@ export function canStopAt(state: CombatState, h: Hex, selfId: string): boolean {
   return !occupant || occupant.id === selfId;
 }
 
-/** Hexes a hero may be deployed onto before the battle: the two rows nearest the party's edge. */
+/**
+ * Hexes a hero may be deployed onto before the battle: the two rows nearest the party's edge,
+ * or the centre seven hexes in an ambush.
+ */
 export function isDeployHex(state: CombatState, h: Hex): boolean {
-  return h.r >= state.radius - 1 && inBoard(state, h) && tileAt(state, h)?.terrain === 'floor';
+  const zone = state.ambush ? hexDistance(h, ORIGIN) <= 1 : h.r >= state.radius - 1;
+  return zone && inBoard(state, h) && tileAt(state, h)?.terrain === 'floor';
 }
 
 export function deployHexes(state: CombatState): Hex[] {

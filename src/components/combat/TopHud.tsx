@@ -1,9 +1,11 @@
 import { FINAL_ROOM } from '../../engine/data/constants';
 import { isBossRoom } from '../../engine/data/rooms';
+import { Tooltip } from '../ui/Tooltip';
 import { activeUnit, livingUnits } from '../../engine/state';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { AudioControls } from '../ui/AudioControls';
+import { FollowToggle } from '../ui/FollowToggle';
 import { SpeedControl } from '../ui/SpeedControl';
 
 export function TopHud() {
@@ -75,7 +77,38 @@ export function TopHud() {
         <span className="font-display text-base text-rose-300">{deploying ? '?' : enemiesLeft}</span>
       </div>
 
+      {combat.objective && (
+        <Tooltip
+          content={
+            <p className="text-[11px] text-slate-300">
+              The phylactery raises a thrall every other turn until destroyed; its thralls crumble with it. Break it by the end of round{' '}
+              {combat.objective.deadline} for bonus treasure.
+            </p>
+          }
+          side="bottom"
+          width="w-64"
+        >
+          <div className="flex flex-col leading-tight">
+            <span className="panel-title">Objective</span>
+            <span
+              className={`text-[12px] font-semibold ${
+                combat.objective.status === 'done' ? 'text-emerald-300' : combat.objective.status === 'failed' ? 'text-slate-500 line-through' : 'text-amber-200'
+              }`}
+            >
+              Break the phylactery {combat.objective.status === 'active' ? `(by round ${combat.objective.deadline})` : combat.objective.status === 'done' ? '✓' : ''}
+            </span>
+          </div>
+        </Tooltip>
+      )}
+      {combat.bonusTreasure && !combat.objective && (
+        <div className="flex flex-col leading-tight">
+          <span className="panel-title">Reward</span>
+          <span className="text-[12px] font-semibold text-amber-200">Bonus treasure</span>
+        </div>
+      )}
+
       <div className="ml-auto flex items-center gap-3">
+        <FollowToggle />
         <SpeedControl />
         <AudioControls />
         <span
@@ -90,7 +123,7 @@ export function TopHud() {
           onClick={endTurn}
           disabled={!playerTurn || isAnimating}
           className={`btn-arcane px-5 py-2 text-sm text-white ${(spent || deploying) && !isAnimating ? 'animate-pulse' : ''}`}
-          title={deploying ? 'Start battle (E)' : 'End turn (E)'}
+          title={deploying ? 'Start battle (Enter)' : 'End turn (Enter)'}
         >
           {deploying ? 'Start Battle' : 'End Turn'}
         </button>

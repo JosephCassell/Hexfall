@@ -150,16 +150,19 @@ export function DraftModal() {
     return hero && isChoiceComplete(hero, choices[o.heroId]);
   });
   const recovering = party.filter((h) => h.fellLastRoom);
+  const bossDown = useGame((s) => !!s.combat?.units.some((u) => u.boss));
 
   return (
     <div className="scroll-thin flex h-full flex-col items-center overflow-y-auto overflow-x-hidden px-6 py-6">
       <div className="text-center">
-        <div className="text-[11px] uppercase tracking-[0.45em] text-amber-300/80">Room {room} cleared</div>
+        <div className="text-[11px] uppercase tracking-[0.45em] text-amber-300/80">{bossDown ? `Room ${room} · Boss defeated` : `Room ${room} cleared`}</div>
         <h2 className="mt-1 font-display text-4xl tracking-[0.25em] text-amber-100 [text-shadow:0_0_24px_rgba(251,191,36,0.5)]">
-          Spoils of Battle
+          {bossDown ? 'Act I Complete' : 'Spoils of Battle'}
         </h2>
         <p className="mt-2 text-sm text-slate-400">
-          Survivors recover 20% HP. Each surviving hero may learn one new technique.
+          {bossDown
+            ? 'The whole party is restored to full health. Each hero may learn a rare technique — and a boss relic awaits.'
+            : 'Survivors recover 20% HP. Each surviving hero may learn one new technique.'}
           {room + 1 === 5 || room + 1 === 10 ? <span className="ml-1 font-semibold text-rose-300">A boss awaits in the next room.</span> : null}
         </p>
       </div>
@@ -179,7 +182,7 @@ export function DraftModal() {
       </div>
 
       <button type="button" disabled={!ready} onClick={confirm} className="btn-arcane mt-6 px-10 py-3 text-white">
-        Onward to Room {room + 1}
+        Onward
       </button>
       {!ready && <p className="mt-2 text-[11px] text-slate-500">Make a choice for every hero (or skip).</p>}
     </div>

@@ -37,8 +37,8 @@ export const STANCES: Record<StanceId, StanceDef> = {
     color: '#2dd4bf',
     icon: 'shield',
     short: 'BAS',
-    summary: `+${BASTION_ARMOR} Armor, +${BASTION_END_SHIELD} Shield on turn end · Leave: +${BASTION_EXIT_AP} AP & +${BASTION_EXIT_MP} MP`,
-    description: `Defensive brace: +${BASTION_ARMOR} Armor while in Bastion and +${BASTION_END_SHIELD} Shield at the end of your turn. Shifting out of Bastion grants +${BASTION_EXIT_AP} AP and +${BASTION_EXIT_MP} MP.`,
+    summary: `+${BASTION_ARMOR} Armor, +${BASTION_END_SHIELD} Shield on turn end · -25% Attack dmg · Leave: +${BASTION_EXIT_AP} AP & +${BASTION_EXIT_MP} MP`,
+    description: `Defensive brace: +${BASTION_ARMOR} Armor while in Bastion and +${BASTION_END_SHIELD} Shield at the end of your turn, but attacks deal 25% less damage. Shifting out of Bastion grants +${BASTION_EXIT_AP} AP and +${BASTION_EXIT_MP} MP.`,
   },
   vanguard: {
     id: 'vanguard',

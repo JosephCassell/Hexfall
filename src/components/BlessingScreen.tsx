@@ -6,6 +6,7 @@ import { getItem } from '../engine/data/items';
 import { canReceive, freeSlotFor, giveItem, SLOT_INFO } from '../engine/inventory';
 import type { BlessingChoiceOffer, BlessingState, HeroRunState, ItemInstance } from '../engine/types';
 import { useGame } from '../store/gameStore';
+import { useTips } from '../store/tips';
 import { AbilityIcon } from './art/AbilityIcon';
 import { HeroSheet } from './HeroSheet';
 import { PartyGear } from './PartyGear';
@@ -454,6 +455,7 @@ function ChooseStep({ blessingState, party }: { blessingState: BlessingState; pa
 }
 
 export function BlessingScreen() {
+  useTips(['blessing']);
   const blessingState = useGame((s) => s.blessingState);
   const party = useGame((s) => s.party);
   const gold = useGame((s) => s.gold);

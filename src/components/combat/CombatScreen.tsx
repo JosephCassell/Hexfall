@@ -4,6 +4,8 @@ import { LIMITS, useLayout } from '../../store/layoutSettings';
 import { CollapsedStrip, CollapseButton, ResizeHandle, Zoom } from '../ui/Resizable';
 import { getUnit } from '../../engine/state';
 import { useGame } from '../../store/gameStore';
+import { useTips } from '../../store/tips';
+import type { TipId } from '../../tips/tips';
 import { isTypingTarget } from '../../ui/keys';
 import { useCamera } from '../../three/camera/cameraStore';
 import { ActionBar } from './ActionBar';
@@ -15,6 +17,7 @@ import { PartyPanel } from './PartyPanel';
 import { PhaseBanner } from './PhaseBanner';
 import { TopHud } from './TopHud';
 import { TurnOrder } from './TurnOrder';
+import { TutorialOverlay } from '../tutorial/TutorialOverlay';
 
 // three.js and the 3D scene download separately, so the menu opens fast.
 const Board3D = lazy(() => import('../../three/Board3D'));
@@ -108,6 +111,10 @@ function fitSidebars(vw: number, party: number | null, intel: number | null) {
 export function CombatScreen() {
   useHotkeys();
   const devMode = useGame((s) => s.devMode);
+  // First-time tips in a real run: what a room pays, then each class resource the first time that class fights.
+  const inRun = useGame((s) => !s.devMode && !s.tutorial);
+  const heroClasses = useGame((s) => [...new Set(s.combat?.units.filter((u) => u.team === 'hero').map((u) => u.defId) ?? [])].join(','));
+  useTips(['runCombat', ...(heroClasses ? heroClasses.split(',').map((c) => `class:${c}` as TipId) : [])], inRun);
   const isAnimating = useGame((s) => s.isAnimating);
   const enemyActing = useGame((s) => !!s.combat && !!s.activeUnitId && getUnit(s.combat, s.activeUnitId)?.team === 'enemy');
   const layout = useLayout();
@@ -138,7 +145,7 @@ export function CombatScreen() {
             <div className="w-3 shrink-0" />
           </>
         )}
-        <main className="panel relative min-w-0 flex-1 overflow-hidden">
+        <main data-tutorial="board" className="panel relative min-w-0 flex-1 overflow-hidden">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(139,92,246,0.08),transparent_65%)]" />
           <div className={`absolute inset-0 p-2 ${isAnimating ? 'cursor-wait' : ''}`}>
             <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-slate-500">Loading board…</div>}>
@@ -151,6 +158,7 @@ export function CombatScreen() {
           {layout.showLegend && <Legend />}
           {DEV_TOOLS && devMode && <DevPanel />}
           <ControlsCard />
+          <TutorialOverlay />
         </main>
         {fit.intel !== null ? (
           <>

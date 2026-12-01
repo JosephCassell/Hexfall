@@ -668,7 +668,7 @@ const ITEM_LIST: ItemDef[] = [
     icon: 'hammer',
     rare: true,
     flavor: 'Blessed iron and sacred flame bound into one bruising head.',
-    stats: { intellect: 2, armor: 1 },
+    stats: { strength: 3, armor: 1 },
     passives: [{ kind: 'weaponBoth' }, { kind: 'meleePush', amount: 1 }],
   },
   {

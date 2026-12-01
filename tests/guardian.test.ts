@@ -132,6 +132,17 @@ describe('guardian stances & subclasses', () => {
     expect(g2.mp).toBe(startMp + BASTION_EXIT_MP);
   });
 
+  it('Bastion reduces attack damage dealt by 25%', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion' }), 'g_shield_bash');
+    const e1 = makeUnit('e1', 'thrall', hex(0, 1), { hp: 60, maxHp: 60 });
+
+    const prev = previewAbility(combatState([g, e1]), 'g', 0, hex(0, 1));
+    expect(prev.outcomes.e1.damage).toBe(Math.round(7 * 0.75));
+
+    const bash = useAbility(combatState([g, e1]), 'g', 0, hex(0, 1));
+    expect(60 - bash.state.units.find((u) => u.id === 'e1')!.hp).toBe(Math.round(7 * 0.75));
+  });
+
   it('Vanguard boosts damage and non-pull push distance by +1, halves Shield gained, and increases damage taken', () => {
     const g = withAbilities(
       makeUnit('g', 'guardian', hex(0, 2), { stance: 'vanguard' }),

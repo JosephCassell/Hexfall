@@ -11,6 +11,7 @@ import { EncounterScreen } from './components/EncounterScreen';
 import { EndScreen } from './components/EndScreen';
 import { PartySelect } from './components/PartySelect';
 import { PathScreen } from './components/PathScreen';
+import { TipHost } from './components/ui/TipHost';
 import { useGame } from './store/gameStore';
 
 export default function App() {
@@ -58,6 +59,7 @@ export default function App() {
       {screen === 'encounter' && <EncounterScreen />}
       {screen === 'victory' && <EndScreen victory />}
       {screen === 'defeat' && <EndScreen victory={false} />}
+      <TipHost />
     </div>
   );
 }

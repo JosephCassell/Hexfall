@@ -27,6 +27,7 @@ import type { BloodPact, Boon, Corruption, Encounter, HeroRunState, ItemInstance
 import { AbilityTooltipContent, LevelStars } from './ui/AbilityTooltip';
 import { Tooltip } from './ui/Tooltip';
 import { useGame } from '../store/gameStore';
+import { useTips } from '../store/tips';
 import { freeSlotFor, SLOT_INFO } from '../engine/inventory';
 import { AbilityIcon } from './art/AbilityIcon';
 import { HeroSheet } from './HeroSheet';
@@ -1037,6 +1038,7 @@ function Recruit({ candidates }: { candidates: HeroRunState[] }) {
 }
 
 export function EncounterScreen() {
+  useTips(['encounter']);
   const encounter = useGame((s) => s.encounter);
   const result = useGame((s) => s.encounterResult);
   const party = useGame((s) => s.party);

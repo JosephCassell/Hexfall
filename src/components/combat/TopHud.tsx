@@ -24,6 +24,7 @@ export function TopHud() {
   const restartRoom = useGame((s) => s.restartRoom);
   const roomHistory = useGame((s) => s.roomHistory);
   const blessing = useGame((s) => s.blessing);
+  const tutorial = useGame((s) => !!s.tutorial);
   const [confirmRestart, setConfirmRestart] = useState(false);
   // The "are you sure?" state lapses after a few seconds.
   useEffect(() => {
@@ -56,6 +57,12 @@ export function TopHud() {
         <span className="hidden h-6 w-px bg-white/10 sm:block" />
       </div>
 
+      {tutorial ? (
+        <span className="rounded-full border border-amber-300/40 bg-amber-400/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-amber-200">
+          Tutorial
+        </span>
+      ) : (
+      <>
       <div className="flex items-center gap-1.5" aria-label="Run progress">
         {Array.from({ length: FINAL_ROOM }, (_, i) => {
           const n = i + 1;
@@ -96,6 +103,8 @@ export function TopHud() {
           {room} <span className="text-slate-500">/ {FINAL_ROOM}</span>
         </span>
       </div>
+      </>
+      )}
       <div className="flex flex-col leading-tight">
         <span className="panel-title">Round</span>
         <span className="font-display text-base text-slate-100">{deploying ? '—' : combat.turn}</span>
@@ -215,6 +224,7 @@ export function TopHud() {
         <button
           type="button"
           onClick={endTurn}
+          data-tutorial="end-turn"
           disabled={!playerTurn || isAnimating}
           className={`btn-arcane px-5 py-2 text-sm text-white ${(spent || deploying) && !isAnimating ? 'animate-pulse' : ''}`}
           title={deploying ? 'Start battle (Enter)' : 'End turn (Enter)'}

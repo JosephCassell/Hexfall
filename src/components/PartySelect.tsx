@@ -16,6 +16,9 @@ import { BOSSES } from '../engine/data/rooms';
 const BOSS_ROOMS = [...new Set([...Object.keys(BOSSES).map(Number), FINAL_ROOM])].sort((a, b) => a - b);
 import { loadRun, type SavedRun } from '../store/persist';
 import { DEV_TOOLS } from '../devTools';
+import { loadPref } from '../store/prefs';
+import { TUTORIAL_DONE_KEY } from '../tutorial/script';
+import { useTipsStore } from '../store/tips';
 
 const PARTY_SIZE = 3;
 
@@ -152,6 +155,10 @@ export function PartySelect() {
   const continueRun = useGame((s) => s.continueRun);
   const discardRun = useGame((s) => s.discardRun);
   const openDev = useGame((s) => s.openDev);
+  const startTutorial = useGame((s) => s.startTutorial);
+  const tipsUsed = useTipsStore((s) => s.off || s.seen.length > 0);
+  const resetTips = useTipsStore((s) => s.reset);
+  const [tutorialDone] = useState(() => loadPref(TUTORIAL_DONE_KEY, ['0', '1'], '0') === '1');
   const toggle = (id: HeroClassId) =>
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < PARTY_SIZE ? [...p, id] : p));
 
@@ -165,6 +172,18 @@ export function PartySelect() {
           on the initiative track.
         </p>
       </div>
+
+      {!tutorialDone && !saved && (
+        <div className="anim-fade-up panel mt-6 flex flex-wrap items-center gap-4 border-amber-300/30 px-5 py-3">
+          <div className="leading-tight">
+            <div className="panel-title text-amber-200">New to Hexfall?</div>
+            <div className="text-sm text-slate-300">A short guided fight teaches deploying, moving, attacking and initiative.</div>
+          </div>
+          <button type="button" onClick={startTutorial} className="btn-arcane ml-auto px-6 py-2 text-sm text-white">
+            Play the Tutorial
+          </button>
+        </div>
+      )}
 
       {saved && (
         <ContinueRun
@@ -216,6 +235,14 @@ export function PartySelect() {
         </button>
         {saved && picked.length === PARTY_SIZE && (
           <p className="text-[11px] text-amber-300/80">Descending starts a new run and replaces your saved one.</p>
+        )}
+        <button type="button" onClick={startTutorial} className="text-[11px] text-amber-300/80 underline decoration-dotted hover:text-amber-200">
+          {tutorialDone ? 'Replay the tutorial' : 'Play the tutorial'}
+        </button>
+        {tipsUsed && (
+          <button type="button" onClick={resetTips} title="Show every first-time tip again" className="text-[11px] text-sky-300/70 underline decoration-dotted hover:text-sky-200">
+            Reset tips
+          </button>
         )}
         {DEV_TOOLS && (
           <button type="button" onClick={openDev} className="text-[11px] text-emerald-300/70 underline decoration-dotted hover:text-emerald-200">

@@ -5,6 +5,7 @@ import { isBossRoom, THEME_INFO } from '../engine/data/rooms';
 import { enemySummary } from '../engine/run';
 import type { Door as DoorSpec, IconId, RoomTheme } from '../engine/types';
 import { useGame } from '../store/gameStore';
+import { useTips } from '../store/tips';
 import { AbilityIcon } from './art/AbilityIcon';
 import { HeroSheet } from './HeroSheet';
 
@@ -127,6 +128,7 @@ function Door({ door, boss, blind, onPick }: { door: DoorSpec; boss: boolean; bl
 }
 
 export function PathScreen() {
+  useTips(['path']);
   const party = useGame((s) => s.party);
   const room = useGame((s) => s.room);
   const gold = useGame((s) => s.gold);

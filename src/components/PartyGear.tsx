@@ -13,6 +13,7 @@ import { emberSourceFor } from '../engine/run';
 import { REVIVE_HP_PCT } from '../engine/data/constants';
 import type { HeroRunState, ItemInstance } from '../engine/types';
 import { useGame } from '../store/gameStore';
+import { useTips } from '../store/tips';
 import { AbilityIcon } from './art/AbilityIcon';
 import { HpBar } from './ui/Bars';
 import { ItemTooltipContent, SlotBadge, StatGrid } from './ui/ItemChip';
@@ -189,6 +190,7 @@ function HeroGear({
 
 /** Rearrange the whole party's gear. Only usable outside combat. */
 export function PartyGear() {
+  useTips(['gear']);
   const party = useGame((s) => s.party);
   const move = useGame((s) => s.moveItem);
   const discard = useGame((s) => s.discardItem);

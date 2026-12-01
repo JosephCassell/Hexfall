@@ -680,6 +680,8 @@ export interface Unit {
   immortal?: boolean;
   /** Dev room: skips its turns (a training dummy). */
   dormant?: boolean;
+  /** Tutorial: a pit's edge stops it like a wall when it's pushed (as for big units), so it can't be knocked in. */
+  noFall?: boolean;
   /** Damage kinds that can't hurt it. */
   immune?: DamageKind[];
   /** Damage kinds or elements it resists by 50%. */
@@ -896,6 +898,8 @@ export interface CombatState {
   edges?: Record<string, EdgeKind>;
   /** Dev room sandbox: clearing every enemy doesn't end the fight. */
   dev?: boolean;
+  /** Tutorial: hero attacks always connect (no miss, dodge or block), so a lesson never hinges on a roll. */
+  sureHits?: boolean;
   /** Collapsing vault room: race to the exit past a few guards. */
   vault?: VaultState;
   /** Run modifier: multiplier on enemy max HP (default 1). */

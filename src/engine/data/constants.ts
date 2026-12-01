@@ -30,6 +30,7 @@ export const GUARDIAN_GUARD_SHIELD = 4;
 export const GUARDIAN_PUSH_SHIELD = 3;
 /** Guardian Stances. */
 export const BASTION_ARMOR = 2;
+export const BASTION_DAMAGE_MULT = 0.75;
 export const BASTION_END_SHIELD = 4;
 export const BASTION_EXIT_AP = 1;
 export const BASTION_EXIT_MP = 2;

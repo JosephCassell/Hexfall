@@ -874,8 +874,8 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
   const away = directionBetween(origin, target.pos);
   const dir = pull ? (away + 3) % 6 : away;
   const steps = pull ? Math.min(distance, hexDistance(target.pos, origin)) : distance;
-  // Big units are too large to topple into a pit: its edge stops them like a wall.
-  const big = hasAttr(target, 'big');
+  // Big units are too large to topple into a pit: its edge stops them like a wall (so does a tutorial noFall unit).
+  const big = hasAttr(target, 'big') || !!target.noFall;
   const { path, blockedBy } = pushPath(
     target.pos,
     dir,
@@ -1171,7 +1171,7 @@ function rollHit(ctx: Ctx, caster: Unit, def: AbilityDef, target: Unit): boolean
     if ((caster.maxMalice ?? 0) > 0) caster.maliceEngaged = true;
     if ((target.maxMalice ?? 0) > 0) target.maliceEngaged = true;
   }
-  if (ctx.assumeHit || isAreaAttack(def)) return true;
+  if (ctx.assumeHit || isAreaAttack(def) || (ctx.s.sureHits && caster.team === 'hero')) return true;
   const h = hitChance(def, caster.pos, target, caster, ctx.s);
   const s = ctx.s;
   if (areFoes(caster.team, target.team)) useVeil(target);
@@ -2354,7 +2354,7 @@ export function previewAbility(state: CombatState, unitId: string, index: number
       const before = getUnit(state, id);
       const harmed = out.damage + out.absorbed > 0 || out.pushPath.length > 0 || out.statuses.length > 0;
       if (!before || id === unitId || !harmed) continue;
-      const chance = hitChance(entry.def, u.pos, before, u, state).chance;
+      const chance = state.sureHits && u.team === 'hero' ? 1 : hitChance(entry.def, u.pos, before, u, state).chance;
       if (chance < 1) out.hitChance = chance;
       if (casterBefore && before.team !== casterBefore.team && !out.crit) {
         let bestCrit = 0;

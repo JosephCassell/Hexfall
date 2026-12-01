@@ -124,6 +124,18 @@ describe('backstabs', () => {
     expect(damageTo(r.events, 'x')).toBe(6);
     expect(unit(r.state, 'r').malice).toBe(1);
   });
+
+  it('does not backstab structures such as the phylactery even from behind', () => {
+    const s = combatState([
+      withAbilities(makeUnit('r', 'rogue', hex(0, -1), { malice: 0, maxMalice: 5 }), 'r_backstab'),
+      makeUnit('p', 'phylactery', hex(0, 0), { hp: 40, maxHp: 40, facing: 5 }),
+    ]);
+    const r = useAbility(s, 'r', 0, hex(0, 0));
+    const hit = r.events.find((e) => e.type === 'DAMAGE');
+    expect(hit && hit.type === 'DAMAGE' && hit.backstab).toBe(false);
+    expect(damageTo(r.events, 'p')).toBe(5);
+    expect(unit(r.state, 'r').malice).toBe(1);
+  });
 });
 
 describe('empty-hex attacks', () => {

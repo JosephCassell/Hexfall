@@ -12,6 +12,7 @@ import { threatZone, type ThreatZone } from '../../engine/threat';
 import { abilityAt, effectiveRange, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
 import type { AbilityDef, AbilityInstance, CombatState, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
+import { tutorialCastOnly } from '../../tutorial/script';
 
 export function isSupportAbility(def: AbilityDef): boolean {
   return !def.effects.some(
@@ -57,6 +58,7 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const hoverHex = useGame((s) => s.hoverHex);
   const isAnimating = useGame((s) => s.isAnimating);
   const inspectUnitId = useGame((s) => s.inspectUnitId);
+  const tutorial = useGame((s) => s.tutorial);
 
   const deploying = combat.phase === 'DEPLOY';
   const turnUnit = activeUnit(combat);
@@ -70,10 +72,12 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
     () => (canInteract && selected && selected.alive && !entry ? heroMoveOptions(combat, selected.id) : null),
     [canInteract, combat, selected, entry],
   );
-  const targetKeys = useMemo(
-    () => (canInteract && selected && entry ? new Set(validTargets(combat, selected, entry.def).map(hexKey)) : new Set<string>()),
-    [canInteract, combat, selected, entry],
-  );
+  const targetKeys = useMemo(() => {
+    if (!canInteract || !selected || !entry) return new Set<string>();
+    // Tutorial: while the Mage's spells are locked to the barrel, only the barrel shows as a target.
+    const only = tutorialCastOnly(tutorial, combat, selected);
+    return new Set(validTargets(combat, selected, entry.def).filter((h) => !only || hexEquals(h, only)).map(hexKey));
+  }, [canInteract, combat, selected, entry, tutorial]);
   const preview = useMemo(() => {
     if (!canInteract || !selected || selectedAbility === null || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
     return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost);

@@ -41,7 +41,7 @@ export const ATTRIBUTE_INFO: Record<UnitAttribute, { name: string; text: string 
   big: { name: 'Big', text: 'Too big to fall into a pit: pushing it into one is like hitting a wall. Lava still burns it.' },
   volatile: { name: 'Volatile', text: 'Bursts when set on fire, dealing damage and Burn to every unit next to it — its allies included.' },
   mindless: { name: 'Mindless', text: 'Always takes the shortest path to a hero — straight through lava and spikes, and even into pits.' },
-  object: { name: 'Structure', text: 'Never moves, cannot be pushed, and is immune to Bleed, Burn, Freeze, Stun, Root and Taunt.' },
+  object: { name: 'Structure', text: 'Never moves, cannot be pushed or backstabbed, and is immune to Bleed, Burn, Freeze, Stun, Root and Taunt.' },
   frail: { name: 'Frail', text: 'Takes 50% more damage from melee attacks and Bleed.' },
   skeleton: { name: 'Skeleton', text: 'Undead bone: immune to Bleed.' },
   one_eyed: { name: 'One-Eyed', text: 'Critical hits strike the eye, rooting it for 1 turn.' },

@@ -11,6 +11,7 @@ import { hexKey, keyToHex, type Hex } from '../../engine/hex';
 import type { CombatState } from '../../engine/types';
 import type { BoardOverlays } from '../../components/board/useBoardOverlays';
 import { useGame } from '../../store/gameStore';
+import { TUTORIAL_STEPS } from '../../tutorial/script';
 import { hexToWorld } from '../../ui/layout';
 import { useHeightOf } from '../heights';
 import { useInstances } from '../instancing';
@@ -67,6 +68,9 @@ export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { comba
   const heightOf = useHeightOf(combat);
   const telegraphs = useGame((s) => s.telegraphs);
   const windupHexes = useMemo(() => telegraphs.flatMap((t) => t.hexes), [telegraphs]);
+  // Tutorial: the hexes the coach card points at (e.g. where to stand for a push), ringed in gold.
+  const tutorialStep = useGame((s) => s.tutorial?.step);
+  const tutorialHexes = useMemo(() => (tutorialStep === undefined ? [] : (TUTORIAL_STEPS[tutorialStep]?.hexes ?? [])), [tutorialStep]);
 
   const threatLayers = useMemo(() => {
     if (!o.threat) return null;
@@ -120,6 +124,7 @@ export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { comba
           style={o.support ? { color: '#4ade80', fill: 0.38, ring: 0.95 } : { color: '#f43f5e', fill: 0.42, ring: 0.95 }}
         />
       )}
+      <HexDecals hexes={tutorialHexes} heightOf={heightOf} layer={6} style={{ color: '#fcd34d', fill: 0.18, ring: 1 }} />
       <HexDecals hexes={hoverHexes} heightOf={heightOf} layer={6} style={{ color: '#ffffff', fill: 0.08, ring: 0.7 }} />
 
       {pathPoints && pathPoints.length > 1 && (

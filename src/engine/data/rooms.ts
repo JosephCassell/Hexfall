@@ -112,8 +112,8 @@ function areaFactor(r: number): number {
 export function roomScaling(room: number): RoomScaling {
   const postBoss = room > 7 ? 1.20 : 1;
   return {
-    hp: (1 + 0.25 * (room - 1)) * postBoss,
-    dmg: (1 + 0.05 * (room - 1)) * postBoss,
+    hp: (1 + 0.15 * (room - 1)) * postBoss,
+    dmg: (1 + 0.1 * (room - 1)) * postBoss,
   };
 }
 

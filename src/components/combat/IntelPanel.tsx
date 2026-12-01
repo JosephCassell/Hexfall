@@ -350,7 +350,7 @@ export function IntelPanel({ width }: { width: number }) {
   const inspectRef = useRef<HTMLElement>(null);
   if (!combat) return null;
   return (
-    <aside className="flex min-h-0 shrink-0 flex-col" style={{ width }}>
+    <aside data-tutorial="intel" className="flex min-h-0 shrink-0 flex-col" style={{ width }}>
       <section ref={inspectRef} className="panel shrink-0 overflow-hidden" style={{ height: inspectHeight, maxHeight: 'calc(100% - 100px)' }}>
         <Zoom scale={scale} className="scroll-thin h-full overflow-y-auto p-3">
           <div className="mb-2 flex items-center justify-between">

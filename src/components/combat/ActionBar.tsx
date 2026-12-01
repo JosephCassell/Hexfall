@@ -14,6 +14,7 @@ import { AbilityIcon } from '../art/AbilityIcon';
 import { AbilityTooltipContent, ApPips, LevelStars, MalicePips, ManaPips, PrepBadge, StanceBadge, ZealPips } from '../ui/AbilityTooltip';
 import { Portrait } from '../ui/Portrait';
 import { Tooltip } from '../ui/Tooltip';
+import { tutorialCastIssue } from '../../tutorial/script';
 
 export function ActionBar() {
   const combat = useGame((s) => s.combat);
@@ -28,6 +29,7 @@ export function ActionBar() {
   const meditate = useGame((s) => s.meditate);
   const manaSurge = useGame((s) => s.manaSurge);
   const slipAway = useGame((s) => s.slipAway);
+  const tutorial = useGame((s) => s.tutorial);
   const maxAbilities = useGame((s) => (s.devMode ? MAX_ABILITIES : (s.runModifiers.maxAbilities ?? MAX_ABILITIES)));
   if (!combat) return null;
   const unit = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
@@ -55,7 +57,8 @@ export function ActionBar() {
     const passive = !!def.passive;
     const variableZealReady = !!def.variableZeal && (unit.zeal ?? 0) > 0 && check.ok;
     const stanceEffect = def.effects.find((e): e is { type: 'stance'; stance: StanceId } => e.type === 'stance');
-    const disabled = locked || !check.ok;
+    const tutorialIssue = passive ? null : tutorialCastIssue(tutorial, combat, unit, i);
+    const disabled = locked || !check.ok || !!tutorialIssue;
     return (
       <Tooltip key={`${inst.id}-${i}`} content={<AbilityTooltipContent abilityId={inst.id} level={inst.level} classId={unit.defId} />}>
         <button
@@ -117,6 +120,11 @@ export function ActionBar() {
               Need prep
             </span>
           )}
+          {tutorialIssue && check.ok && !locked && (
+            <span className="pointer-events-none absolute left-5 top-1 text-[7px] font-bold uppercase leading-none text-amber-300">
+              {tutorialIssue}
+            </span>
+          )}
           {variableZealReady && (
             <span className="pointer-events-none absolute left-5 top-1 text-[7px] font-bold uppercase leading-none text-yellow-300">
               Infuse
@@ -173,7 +181,7 @@ export function ActionBar() {
           </div>
         </div>
       )}
-      <div className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+      <div data-tutorial="action-bar" className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
       <div className="flex items-center gap-3 pr-2">
         <Portrait defId={unit.defId} size={56} />
         <div className="leading-tight">

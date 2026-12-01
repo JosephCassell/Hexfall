@@ -7,6 +7,7 @@ import { getHeroClass } from '../engine/data/heroes';
 import { canReplacePrimaryWith, canReplaceWith, canUpgrade, isChoiceComplete, isKitFull, LOCKED_SLOT, promotablePrimaryIndices, type DraftChoice } from '../engine/run';
 import type { HeroRunState } from '../engine/types';
 import { useGame } from '../store/gameStore';
+import { useTips } from '../store/tips';
 import { AbilityIcon } from './art/AbilityIcon';
 import { AbilityTooltipContent, ApPips, LevelStars } from './ui/AbilityTooltip';
 import { PartyGear } from './PartyGear';
@@ -251,6 +252,7 @@ function HeroDraft({
 }
 
 export function DraftModal() {
+  useTips(['draft']);
   const party = useGame((s) => s.party);
   const offers = useGame((s) => s.draftOffers);
   const choices = useGame((s) => s.draftChoices);

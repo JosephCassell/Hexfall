@@ -1,6 +1,6 @@
 /**
  * HUD above a unit: HP bar (with incoming-damage preview), shield, AP/MP pips for heroes,
- * status icons and attribute badges. Plain DOM in a ScreenLabel, so it stays crisp at every zoom/angle.
+ * status icons and Boss/Elite badges. Plain DOM in a ScreenLabel, so it stays crisp at every zoom/angle.
  */
 
 import { getStance } from '../../engine/data/stances';
@@ -68,15 +68,10 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
             ))}
           </div>
         )}
-        {(unit.attributes.length > 0 || unit.boss || unit.elite) && (
+        {(unit.boss || unit.elite) && (
           <div className="flex gap-0.5 text-[7.5px] font-bold uppercase tracking-wide text-amber-200">
             {unit.boss && <span className="rounded-sm bg-black/70 px-0.5">Boss</span>}
             {unit.elite && <span className="rounded-sm bg-black/70 px-0.5 text-amber-300">Elite</span>}
-            {unit.attributes.map((a) => (
-              <span key={a} className="rounded-sm bg-black/70 px-0.5">
-                {a}
-              </span>
-            ))}
           </div>
         )}
       </div>

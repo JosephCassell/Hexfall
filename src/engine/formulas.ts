@@ -1,6 +1,7 @@
 import {
   BACKSTAB_MULT,
   BASTION_ARMOR,
+  BASTION_DAMAGE_MULT,
   CRIT_MULT,
   PROJECTILE_HIT_CHANCE,
   SHATTER_MULT,
@@ -231,7 +232,7 @@ export function hasRearArc(u: Unit): boolean {
 
 /** The attacker stands behind the target: directly behind, or anywhere in the rear arc with that passive. */
 export function isBackstab(source: Unit | null, target: Unit): boolean {
-  if (!source || source.id === target.id) return false;
+  if (!source || source.id === target.id || hasAttr(target, 'object')) return false;
   const dir = directionBetween(target.pos, source.pos);
   if (dir < 0) return false;
   // 0 = the way the target faces, 3 = directly behind; 2 and 4 are behind-left and behind-right.
@@ -374,7 +375,8 @@ export function computeDamage(
   let amount = base;
   if (source && kind === 'attack') {
     const f = statusFlags(source);
-    const stanceMult = source.stance === 'vanguard' ? VANGUARD_DAMAGE_MULT : 1;
+    const stanceMult =
+      source.stance === 'vanguard' ? VANGUARD_DAMAGE_MULT : source.stance === 'bastion' ? BASTION_DAMAGE_MULT : 1;
     const executeMult =
       (source.malice ?? 0) > 0 && target.maxHp > 0
         ? 1 + source.malice! * ROGUE_MALICE_EXECUTE_PCT * Math.max(0, 1 - target.hp / target.maxHp)

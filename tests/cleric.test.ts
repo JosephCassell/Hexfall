@@ -287,8 +287,8 @@ describe('cleric zeal & subclasses', () => {
 
     const healed = useAbility(combatState([c, ally, foe]), 'c', 0, hex(1, 2));
     expect(healed.ok).toBe(true);
-    // c_mend heals 7 + 1 (healShieldBonus) = 8 -> 28 HP, and +1 Zeal -> 3 Zeal
-    expect(healed.state.units.find((u) => u.id === 'a')!.hp).toBe(28);
+    // c_mend heals 5 + 1 (healShieldBonus) = 6 -> 26 HP, and +1 Zeal -> 3 Zeal
+    expect(healed.state.units.find((u) => u.id === 'a')!.hp).toBe(26);
     expect(healed.state.units.find((u) => u.id === 'c')!.zeal).toBe(3);
 
     // Smite infusing 2 Zeal: 5 base + 2*(2 + 1 smiteZealBonus) = 11 dmg, and +4 Shield from shieldOnZealSpend

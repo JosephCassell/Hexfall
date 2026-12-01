@@ -88,7 +88,7 @@ export function TurnOrder() {
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center px-2">
-      <div className="flex max-w-full items-center gap-1.5 overflow-hidden rounded-xl border border-white/10 bg-black/50 px-2 py-1.5 backdrop-blur-sm">
+      <div data-tutorial="turn-order" className="flex max-w-full items-center gap-1.5 overflow-hidden rounded-xl border border-white/10 bg-black/50 px-2 py-1.5 backdrop-blur-sm">
         <span className="panel-title mr-1 hidden rotate-180 text-[9px] [writing-mode:vertical-rl] md:block">Round {combat.turn}</span>
         {groupSlots.length > 0 && (
           <div

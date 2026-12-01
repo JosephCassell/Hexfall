@@ -59,7 +59,7 @@ describe('mage leyline AoE & unbound focus', () => {
   });
 
   it('Arcane Pulse and Ley Beam generate mana for each enemy hit in AoE', () => {
-    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3), { mana: 0 }), 'm_arcane_pulse', 'm_ley_beam');
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3), { mana: 1 }), 'm_arcane_pulse', 'm_ley_beam');
     const e1 = makeUnit('e1', 'thrall', hex(0, 1), { hp: 20, maxHp: 20 });
     const e2 = makeUnit('e2', 'thrall', hex(1, 0), { hp: 20, maxHp: 20 });
     const e3 = makeUnit('e3', 'thrall', hex(0, 0), { hp: 20, maxHp: 20 });

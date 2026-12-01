@@ -90,6 +90,7 @@ import type {
   RunModifiers,
   Telegraph,
   TrainingCost,
+  Unit,
   VaultChest,
   VaultCoin,
   VaultFeature,
@@ -110,6 +111,8 @@ import {
 } from '../engine/dev';
 import { discardItem, itemAt, moveItem, type ItemLoc } from '../engine/inventory';
 import { bumpLogId, cancelPlayback, nextLogId, playEvents } from './playback';
+import { createTutorialCombat, tutorialParty } from '../engine/tutorial';
+import { TUTORIAL_STEPS, tutorialCastIssue, tutorialSlayer, type TutorialEvent } from '../tutorial/script';
 import { clearRun, loadRun, saveRun, type RoomStart } from './persist';
 
 export type Screen = 'select' | 'blessing' | 'combat' | 'draft' | 'path' | 'encounter' | 'victory' | 'defeat' | 'dev';
@@ -271,6 +274,8 @@ export interface GameState {
   devConfig: DevConfig;
   devMode: boolean;
   devArm: DevArm | null;
+  /** The guided first fight, while it runs: the coach card showing, and the furthest step reached (Back re-reads earlier cards). */
+  tutorial: TutorialProgress | null;
 
   setSpeed: (speed: PlaybackSpeed) => void;
   /** Step through 1× → 2× → 3× → 1×. */
@@ -364,6 +369,30 @@ export interface GameState {
   reviveHero: (heroId: string) => void;
   /** Gear: throw an item away. Outside combat only. */
   discardItem: (at: ItemLoc) => void;
+  /** Start (or restart) the guided tutorial fight. It never touches the saved run. */
+  startTutorial: () => void;
+  /** Move the tutorial on to its next coach card. */
+  nextTutorialStep: () => void;
+  /** Re-read the previous coach card. */
+  prevTutorialStep: () => void;
+}
+
+export interface TutorialProgress {
+  /** The card on screen. */
+  step: number;
+  /** The step the fight has actually reached; cards before it are being re-read. */
+  furthest: number;
+  /**
+   * Damage the Spellbane Slayer took, quoted by the coach cards: from the Mage's spell, from the Guardian's
+   * blow, from the Uproot combo if that blow shoved it while Rooted, and from slamming into whatever stopped it.
+   */
+  notes?: { magic?: number; physical?: number; uproot?: number; bump?: number };
+}
+
+/** The furthest step is done: move it on, and bring the card along unless the player is re-reading an earlier one. */
+export function advanceTutorial(t: TutorialProgress): TutorialProgress {
+  const furthest = Math.min(TUTORIAL_STEPS.length, t.furthest + 1);
+  return { ...t, furthest, step: t.step === t.furthest ? furthest : t.step };
 }
 
 export interface DevArm {
@@ -394,8 +423,8 @@ function saveDevConfig(config: DevConfig): void {
 
 /** Save after every settled change to the run; finished runs delete their save. */
 function persistRun(s: GameState, prev: GameState): void {
-  // Sandbox fights never touch the saved run.
-  if (s.devMode || s.screen === 'dev') return;
+  // Sandbox and tutorial fights never touch the saved run.
+  if (s.devMode || s.tutorial || s.screen === 'dev') return;
   const changed =
     s.screen !== prev.screen ||
     s.combat !== prev.combat ||
@@ -639,6 +668,8 @@ export const useGame = create<GameState>((set, get) => {
       set({ screen: 'dev', combat: null, view: {}, fx: [] });
       return;
     }
+    // The tutorial ends on the board: its coach card shows the outcome.
+    if (get().tutorial) return;
     if (combat.phase === 'DEFEAT') {
       set({ screen: 'defeat' });
       return;
@@ -702,8 +733,47 @@ export const useGame = create<GameState>((set, get) => {
     set({ party: recovered, gold: nextGold, draftOffers: offers, draftChoices: {}, legendaryChoices, screen: 'draft' });
   };
 
+  /** Tell the tutorial the player just did something; the step the fight has reached ends if it was waiting for that. */
+  const tutorialEvent = (ev: TutorialEvent) => {
+    const t = get().tutorial;
+    if (t && TUTORIAL_STEPS[t.furthest]?.on?.includes(ev)) set({ tutorial: advanceTutorial(t) });
+  };
+
+  /** Tutorial: a hero's ability hit the Spellbane Slayer; note the damage for the coach cards and report it. */
+  const tutorialSlayerHit = (caster: Unit, target: Hex, result: ActionResult) => {
+    const t = get().tutorial;
+    const before = tutorialSlayer(get().combat);
+    // Aimed at the Slayer (hero attacks always connect in the tutorial; resisted hits may round down to 0).
+    if (!t || !result.ok || !before || !hexEquals(target, before.pos)) return;
+    // The blow itself only: knock-on damage (Uproot, bumps) would muddy the magical-vs-physical comparison.
+    const hits = result.events.filter((e) => e.type === 'DAMAGE' && e.unitId === before.id && e.source === 'attack');
+    const dealt = hits.reduce((sum, e) => (e.type === 'DAMAGE' ? sum + e.amount + e.absorbed : sum), 0);
+    const kind = caster.defId === 'mage' ? 'magic' : caster.defId === 'guardian' ? 'physical' : null;
+    if (!kind) return;
+    // Uproot: the combo event, then its own hit on the Slayer.
+    const comboAt = result.events.findIndex((e) => e.type === 'COMBO' && e.combo === 'uproot' && e.unitId === before.id);
+    const uprootHit = comboAt < 0 ? undefined : result.events.slice(comboAt).find((e) => e.type === 'DAMAGE' && e.unitId === before.id);
+    const uproot = uprootHit?.type === 'DAMAGE' ? uprootHit.amount + uprootHit.absorbed : undefined;
+    // Bump: knock-on damage other than Uproot (shoved into a wall, a unit, or a pit edge it can't fall past).
+    const knock = result.events.reduce(
+      (sum, e) => (e.type === 'DAMAGE' && e.unitId === before.id && e.source === 'bump' ? sum + e.amount + e.absorbed : sum),
+      0,
+    );
+    const bump = knock - (uproot ?? 0);
+    const extra = { ...(uproot !== undefined ? { uproot } : {}), ...(bump > 0 ? { bump } : {}) };
+    set({ tutorial: { ...t, notes: { ...t.notes, [kind]: dealt, ...extra } } });
+    tutorialEvent(kind === 'magic' ? 'slayerMagic' : 'slayerPhysical');
+  };
+
   const applyResult = (result: ActionResult, after?: () => void) => {
     if (!result.ok) return;
+    if (get().tutorial) {
+      if (result.events.some((e) => e.type === 'EXPLODE')) tutorialEvent('barrel');
+      const fell = result.events.some(
+        (e) => e.type === 'SKIP' && (e.reason === 'Into the pit!' || e.reason === 'Into the abyss!') && getUnit(result.state, e.unitId)?.team === 'enemy',
+      );
+      if (fell) tutorialEvent('pitKill');
+    }
     const before = get().combat;
     const ghostBarrels = before
       ? Object.values(before.tiles)
@@ -806,6 +876,7 @@ export const useGame = create<GameState>((set, get) => {
     devConfig: loadDevConfig(),
     devMode: false,
     devArm: null,
+    tutorial: null,
 
     setSpeed: (speed) => {
       try {
@@ -846,6 +917,7 @@ export const useGame = create<GameState>((set, get) => {
         encounterResult: null,
         devMode: false,
         devArm: null,
+        tutorial: null,
       });
     },
 
@@ -926,6 +998,7 @@ export const useGame = create<GameState>((set, get) => {
       set({
         devMode: false,
         devArm: null,
+        tutorial: null,
         screen: run.screen,
         party: run.party,
         room: run.room,
@@ -1024,13 +1097,13 @@ export const useGame = create<GameState>((set, get) => {
     backToMenu: () => {
       cancelPlayback();
       setMusicMood('menu');
-      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
+      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     openDev: () => {
       cancelPlayback();
       setMusicMood('calm');
-      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
+      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     setDevConfig: (config) => {
@@ -1142,6 +1215,60 @@ export const useGame = create<GameState>((set, get) => {
       if (next) set({ party: next });
     },
 
+    startTutorial: () => {
+      unlockAudio();
+      startMusic();
+      cancelPlayback();
+      const party = tutorialParty();
+      const combat = createTutorialCombat(party);
+      setMusicMood('calm');
+      playSfx('door');
+      set({
+        screen: 'combat',
+        tutorial: { step: 0, furthest: 0 },
+        devMode: false,
+        devArm: null,
+        party,
+        room: 1,
+        gold: 0,
+        stats: { kills: 0, turns: 0, damageDealt: 0 },
+        roomStart: null,
+        runBuffs: {},
+        runModifiers: {},
+        blessingState: null,
+        blessing: null,
+        roomHistory: [],
+        combat,
+        view: viewFromCombat(combat),
+        fx: [],
+        ghostBarrels: [],
+        ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
+        telegraphs: [],
+        log: [{ id: nextLogId(), text: '— Tutorial —', tone: 'header' }],
+        isAnimating: false,
+        activeUnitId: null,
+        selectedUnitId: controlledHero(combat),
+        selectedAbility: null,
+        selectedZeal: 0,
+        hoverHex: null,
+        inspectUnitId: null,
+        banner: { text: 'Tutorial', sub: 'Deploy your party in the bottom two rows', tone: 'room', tick: Date.now() },
+      });
+    },
+
+    nextTutorialStep: () => {
+      const t = get().tutorial;
+      if (!t) return;
+      // Re-reading: page forward. At the live step: only a card that waits on nothing (or a Skip) moves the fight's step on.
+      if (t.step < t.furthest) set({ tutorial: { ...t, step: t.step + 1 } });
+      else set({ tutorial: advanceTutorial(t) });
+    },
+
+    prevTutorialStep: () => {
+      const t = get().tutorial;
+      if (t && t.step > 0) set({ tutorial: { ...t, step: t.step - 1 } });
+    },
+
     selectUnit: (id) => {
       const combat = get().combat;
       if (deploying()) {
@@ -1177,14 +1304,20 @@ export const useGame = create<GameState>((set, get) => {
       }
       const unit = getUnit(combat, selectedUnitId);
       if (!unit || !canCast(unit, index).ok) return;
+      if (tutorialCastIssue(get().tutorial, combat, unit, index)) {
+        playSfx('error');
+        return;
+      }
       if (selectedAbility === index) {
         set({ selectedAbility: null, selectedZeal: 0 });
         return;
       }
       const entry = abilityAt(unit, index);
       if (entry && entry.def.target === 'self') {
-        applyResult(useAbility(combat, unit.id, index, unit.pos));
+        const result = useAbility(combat, unit.id, index, unit.pos);
+        applyResult(result);
         set({ selectedAbility: null, selectedZeal: 0 });
+        if (result.ok) tutorialEvent('ability');
         return;
       }
       playSfx('select');
@@ -1220,6 +1353,7 @@ export const useGame = create<GameState>((set, get) => {
           if (result.ok) {
             playSfx('place');
             set({ combat: result.state, view: viewFromCombat(result.state, view) });
+            tutorialEvent('deploy');
           }
         }
         return;
@@ -1242,10 +1376,18 @@ export const useGame = create<GameState>((set, get) => {
 
       if (selected && selectedAbility !== null) {
         const entry = abilityAt(selected, selectedAbility);
+        // Tutorial: the Mage's spells only go at the barrel; any other click keeps the spell armed.
+        if (entry && tutorialCastIssue(get().tutorial, combat, selected, selectedAbility, h)) {
+          playSfx('error');
+          return;
+        }
         if (entry && isValidTarget(combat, selected, entry.def, h)) {
           const zealBoost = entry.def.variableZeal ? Math.max(0, Math.min(selected.zeal ?? 0, get().selectedZeal)) : 0;
-          applyResult(useAbility(combat, selected.id, selectedAbility, h, zealBoost));
+          const result = useAbility(combat, selected.id, selectedAbility, h, zealBoost);
+          tutorialSlayerHit(selected, h, result);
+          applyResult(result);
           set({ selectedAbility: null, selectedZeal: 0 });
+          if (result.ok) tutorialEvent('ability');
           return;
         }
         // A near miss (no line of sight, too close, wrong kind of target) keeps the ability armed;
@@ -1267,7 +1409,9 @@ export const useGame = create<GameState>((set, get) => {
       if (selected && selected.alive) {
         const { destinations } = heroMoveOptions(combat, selected.id);
         if (destinations.has(hexKey(h))) {
-          applyResult(moveUnit(combat, selected.id, h));
+          const result = moveUnit(combat, selected.id, h);
+          applyResult(result);
+          if (result.ok) tutorialEvent('move');
           return;
         }
       }
@@ -1284,7 +1428,9 @@ export const useGame = create<GameState>((set, get) => {
       }
       if (locked()) return;
       set({ selectedAbility: null, selectedZeal: 0 });
-      applyResult(endHeroTurn(combat));
+      const result = endHeroTurn(combat);
+      applyResult(result);
+      if (result.ok) tutorialEvent('endTurn');
     },
 
     guard: () => {
@@ -1297,6 +1443,7 @@ export const useGame = create<GameState>((set, get) => {
       }
       set({ selectedAbility: null, selectedZeal: 0 });
       applyResult(result);
+      tutorialEvent('guard');
     },
 
     meditate: () => {
@@ -1355,6 +1502,7 @@ export const useGame = create<GameState>((set, get) => {
       if (result.ok) {
         playSfx('ui');
         set({ combat: result.state, view: viewFromCombat(result.state, get().view) });
+        tutorialEvent('facing');
       }
     },
 
@@ -1673,7 +1821,7 @@ function visibleItemIds(s: GameState): string[] {
 
 /** Remember every item the player has been shown, so later rolls never repeat it. */
 useGame.subscribe((s, prev) => {
-  if (s.devMode || s.screen === 'dev' || s.screen === 'select') return;
+  if (s.devMode || s.tutorial || s.screen === 'dev' || s.screen === 'select') return;
   if (s.party === prev.party && s.encounter === prev.encounter && s.combat === prev.combat && s.blessingState === prev.blessingState) return;
   const known = new Set(s.seenItems);
   const fresh = [...new Set(visibleItemIds(s))].filter((id) => !known.has(id));
@@ -1681,3 +1829,10 @@ useGame.subscribe((s, prev) => {
 });
 
 useGame.subscribe(persistRun);
+
+/** Tutorial steps that wait on the game (not a player action) end as soon as it gets there. */
+useGame.subscribe((s) => {
+  const t = s.tutorial;
+  const step = t ? TUTORIAL_STEPS[t.furthest] : undefined;
+  if (t && step?.until?.(s)) useGame.setState({ tutorial: advanceTutorial(t) });
+});

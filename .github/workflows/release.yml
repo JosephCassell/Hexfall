@@ -31,6 +31,9 @@ jobs:
           node-version: 24
           cache: npm
 
+      # Match the npm that wrote package-lock.json; older npm rejects its optional wasm entries.
+      - run: npm install -g npm@11.6.2
+
       - run: npm ci
 
       - run: npm run build

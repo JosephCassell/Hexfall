@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import type { ProjectileKind } from '../../engine/types';
 import { PROJECTILE_COLORS } from '../../ui/layout';
 import { noRaycast } from '../resources';
-import { emit, type V3 } from './particles';
+import { emit, type V3 } from './particleSystem';
 
 
 /** Arc apex height per hex of distance. */

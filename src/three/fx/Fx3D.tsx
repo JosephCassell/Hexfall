@@ -3,7 +3,7 @@
 import type { Hex } from '../../engine/hex';
 import { useGame } from '../../store/gameStore';
 import { hexToWorld } from '../../ui/layout';
-import type { V3 } from './particles';
+import type { V3 } from './particleSystem';
 import { Projectile3D } from './Projectile3D';
 import { Bump3D, Poof3D, TrapSpring3D, Vfx3D } from './Vfx3D';
 

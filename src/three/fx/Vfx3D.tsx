@@ -1,6 +1,6 @@
 /**
  * Impact effects in 3D for every VfxKind, plus bump / poof / trap. Each one is a particle burst
- * (see particles.ts) plus a short-lived mesh: expanding ground ring, light beam, slash arc, sky bolt
+ * (see particleSystem.ts) plus a short-lived mesh: expanding ground ring, light beam, slash arc, sky bolt
  * or rune circle. Colours come from VFX_COLORS so 2D and 3D speak the same colour language.
  */
 
@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import type { VfxKind } from '../../engine/types';
 import { VFX_COLORS } from '../../ui/layout';
 import { noRaycast } from '../resources';
-import { emit, type V3 } from './particles';
+import { emit, type V3 } from './particleSystem';
 
 /** Calls `onStart` once after `delay` s, then `onFrame(t)` with t in [0, 1] over `dur` s. */
 function useTimeline(delay: number, dur: number, onStart: () => void, onFrame: (t: number) => void): void {

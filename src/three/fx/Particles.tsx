@@ -1,7 +1,7 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useState } from 'react';
 import * as THREE from 'three';
-import { ParticleSystem, particles } from './particles';
+import { ParticleSystem, particles } from './particleSystem';
 
 /** Mounts the shared particle systems and steps them every frame. */
 export function Particles({ capacity = 1600 }: { capacity?: number }) {

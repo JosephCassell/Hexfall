@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ParticleSystem } from '../src/three/fx/particles';
+import { ParticleSystem } from '../src/three/fx/particleSystem';
 
 const burst = { at: [0, 0, 0] as const, count: 10, color: '#ffffff', speed: [1, 2] as const, life: [0.5, 0.5] as const, size: [0.1, 0.01] as const };
 

@@ -7,7 +7,7 @@ import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { hexNoise } from '../../ui/layout';
-import { emit } from '../fx/particles';
+import { emit } from '../fx/particleSystem';
 import { useInstances, type InstanceXform } from '../instancing';
 import type { Mood } from '../lighting/mood';
 import type { QualityPreset } from '../quality';

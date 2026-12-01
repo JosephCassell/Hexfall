@@ -7,7 +7,7 @@ import { Canvas } from '@react-three/fiber';
 import { lazy, Suspense, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useViewSettings } from '../store/viewSettings';
 import { FpsSampler } from './FpsMeter';
-import { particles } from './fx/particles';
+import { particles } from './fx/particleSystem';
 import { Lights } from './lighting/Lights';
 import { roomMood } from './lighting/mood';
 import { QUALITY, type QualityPreset } from './quality';

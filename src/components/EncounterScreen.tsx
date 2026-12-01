@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { getAbility } from '../engine/data/abilities';
-import { MAX_ABILITY_LEVEL } from '../engine/data/constants';
+import { canLevelUp, getAbility, isLegendary, maxLevelOf } from '../engine/data/abilities';
 import { getItem } from '../engine/data/items';
 import {
   applyBoon,
@@ -13,6 +12,8 @@ import {
   equipItem,
   isStarterAbility,
   itemName,
+  canSellItem,
+  itemSellPrice,
   makePact,
   pactCostLabel,
   payPactCost,
@@ -22,13 +23,15 @@ import {
   type CampfireChoice,
   type TrainingChoice,
 } from '../engine/encounters';
-import type { BloodPact, Boon, Corruption, Encounter, HeroRunState, ItemInstance, TrainingCost } from '../engine/types';
+import type { BloodPact, Boon, Corruption, Encounter, HeroRunState, ItemInstance, MerchantOffer, TrainingCost, VaultCollected } from '../engine/types';
 import { AbilityTooltipContent, LevelStars } from './ui/AbilityTooltip';
 import { Tooltip } from './ui/Tooltip';
 import { useGame } from '../store/gameStore';
+import { freeSlotFor, SLOT_INFO } from '../engine/inventory';
 import { AbilityIcon } from './art/AbilityIcon';
 import { HeroSheet } from './HeroSheet';
-import { ItemChip, ModList, PassiveList, RarityTag } from './ui/ItemChip';
+import { PartyGear } from './PartyGear';
+import { ItemChip, ModList, PassiveList, RarityTag, SlotTag } from './ui/ItemChip';
 
 const ACCENT: Record<Encounter['kind'], string> = {
   spring: 'text-sky-200 [text-shadow:0_0_24px_rgba(56,189,248,0.5)]',
@@ -38,6 +41,9 @@ const ACCENT: Record<Encounter['kind'], string> = {
   bloodShrine: 'text-rose-200 [text-shadow:0_0_24px_rgba(244,63,94,0.6)]',
   training: 'text-orange-100 [text-shadow:0_0_24px_rgba(251,146,60,0.5)]',
   campfire: 'text-amber-200 [text-shadow:0_0_24px_rgba(245,158,11,0.6)]',
+  merchant: 'text-emerald-200 [text-shadow:0_0_24px_rgba(52,211,153,0.6)]',
+  recruit: 'text-cyan-200 [text-shadow:0_0_24px_rgba(34,211,238,0.6)]',
+  vault: 'text-emerald-200 [text-shadow:0_0_24px_rgba(52,211,153,0.6)]',
 };
 
 function Card({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -70,47 +76,24 @@ function Spring({ healPct }: { healPct: number }) {
         ))}
       </div>
       <button type="button" onClick={drink} className="btn-arcane mt-6 px-10 py-3 text-white">
-        Drink (+{Math.round(healPct * 100)}% HP to everyone)
+        Drink (+{Math.round(healPct * 100)}% HP to every living hero)
       </button>
     </>
   );
 }
 
-/** Pick a hero (and, if their pack is full, an item to drop) for something they'll receive. */
+/** Pick a hero for something they'll receive. */
 function useHeroPick() {
   const [heroId, setHeroId] = useState<string | null>(null);
-  const [replace, setReplace] = useState<number | undefined>(undefined);
-  return {
-    heroId,
-    replace,
-    pick: (id: string) => {
-      setHeroId(id);
-      setReplace(undefined);
-    },
-    setReplace,
-  };
+  return { heroId, pick: (id: string) => setHeroId(id) };
 }
 
-function ReplaceList({ hero, replace, onReplace }: { hero: HeroRunState; replace?: number; onReplace: (i: number) => void }) {
-  return (
-    <div className="space-y-1">
-      {hero.items.map((it, i) => (
-        <div key={it.uid} className="flex items-center gap-1">
-          <ItemChip item={it} />
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onReplace(i);
-            }}
-            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold ${replace === i ? 'bg-rose-500 text-white' : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/30'}`}
-          >
-            Drop
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+/** Where a received item will go: worn in a free slot, the backpack, or nowhere (no room). */
+function ReceiveNote({ hero, item }: { hero: HeroRunState; item: ItemInstance }) {
+  const slot = freeSlotFor(hero, item.defId);
+  if (slot) return <p className="text-[10px] text-emerald-300/80">Worn in the {SLOT_INFO[slot].name.toLowerCase()} slot.</p>;
+  if (canEquip(hero, item)) return <p className="text-[10px] text-sky-300/80">Slot taken: goes into the backpack.</p>;
+  return <p className="text-[10px] text-rose-300/80">No free slot and the backpack is full.</p>;
 }
 
 function Treasure({ items }: { items: ItemInstance[] }) {
@@ -120,8 +103,7 @@ function Treasure({ items }: { items: ItemInstance[] }) {
   const hp = useHeroPick();
   const item = itemIndex !== null ? items[itemIndex] : null;
   const hero = party.find((h) => h.id === hp.heroId) ?? null;
-  const full = hero ? !canEquip(hero) : false;
-  const ready = item && hero && (!full || hp.replace !== undefined);
+  const ready = item && hero && canEquip(hero, item);
 
   return (
     <>
@@ -135,8 +117,9 @@ function Treasure({ items }: { items: ItemInstance[] }) {
               </span>
               <div className="font-display text-base text-amber-100">{itemName(it)}</div>
               <RarityTag defId={it.defId} />
+              <SlotTag defId={it.defId} />
               <ModList mods={it.stats} className="justify-center" />
-              <PassiveList passives={def.passives} />
+              <PassiveList passives={def.passives} classId={def.kind === 'bow' ? 'archer' : def.kind === 'dagger' ? 'rogue' : undefined} />
               <p className="text-[11px] italic leading-snug text-slate-400">{def.flavor}</p>
             </Card>
           );
@@ -146,7 +129,7 @@ function Treasure({ items }: { items: ItemInstance[] }) {
       <div className="mt-3 flex flex-wrap justify-center gap-3">
         {party.map((h) => {
           const chosen = h.id === hp.heroId;
-          const preview = chosen && item ? equipItem(h, item, canEquip(h) ? undefined : hp.replace) : undefined;
+          const preview = chosen && item ? equipItem(h, item) : undefined;
           return (
             <HeroSheet
               key={h.id}
@@ -154,9 +137,8 @@ function Treasure({ items }: { items: ItemInstance[] }) {
               active={chosen}
               preview={preview !== h ? preview : undefined}
               onClick={item ? () => hp.pick(h.id) : undefined}
-              items={chosen && item && !canEquip(h) ? <ReplaceList hero={h} replace={hp.replace} onReplace={hp.setReplace} /> : undefined}
             >
-              {chosen && item && !canEquip(h) && <p className="text-[10px] text-rose-300/80">Pack full: choose an item to drop.</p>}
+              {chosen && item && <ReceiveNote hero={h} item={item} />}
             </HeroSheet>
           );
         })}
@@ -164,7 +146,7 @@ function Treasure({ items }: { items: ItemInstance[] }) {
       <button
         type="button"
         disabled={!ready}
-        onClick={() => itemIndex !== null && hero && take(itemIndex, hero.id, full ? hp.replace : undefined)}
+        onClick={() => itemIndex !== null && hero && take(itemIndex, hero.id)}
         className="btn-arcane mt-6 px-10 py-3 text-white"
       >
         {item && hero ? `Give ${itemName(item)} to ${hero.name}` : 'Take item'}
@@ -248,7 +230,7 @@ function Altar({ offers }: { offers: Record<string, Corruption> }) {
                         key={it.uid}
                         className={`flex items-center gap-1.5 rounded-md border p-1 ${selected ? 'border-fuchsia-400/70 bg-fuchsia-500/10' : 'border-white/5'}`}
                       >
-                        <ItemChip item={it} compact />
+                        <ItemChip item={it} compact classId={h.classId} />
                         <div className="min-w-0 flex-1 text-[10px] leading-tight">
                           <div className="truncate text-slate-200">{itemName(it)}</div>
                           {offer && (
@@ -339,123 +321,133 @@ function AbilityRow({
   );
 }
 
-function BloodShrine({ pacts }: { pacts: BloodPact[] }) {
+function BloodShrine({
+  offers,
+  claimed = [],
+  onLeave,
+}: {
+  offers: Record<string, BloodPact>;
+  claimed?: string[];
+  onLeave: () => void;
+}) {
   const party = useGame((s) => s.party);
   const pactWith = useGame((s) => s.makePact);
-  const [pactIndex, setPactIndex] = useState<number | null>(null);
-  const hp = useHeroPick();
-  const [upgrades, setUpgrades] = useState<number[]>([]);
-  const pact = pactIndex !== null ? pacts[pactIndex] : null;
-  const hero = party.find((h) => h.id === hp.heroId) ?? null;
-  const choice = { upgrades, replaceIndex: hero && !canEquip(hero) ? hp.replace : undefined };
-  const preview = pact && hero ? makePact(hero, pact, choice) : null;
-  // Show the price on the hero card even before the upgrades are picked.
-  const shown = preview ?? (pact && hero ? payPactCost(hero, pact.cost) : null);
-  const max = pact?.reward.kind === 'upgrades' ? Math.min(pact.reward.count, hero ? upgradeRoom(hero) : 0) : 0;
+  const [upgradesByHero, setUpgradesByHero] = useState<Record<string, number[]>>({});
 
-  const choosePact = (i: number) => {
-    setPactIndex(i);
-    setUpgrades([]);
-  };
-  const chooseHero = (id: string) => {
-    hp.pick(id);
-    setUpgrades([]);
-  };
-  const addUpgrade = (h: HeroRunState, i: number) => {
-    const pending = upgrades.filter((x) => x === i).length;
-    if (h.abilities[i].level + pending >= MAX_ABILITY_LEVEL || upgrades.length >= max) {
-      setUpgrades(upgrades.filter((x) => x !== i));
+  const toggleUpgrade = (h: HeroRunState, pact: BloodPact, abilityIndex: number) => {
+    if (pact.reward.kind !== 'upgrades') return;
+    const max = Math.min(pact.reward.count, upgradeRoom(h));
+    const current = upgradesByHero[h.id] ?? [];
+    const pending = current.filter((x) => x === abilityIndex).length;
+    const ability = h.abilities[abilityIndex];
+    if (!canLevelUp(ability) || ability.level + pending >= maxLevelOf(ability.id) || current.length >= max) {
+      setUpgradesByHero({ ...upgradesByHero, [h.id]: current.filter((x) => x !== abilityIndex) });
       return;
     }
-    setUpgrades([...upgrades, i]);
+    setUpgradesByHero({ ...upgradesByHero, [h.id]: [...current, abilityIndex] });
   };
 
   return (
     <>
-      <div className="mt-6 flex flex-wrap justify-center gap-4">
-        {pacts.map((p, i) => (
-          <Card key={i} selected={pactIndex === i} onClick={() => choosePact(i)}>
-            <span className="text-rose-300">
-              <AbilityIcon icon={p.reward.kind === 'item' ? getItem(p.reward.item.defId).icon : 'star'} size={34} />
-            </span>
-            <div className="font-display text-base text-rose-100">
-              {p.reward.kind === 'item' ? itemName(p.reward.item) : `+${p.reward.count} ability upgrades`}
-            </div>
-            {p.reward.kind === 'item' && <ModList mods={p.reward.item.stats} className="justify-center" />}
-            {p.reward.kind === 'item' && <PassiveList passives={getItem(p.reward.item.defId).passives} />}
-            <p className="text-[11px] text-slate-400">
-              {p.reward.kind === 'item' ? 'A rare relic.' : 'Spread over one hero’s techniques as you like.'}
-            </p>
-            <div className="mt-1 rounded border border-rose-500/30 bg-rose-950/40 px-2 py-1 text-[11px] font-semibold text-rose-300">
-              Price: {pactCostLabel(p.cost)}
-            </div>
-          </Card>
-        ))}
-      </div>
-      <Hint>{pact ? 'Who makes the pact? They alone pay the price.' : 'Choose a pact.'}</Hint>
-      <div className="mt-3 flex flex-wrap justify-center gap-3">
+      <Hint>Each hero receives their own offer. Accept whichever pacts you wish, then leave the shrine.</Hint>
+      <div className="mt-4 flex flex-wrap justify-center gap-4">
         {party.map((h) => {
-          const chosen = h.id === hp.heroId;
-          const full = !canEquip(h);
-          let items;
-          if (chosen && pact?.reward.kind === 'item' && full) items = <ReplaceList hero={h} replace={hp.replace} onReplace={hp.setReplace} />;
+          const pact = offers[h.id];
+          // The fallen can't bleed for a pact.
+          if (!pact || !h.alive) return null;
+          const isClaimed = claimed.includes(h.id);
+          const ups = upgradesByHero[h.id] ?? [];
+          const max = pact.reward.kind === 'upgrades' ? Math.min(pact.reward.count, upgradeRoom(h)) : 0;
+          const result = isClaimed ? null : makePact(h, pact, { upgrades: ups });
+          const shown = isClaimed ? undefined : result ?? payPactCost(h, pact.cost);
           return (
-            <HeroSheet
-              key={h.id}
-              hero={h}
-              active={chosen}
-              preview={chosen && shown ? shown : undefined}
-              onClick={pact ? () => chooseHero(h.id) : undefined}
-              items={items}
-            >
-              {chosen && pact?.reward.kind === 'item' && full && <p className="text-[10px] text-rose-300/80">Pack full: choose an item to drop.</p>}
-              {chosen && pact?.reward.kind === 'upgrades' && (
-                <div className="space-y-1">
-                  <div className="panel-title">
-                    Upgrades ({upgrades.length}/{max})
+            <HeroSheet key={h.id} hero={h} active={!isClaimed && !!result} preview={shown}>
+              {isClaimed ? (
+                <div className="rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-1.5 text-center text-[11px] font-semibold text-emerald-300">
+                  Pact Sealed ✓
+                </div>
+              ) : (
+                <div className="space-y-2 border-t border-white/10 pt-2">
+                  <div className="rounded border border-rose-500/30 bg-rose-950/30 p-2 text-center">
+                    <div className="font-display text-xs text-rose-100">
+                      {pact.reward.kind === 'item' ? itemName(pact.reward.item) : `+${pact.reward.count} ability upgrades`}
+                    </div>
+                    {pact.reward.kind === 'item' && (
+                      <div className="mt-1 flex flex-col items-center gap-1">
+                        <RarityTag defId={pact.reward.item.defId} />
+                        <ModList mods={pact.reward.item.stats} className="justify-center" />
+                        <PassiveList passives={getItem(pact.reward.item.defId).passives} classId={h.classId} />
+                      </div>
+                    )}
+                    <div className="mt-1 text-[10px] font-semibold text-rose-300">Price: {pactCostLabel(pact.cost)}</div>
                   </div>
-                  {h.abilities.map((a, i) => {
-                    const pending = upgrades.filter((x) => x === i).length;
-                    return (
-                      <AbilityRow
-                        key={a.id}
-                        id={a.id}
-                        level={a.level}
-                        compareLevel={pending > 0 ? a.level + pending : undefined}
-                        action={pending > 0 ? `+${pending}` : a.level >= MAX_ABILITY_LEVEL ? 'Max' : '+1'}
-                        selected={pending > 0}
-                        disabled={a.level >= MAX_ABILITY_LEVEL}
-                        onAction={() => addUpgrade(h, i)}
-                      />
-                    );
-                  })}
+                  {pact.reward.kind === 'item' && <ReceiveNote hero={h} item={pact.reward.item} />}
+                  {pact.reward.kind === 'upgrades' && (
+                    <div className="space-y-1">
+                      <div className="panel-title">
+                        Upgrades ({ups.length}/{max})
+                      </div>
+                      {h.abilities.map((a, i) => {
+                        const pending = ups.filter((x) => x === i).length;
+                        return (
+                          <AbilityRow
+                            key={a.id}
+                            id={a.id}
+                            level={a.level}
+                            compareLevel={pending > 0 ? a.level + pending : undefined}
+                            action={pending > 0 ? `+${pending}` : a.level >= maxLevelOf(a.id) ? 'Max' : isLegendary(a.id) ? 'Boss only' : '+1'}
+                            selected={pending > 0}
+                            disabled={!canLevelUp(a)}
+                            onAction={() => toggleUpgrade(h, pact, i)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!result}
+                    onClick={() => pactWith(h.id, { upgrades: ups })}
+                    className="w-full rounded border border-rose-400/50 bg-rose-500/20 px-2 py-1.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-35"
+                  >
+                    Accept Pact
+                  </button>
                 </div>
               )}
             </HeroSheet>
           );
         })}
       </div>
-      <button
-        type="button"
-        disabled={!preview || pactIndex === null || !hero}
-        onClick={() => pactIndex !== null && hero && pactWith(pactIndex, hero.id, choice)}
-        className="btn-arcane mt-6 px-10 py-3 text-white"
-      >
-        {pact && hero ? `${hero.name} makes the pact` : 'Make a pact'}
+      <button type="button" onClick={onLeave} className="btn-arcane mt-6 px-10 py-3 text-white">
+        Leave Blood Shrine
       </button>
     </>
   );
 }
 
-function Training({ rares, taxPct }: { rares: Record<string, string>; taxPct: number }) {
+function Training({
+  rares,
+  itemBuffs,
+  taxPct,
+}: {
+  rares: Record<string, string>;
+  itemBuffs: Record<string, Boon>;
+  taxPct: number;
+}) {
   const party = useGame((s) => s.party);
   const trainHero = useGame((s) => s.trainHero);
   const [heroId, setHeroId] = useState<string | null>(null);
   const [choice, setChoice] = useState<TrainingChoice | null>(null);
   const [cost, setCost] = useState<TrainingCost>('noHeal');
   const hero = party.find((h) => h.id === heroId) ?? null;
-  const preview = hero && choice ? train(hero, choice, rares[hero.id], cost, taxPct) : null;
-  const same = (a: TrainingChoice | null, b: TrainingChoice) => !!a && a.kind === b.kind && a.index === b.index;
+  const buff = choice?.kind === 'item' ? itemBuffs[choice.uid] : undefined;
+  const preview = hero && choice ? train(hero, choice, rares[hero.id], cost, taxPct, buff) : null;
+  const same = (a: TrainingChoice | null, b: TrainingChoice) => {
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === 'item' && b.kind === 'item') return a.uid === b.uid;
+    if (a.kind !== 'item' && b.kind !== 'item') return a.index === b.index;
+    return false;
+  };
   const toggle = (c: TrainingChoice) => setChoice(same(choice, c) ? null : c);
 
   return (
@@ -468,9 +460,10 @@ function Training({ rares, taxPct }: { rares: Record<string, string>; taxPct: nu
           </Card>
         ))}
       </div>
-      <Hint>One hero trains: upgrade a technique, or trade a starter technique for a rare one.</Hint>
+      <Hint>One hero trains: upgrade any technique (including legendaries), swap a starter for a rare, or temper an item’s highest stat.</Hint>
       <div className="mt-3 flex flex-wrap justify-center gap-3">
         {party.map((h) => {
+          if (!h.alive) return null;
           const chosen = h.id === heroId;
           const rare = rares[h.id];
           return (
@@ -492,8 +485,8 @@ function Training({ rares, taxPct }: { rares: Record<string, string>; taxPct: nu
                       id={a.id}
                       level={a.level}
                       compareLevel={chosen && same(choice, { kind: 'upgrade', index: i }) ? a.level + 1 : undefined}
-                      action={a.level >= MAX_ABILITY_LEVEL ? 'Max' : 'Upgrade'}
-                      disabled={a.level >= MAX_ABILITY_LEVEL}
+                      action={a.level >= maxLevelOf(a.id) ? 'Max' : 'Upgrade'}
+                      disabled={a.level >= maxLevelOf(a.id)}
                       selected={chosen && same(choice, { kind: 'upgrade', index: i })}
                       onAction={() => {
                         setHeroId(h.id);
@@ -525,6 +518,42 @@ function Training({ rares, taxPct }: { rares: Record<string, string>; taxPct: nu
                   </Tooltip>
                 )}
               </div>
+
+              <div className="mt-2 space-y-1 border-t border-white/10 pt-2">
+                <div className="panel-title">Temper Gear</div>
+                {h.items.map((it) => {
+                  const itBuff = itemBuffs[it.uid];
+                  const selected = chosen && same(choice, { kind: 'item', uid: it.uid });
+                  return (
+                    <div
+                      key={it.uid}
+                      className={`flex items-center gap-1.5 rounded-md border p-1 ${selected ? 'border-amber-300/70 bg-amber-400/10' : 'border-white/5'}`}
+                    >
+                      <ItemChip item={it} compact classId={h.classId} />
+                      <div className="min-w-0 flex-1 text-[10px] leading-tight">
+                        <div className="truncate text-slate-200">{itemName(it)}</div>
+                        <div className="font-semibold text-emerald-300">{itBuff ? boonLabel(itBuff) : 'No positive stats'}</div>
+                      </div>
+                      {itBuff && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHeroId(h.id);
+                            toggle({ kind: 'item', uid: it.uid });
+                          }}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            selected ? 'bg-amber-500 text-white' : 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/30'
+                          }`}
+                        >
+                          {selected ? 'Chosen' : 'Hone'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {h.items.length === 0 && <span className="text-[10px] text-slate-500">No worn gear</span>}
+              </div>
             </HeroSheet>
           );
         })}
@@ -541,12 +570,261 @@ function Training({ rares, taxPct }: { rares: Record<string, string>; taxPct: nu
   );
 }
 
+function Merchant({
+  stock,
+  rerollCost,
+  healCost,
+  healPct,
+  healed,
+  onLeave,
+}: {
+  stock: MerchantOffer[];
+  rerollCost: number;
+  healCost: number;
+  healPct: number;
+  healed?: boolean;
+  onLeave: () => void;
+}) {
+  const party = useGame((s) => s.party);
+  const gold = useGame((s) => s.gold);
+  const buy = useGame((s) => s.buyMerchantItem);
+  const sell = useGame((s) => s.sellMerchantItem);
+  const reroll = useGame((s) => s.rerollMerchant);
+  const heal = useGame((s) => s.healMerchant);
+
+  const [tab, setTab] = useState<'buy' | 'sell' | 'gear'>('buy');
+  const [offerIndex, setOfferIndex] = useState<number | null>(null);
+  const hp = useHeroPick();
+  const offer = offerIndex !== null ? stock[offerIndex] : null;
+  const hero = party.find((h) => h.id === hp.heroId) ?? null;
+  const canBuy = !!offer && !offer.sold && !!hero && gold >= offer.price && canEquip(hero, offer.item);
+
+  return (
+    <>
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+        <div className="panel flex items-center gap-2 px-4 py-2">
+          <span className="text-xs uppercase tracking-wider text-slate-400">Gold</span>
+          <span className="font-display text-xl text-amber-200">{gold}g</span>
+        </div>
+        <button
+          type="button"
+          disabled={!!healed || gold < healCost}
+          onClick={heal}
+          className="panel px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/60 disabled:opacity-40"
+        >
+          {healed ? 'Party Healed ✓' : `Heal Party (+${Math.round(healPct * 100)}% HP, revives the fallen) · ${healCost}g`}
+        </button>
+        <button
+          type="button"
+          disabled={gold < rerollCost}
+          onClick={() => {
+            setOfferIndex(null);
+            reroll();
+          }}
+          className="panel px-4 py-2 text-xs font-semibold text-amber-200 transition hover:border-amber-400/60 disabled:opacity-40"
+        >
+          Reroll Stock · {rerollCost}g
+        </button>
+      </div>
+
+      <div className="mt-4 flex gap-2">
+        <button
+          type="button"
+          onClick={() => setTab('buy')}
+          className={`rounded-md border px-4 py-1.5 text-xs font-semibold transition ${
+            tab === 'buy' ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100' : 'border-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Buy Goods ({stock.filter((o) => !o.sold).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('sell')}
+          className={`rounded-md border px-4 py-1.5 text-xs font-semibold transition ${
+            tab === 'sell' ? 'border-amber-400/60 bg-amber-500/20 text-amber-100' : 'border-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Sell Gear (50%)
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('gear')}
+          className={`rounded-md border px-4 py-1.5 text-xs font-semibold transition ${
+            tab === 'gear' ? 'border-amber-400/60 bg-amber-500/20 text-amber-100' : 'border-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Manage gear
+        </button>
+      </div>
+
+      {tab === 'gear' ? (
+        <div className="mt-4 w-full">
+          <PartyGear />
+        </div>
+      ) : tab === 'buy' ? (
+        <>
+          <div className="mt-4 flex max-w-5xl flex-wrap justify-center gap-3">
+            {stock.map((o, i) => {
+              const def = getItem(o.item.defId);
+              const selected = offerIndex === i && !o.sold;
+              const affordable = gold >= o.price;
+              return (
+                <button
+                  key={o.item.uid}
+                  type="button"
+                  disabled={!!o.sold}
+                  onClick={() => setOfferIndex(selected ? null : i)}
+                  className={`panel flex w-48 flex-col items-center gap-1.5 p-3 text-center transition-all disabled:opacity-30 ${
+                    selected
+                      ? 'border-emerald-300 bg-emerald-400/10 shadow-[0_0_24px_-6px_rgba(52,211,153,0.7)]'
+                      : o.tier === 'legendary'
+                        ? 'border-rose-400/40 hover:border-rose-300'
+                        : o.tier === 'rare'
+                          ? 'border-fuchsia-400/35 hover:border-fuchsia-300'
+                          : 'hover:border-amber-300/50'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between text-[10px]">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-semibold uppercase tracking-wider ${
+                        o.tier === 'legendary'
+                          ? 'bg-rose-500/20 text-rose-200'
+                          : o.tier === 'rare'
+                            ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                            : 'bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {o.tier === 'legendary' ? 'Legendary' : o.tier === 'rare' ? 'Rare' : 'Regular'}
+                    </span>
+                    <span className={`font-display text-sm ${affordable ? 'text-amber-200' : 'text-rose-400'}`}>{o.sold ? 'Sold' : `${o.price}g`}</span>
+                  </div>
+                  <span className="mt-1 text-amber-200">
+                    <AbilityIcon icon={def.icon} size={28} />
+                  </span>
+                  <div className="font-display text-sm text-amber-100">{itemName(o.item)}</div>
+                  <SlotTag defId={o.item.defId} />
+                  <ModList mods={o.item.stats} className="justify-center" />
+                  <PassiveList passives={def.passives} classId={def.kind === 'bow' ? 'archer' : def.kind === 'dagger' ? 'rogue' : undefined} />
+                </button>
+              );
+            })}
+          </div>
+          <Hint>{offer && !offer.sold ? 'Pick a hero to receive this item.' : 'Select an item to buy.'}</Hint>
+          <div className="mt-2 flex flex-wrap justify-center gap-3">
+            {party.map((h) => {
+              const chosen = h.id === hp.heroId;
+              const preview = chosen && offer && !offer.sold ? equipItem(h, offer.item) : undefined;
+              return (
+                <HeroSheet
+                  key={h.id}
+                  hero={h}
+                  active={chosen}
+                  preview={preview && preview !== h ? preview : undefined}
+                  onClick={offer && !offer.sold ? () => hp.pick(h.id) : undefined}
+                >
+                  {chosen && offer && !offer.sold && <ReceiveNote hero={h} item={offer.item} />}
+                </HeroSheet>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            disabled={!canBuy}
+            onClick={() => {
+              if (offerIndex !== null && hero) {
+                buy(offerIndex, hero.id);
+                setOfferIndex(null);
+              }
+            }}
+            className="btn-arcane mt-5 px-10 py-3 text-white"
+          >
+            {offer && hero ? `Buy ${itemName(offer.item)} (${offer.price}g)` : 'Buy selected item'}
+          </button>
+        </>
+      ) : (
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
+          {party.map((h) => {
+            const backpackItems = h.backpack.map((it, idx) => ({ it, idx })).filter((x): x is { it: ItemInstance; idx: number } => !!x.it);
+            return (
+              <HeroSheet
+                key={h.id}
+                hero={h}
+                items={
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <div className="panel-title">Worn</div>
+                      {h.items.map((it) => {
+                        const price = itemSellPrice(it.defId);
+                        return (
+                          <div key={it.uid} className="flex items-center gap-1.5 rounded-md border border-white/5 p-1">
+                            <ItemChip item={it} compact classId={h.classId} />
+                            <span className="min-w-0 flex-1 truncate text-[10px] text-slate-200">{itemName(it)}</span>
+                            <button
+                              type="button"
+                              onClick={() => sell(h.id, { kind: 'worn', uid: it.uid })}
+                              className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                            >
+                              Sell +{price}g
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {h.items.length === 0 && <span className="text-[10px] text-slate-500">None</span>}
+                    </div>
+                    {backpackItems.length > 0 && (
+                      <div className="space-y-1 border-t border-white/10 pt-1.5">
+                        <div className="panel-title">Backpack</div>
+                        {backpackItems.map(({ it, idx }) => {
+                          const price = itemSellPrice(it.defId);
+                          return (
+                            <div key={it.uid} className="flex items-center gap-1.5 rounded-md border border-white/5 p-1">
+                              <ItemChip item={it} compact classId={h.classId} />
+                              <span className="min-w-0 flex-1 truncate text-[10px] text-slate-200">{itemName(it)}</span>
+                              {canSellItem(it.defId) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => sell(h.id, { kind: 'backpack', index: idx })}
+                                  className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                                >
+                                  Sell +{price}g
+                                </button>
+                              ) : (
+                                <span className="px-1.5 text-[10px] text-slate-500">Not for sale</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+
+      <button type="button" onClick={onLeave} className="btn-arcane mt-6 px-10 py-3 text-white">
+        Leave Merchant
+      </button>
+    </>
+  );
+}
+
 function Campfire({ restPct, sharpen }: { restPct: number; sharpen: number }) {
   const party = useGame((s) => s.party);
   const choose = useGame((s) => s.campfire);
   const [pick, setPick] = useState<CampfireChoice | null>(null);
-  const icons: Record<CampfireChoice, 'heal' | 'sword' | 'eye'> = { rest: 'heal', sharpen: 'sword', scout: 'eye' };
-  const after = pick === 'rest' ? drinkSpring(party, restPct) : null;
+  const [trainPicks, setTrainPicks] = useState<Record<string, number>>(() => {
+    const init: Record<string, number> = {};
+    for (const h of party) {
+      const idx = h.abilities.findIndex((a) => canLevelUp(a));
+      if (idx !== -1) init[h.id] = idx;
+    }
+    return init;
+  });
+  const icons: Record<CampfireChoice, 'heal' | 'sword' | 'star'> = { rest: 'heal', sharpen: 'sword', train: 'star' };
+  const after = pick === 'rest' ? drinkSpring(party, restPct, true) : null;
   return (
     <>
       <div className="mt-6 flex flex-wrap justify-center gap-4">
@@ -560,13 +838,187 @@ function Campfire({ restPct, sharpen }: { restPct: number; sharpen: number }) {
           </Card>
         ))}
       </div>
+      {pick === 'train' ? (
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          {party.map((h) => {
+            const selectedIdx = trainPicks[h.id];
+            const anyUpgradable = h.abilities.some((a) => canLevelUp(a));
+            return (
+              <div key={h.id} className="panel flex w-56 flex-col gap-2 p-3">
+                <div className="font-display text-sm text-amber-100">{h.name}</div>
+                {anyUpgradable ? (
+                  <div className="flex flex-col gap-1">
+                    {h.abilities.map((a, idx) => {
+                      const upgradable = canLevelUp(a);
+                      const def = getAbility(a.id);
+                      const active = selectedIdx === idx;
+                      return (
+                        <Tooltip
+                          key={a.id}
+                          content={<AbilityTooltipContent abilityId={a.id} level={a.level} compareLevel={upgradable ? a.level + 1 : undefined} />}
+                          width="w-72"
+                          className="block w-full"
+                        >
+                          <button
+                            type="button"
+                            disabled={!upgradable}
+                            onClick={() => setTrainPicks((prev) => ({ ...prev, [h.id]: idx }))}
+                            className={`flex w-full items-center justify-between rounded border px-2 py-1 text-left text-[11px] transition ${
+                              active
+                                ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                                : upgradable
+                                  ? 'border-white/10 bg-white/[0.03] text-slate-200 hover:border-white/25'
+                                  : 'cursor-not-allowed border-white/5 bg-white/[0.01] text-slate-500 opacity-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <AbilityIcon icon={def.icon} size={14} />
+                              <span className="truncate">{def.name}</span>
+                            </span>
+                            <span className="shrink-0 text-[10px] text-amber-300">
+                              {upgradable ? `Lv ${a.level}→${a.level + 1}` : 'Max'}
+                            </span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400">All abilities maxed</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          {party.map((h, i) => (
+            <HeroSheet key={h.id} hero={h} preview={after ? after[i] : undefined} />
+          ))}
+        </div>
+      )}
+      <button
+        type="button"
+        disabled={!pick}
+        onClick={() => pick && choose(pick, pick === 'train' ? trainPicks : undefined)}
+        className="btn-arcane mt-6 px-10 py-3 text-white"
+      >
+        {pick ? CAMPFIRE_INFO[pick].title : 'Choose one'}
+      </button>
+    </>
+  );
+}
+
+function VaultSummary({
+  party,
+  escapedIds,
+  lostIds,
+  cursedIds,
+  collected,
+  gold,
+  onContinue,
+}: {
+  party: HeroRunState[];
+  escapedIds: string[];
+  lostIds: string[];
+  cursedIds: string[];
+  collected: VaultCollected[];
+  gold: number;
+  onContinue: () => void;
+}) {
+  const nameOf = (id: string) => party.find((h) => h.id === id)?.name ?? 'Hero';
+  return (
+    <>
+      <div className="panel anim-fade-up mt-6 max-w-xl space-y-1.5 px-5 py-3 text-center text-sm text-slate-200">
+        {lostIds.length === 0 ? (
+          <p className="text-emerald-200">Every hero escaped before the chamber caved in ({escapedIds.map(nameOf).join(', ')}).</p>
+        ) : (
+          <p className="text-rose-200">
+            <b>Trapped in the collapse:</b> {lostIds.map(nameOf).join(', ')} — dead for the next combat.
+          </p>
+        )}
+        {gold > 0 && (
+          <p className="text-amber-200">
+            <b>+{gold} gold</b> gathered in the vault.
+          </p>
+        )}
+        {cursedIds.length > 0 && (
+          <p className="text-xs text-fuchsia-300">
+            <b>Cursed (Weaken &amp; Vulnerable next fight):</b> {cursedIds.map(nameOf).join(', ')}
+          </p>
+        )}
+      </div>
+
+      {collected.length > 0 ? (
+        <div className="mt-6 flex flex-wrap justify-center gap-4">
+          {collected.map((c) => {
+            const def = getItem(c.item.defId);
+            return (
+              <div key={c.item.uid} className="panel flex w-52 flex-col items-center gap-2 p-4 text-center">
+                <span className="text-amber-200">
+                  <AbilityIcon icon={def.icon} size={32} />
+                </span>
+                <div className="font-display text-base text-amber-100">{itemName(c.item)}</div>
+                <RarityTag defId={c.item.defId} />
+                <SlotTag defId={c.item.defId} />
+                <ModList mods={c.item.stats} className="justify-center" />
+                <PassiveList passives={def.passives} classId={party.find((h) => h.id === c.heroId)?.classId} />
+                <span className={`text-[10px] font-semibold ${c.smashed ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {c.smashed ? `Forced open · looted by ${nameOf(c.heroId)}` : `Looted by ${nameOf(c.heroId)}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="mt-6 text-xs text-slate-500">No treasure chests were looted.</p>
+      )}
+
       <div className="mt-6 flex flex-wrap justify-center gap-3">
-        {party.map((h, i) => (
-          <HeroSheet key={h.id} hero={h} preview={after ? after[i] : undefined} />
+        {party.map((h) => (
+          <HeroSheet key={h.id} hero={h} />
         ))}
       </div>
-      <button type="button" disabled={!pick} onClick={() => pick && choose(pick)} className="btn-arcane mt-6 px-10 py-3 text-white">
-        {pick ? CAMPFIRE_INFO[pick].title : 'Choose one'}
+      <button type="button" onClick={onContinue} className="btn-arcane mt-6 px-10 py-3 text-white">
+        Continue
+      </button>
+    </>
+  );
+}
+
+function Recruit({ candidates }: { candidates: HeroRunState[] }) {
+  const recruitHero = useGame((s) => s.recruitHero);
+  const [selected, setSelected] = useState<number | null>(null);
+  const chosen = selected !== null ? candidates[selected] ?? null : null;
+
+  return (
+    <>
+      <div className="mt-6 flex flex-wrap justify-center gap-4">
+        {candidates.map((c, i) => (
+          <HeroSheet key={`${c.classId}-${i}`} hero={c} active={selected === i} onClick={() => setSelected(i)}>
+            <div>
+              <div className="panel-title mb-1">Techniques ({c.abilities.length})</div>
+              <div className="flex flex-wrap gap-1">
+                {c.abilities.map((a) => {
+                  const def = getAbility(a.id);
+                  return (
+                    <Tooltip key={a.id} content={<AbilityTooltipContent abilityId={a.id} level={a.level} />}>
+                      <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-200">
+                        <AbilityIcon icon={def.icon} size={11} />
+                        <span>{def.name}</span>
+                        <LevelStars level={a.level} />
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            </div>
+          </HeroSheet>
+        ))}
+      </div>
+      <Hint>{chosen ? `${chosen.name} is ready to join your party.` : 'Inspect their stats, gear and techniques, then choose one to recruit.'}</Hint>
+      <button type="button" disabled={!chosen} onClick={() => selected !== null && recruitHero(selected)} className="btn-arcane mt-4 px-10 py-3 text-white">
+        {chosen ? `Recruit ${chosen.name}` : 'Recruit hero'}
       </button>
     </>
   );
@@ -584,20 +1036,30 @@ export function EncounterScreen() {
   const info = bossHoard
     ? { title: 'Boss Relic', text: 'The Colossus crumbles, and in the rubble of its body lie relics of terrible power. Take one.' }
     : bonus
-      ? { title: 'Spoils of Battle', text: 'Your victory leaves something worth carrying. One of these is a rare relic.' }
+      ? { title: 'Spoils of Battle', text: 'Your victory leaves something worth carrying. Choose one of these rare relics.' }
       : ENCOUNTER_INFO[encounter.kind];
 
   return (
     <div className="scroll-thin flex h-full flex-col items-center overflow-y-auto overflow-x-hidden px-6 py-6">
       <div className="text-center">
         <div className="text-[11px] uppercase tracking-[0.45em] text-slate-400">
-          Room {room} · {bossHoard ? 'Act I complete' : bonus ? 'Bonus treasure' : 'Encounter'}
+          Room {room} · {bossHoard || encounter.kind === 'recruit' ? 'Act I complete' : bonus ? 'Bonus treasure' : encounter.kind === 'vault' ? 'Vault' : 'Encounter'}
         </div>
         <h2 className={`mt-1 font-display text-4xl tracking-[0.2em] ${ACCENT[encounter.kind]}`}>{info.title}</h2>
         <p className="mx-auto mt-2 max-w-lg text-sm italic text-slate-400">{info.text}</p>
       </div>
 
-      {result ? (
+      {encounter.kind === 'vault' ? (
+        <VaultSummary
+          party={party}
+          escapedIds={encounter.escapedIds}
+          lostIds={encounter.lostIds}
+          cursedIds={encounter.cursedIds}
+          collected={encounter.collected}
+          gold={encounter.gold ?? 0}
+          onContinue={leave}
+        />
+      ) : result ? (
         <>
           <p className="anim-fade-up panel mt-6 max-w-lg px-5 py-3 text-center text-sm text-slate-200">{result}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -615,12 +1077,25 @@ export function EncounterScreen() {
           {encounter.kind === 'treasure' && <Treasure items={encounter.items} />}
           {encounter.kind === 'shrine' && <Shrine boons={encounter.boons} />}
           {encounter.kind === 'altar' && <Altar offers={encounter.offers} />}
-          {encounter.kind === 'bloodShrine' && <BloodShrine pacts={encounter.pacts} />}
-          {encounter.kind === 'training' && <Training rares={encounter.rares} taxPct={encounter.taxPct} />}
+          {encounter.kind === 'bloodShrine' && <BloodShrine offers={encounter.offers} claimed={encounter.claimed} onLeave={leave} />}
+          {encounter.kind === 'training' && <Training rares={encounter.rares} itemBuffs={encounter.itemBuffs} taxPct={encounter.taxPct} />}
           {encounter.kind === 'campfire' && <Campfire restPct={encounter.restPct} sharpen={encounter.sharpen} />}
-          <button type="button" onClick={leave} className="mt-3 text-[11px] text-slate-500 hover:text-slate-300">
-            Walk away
-          </button>
+          {encounter.kind === 'recruit' && <Recruit candidates={encounter.candidates} />}
+          {encounter.kind === 'merchant' && (
+            <Merchant
+              stock={encounter.stock}
+              rerollCost={encounter.rerollCost}
+              healCost={encounter.healCost}
+              healPct={encounter.healPct}
+              healed={encounter.healed}
+              onLeave={leave}
+            />
+          )}
+          {encounter.kind !== 'bloodShrine' && encounter.kind !== 'merchant' && (
+            <button type="button" onClick={leave} className="mt-3 text-[11px] text-slate-500 hover:text-slate-300">
+              Walk away
+            </button>
+          )}
         </>
       )}
     </div>

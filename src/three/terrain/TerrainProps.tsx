@@ -53,7 +53,11 @@ const capGeometry = () =>
   });
 
 const WALL_HEIGHT = 0.75;
-const CHASM_DEPTH = 0.62;
+/**
+ * Kept shallower than the plinth top (y = -TILE_DEPTH - 0.1 = -0.6): a chasm floor at the same height as the plinth
+ * z-fights with it and flickers as the camera moves.
+ */
+const CHASM_DEPTH = 0.56;
 /** A squat hex block of masonry; the ring of them reads as a wall. Base at y = 0, pointy-top like the tiles. */
 const wallGeometry = () =>
   shared('geo:edgewall', () => {

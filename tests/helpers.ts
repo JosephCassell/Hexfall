@@ -1,5 +1,6 @@
 /** Hand-built combat fixtures: an open radius-4 board with units placed exactly where a test needs them. */
 
+import { ARCHER_PREP, MAX_MALICE, MAX_MANA, MAX_ZEAL } from '../src/engine/data/constants';
 import { getEnemy } from '../src/engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../src/engine/data/heroes';
 import { hex, hexesInRange, hexKey, ORIGIN, type Hex } from '../src/engine/hex';
@@ -39,9 +40,17 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
     maxMp: mp,
     ap,
     maxAp: ap,
+    prep: defId === 'archer' ? ARCHER_PREP : 0,
+    maxPrep: defId === 'archer' ? ARCHER_PREP : 0,
+    ...(defId === 'archer' ? { steady: true } : {}),
     initiative: cls ? cls.initiative : enemy!.initiative,
-    mana: hero ? 3 : 0,
-    maxMana: hero ? 3 : 0,
+    mana: hero && defId !== 'rogue' && defId !== 'archer' && defId !== 'guardian' && defId !== 'cleric' ? MAX_MANA : 0,
+    maxMana: hero && defId !== 'rogue' && defId !== 'archer' && defId !== 'guardian' && defId !== 'cleric' ? MAX_MANA : 0,
+    ...(defId === 'guardian' ? { stance: 'sentinel' as const, pushesThisTurn: 0 } : {}),
+    malice: defId === 'rogue' ? MAX_MALICE : 0,
+    maxMalice: defId === 'rogue' ? MAX_MALICE : 0,
+    zeal: defId === 'cleric' ? MAX_ZEAL : 0,
+    maxZeal: defId === 'cleric' ? MAX_ZEAL : 0,
     attributes: [...(enemy?.attributes ?? [])],
     facing: hero ? 1 : 4,
     canTurn: false,
@@ -53,6 +62,10 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
     alive: true,
     boss: !!enemy?.boss,
     stable: !!enemy?.stable,
+    ...(enemy?.immune ? { immune: [...enemy.immune] } : {}),
+    ...(enemy?.resist ? { resist: [...enemy.resist] } : {}),
+    ...(enemy?.weak ? { weak: [...enemy.weak] } : {}),
+    ...(enemy?.statusImmune ? { statusImmune: [...enemy.statusImmune] } : {}),
     ...over,
   };
 }

@@ -1,0 +1,477 @@
+import { describe, expect, it } from 'vitest';
+import { createCombat, endHeroTurn, guardHero, previewAbility, undoMove, useAbility } from '../src/engine/combat';
+import { getAbility } from '../src/engine/data/abilities';
+import { getItem } from '../src/engine/data/items';
+import {
+  BASTION_ARMOR,
+  BASTION_END_SHIELD,
+  BASTION_EXIT_AP,
+  BASTION_EXIT_MP,
+  BUMP_DAMAGE,
+  GUARDIAN_GUARD_SHIELD,
+  GUARDIAN_PUSH_SHIELD,
+  SENTINEL_END_GUARD,
+} from '../src/engine/data/constants';
+import { getHeroClass } from '../src/engine/data/heroes';
+import { describeAbility } from '../src/engine/describe';
+import { effectiveArmor } from '../src/engine/formulas';
+import { hex } from '../src/engine/hex';
+import { slotsFor } from '../src/engine/inventory';
+import { createParty, generateDraftOffers } from '../src/engine/run';
+import { makeItem, passiveLabel } from '../src/engine/stats';
+import { combatState, makeUnit, withAbilities } from './helpers';
+
+describe('guardian stances & subclasses', () => {
+  it('guardian pool and legendary entries resolve with 0 manaCost, valid rarities, subclasses, and descriptions', () => {
+    const guardian = getHeroClass('guardian');
+    for (const id of guardian.starting) {
+      const def = getAbility(id);
+      expect(def.owner).toBe('guardian');
+      expect(def.manaCost).toBe(0);
+      expect(describeAbility(id).effects.length).toBeGreaterThan(0);
+    }
+    expect(guardian.pool.length).toBeGreaterThanOrEqual(18);
+    for (const id of guardian.pool) {
+      const def = getAbility(id);
+      expect(def.owner).toBe('guardian');
+      expect(def.manaCost).toBe(0);
+      expect(def.rarity === 'common' || def.rarity === 'rare').toBe(true);
+      expect(def.subclass === 'juggernaut' || def.subclass === 'warden').toBe(true);
+      expect(describeAbility(id).effects.length).toBeGreaterThan(0);
+    }
+    expect(guardian.legendary).toEqual([
+      'g_titanic_force',
+      'g_colossus_slam',
+      'g_tempest_smash',
+      'g_undying_sentinel',
+      'g_aegis_dominion',
+      'g_stance_flow',
+    ]);
+    for (const id of guardian.legendary ?? []) {
+      const def = getAbility(id);
+      expect(def.owner).toBe('guardian');
+      expect(def.manaCost).toBe(0);
+      expect(def.rarity).toBe('legendary');
+      expect(def.subclass === 'juggernaut' || def.subclass === 'warden').toBe(true);
+      expect(describeAbility(id).effects.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('starts combat with 0 mana, Sentinel stance, and 0 pushesThisTurn', () => {
+    const party = createParty(['guardian'], { rng: 1 });
+    const combat = createCombat(party, 1, 1);
+    const g = combat.units.find((u) => u.defId === 'guardian')!;
+    expect(g.mana).toBe(0);
+    expect(g.maxMana).toBe(0);
+    expect(g.stance).toBe('sentinel');
+    expect(g.pushesThisTurn).toBe(0);
+  });
+
+  it('Sentinel automatically grants Guard at turn end and stacks with explicit Guard (G)', () => {
+    const g1 = makeUnit('g1', 'guardian', hex(0, 2));
+    const h1 = makeUnit('h1', 'cleric', hex(1, 2));
+    const e1 = makeUnit('e1', 'thrall', hex(0, -3), { dormant: true });
+    // End g1's turn while h1 keeps the turn active so g1's Guard isn't expired by its own next turn yet.
+    const ended = endHeroTurn(combatState([g1, e1, h1], { controlled: 'g1' }));
+    const afterEnd = ended.state.units.find((u) => u.id === 'g1')!;
+    const guardSt = afterEnd.statuses.find((st) => st.id === 'guard');
+    expect(guardSt?.potency).toBe(SENTINEL_END_GUARD);
+    expect(afterEnd.shield).toBe(0);
+
+    // Explicit Guard with 2 AP left adds +2 Guard + Sentinel +1 = 3 and grants GUARDIAN_GUARD_SHIELD
+    const g2 = makeUnit('g2', 'guardian', hex(0, 2));
+    const h2 = makeUnit('h2', 'cleric', hex(1, 2));
+    const e2 = makeUnit('e2', 'thrall', hex(0, -3), { dormant: true });
+    const guarded = guardHero(combatState([g2, e2, h2], { controlled: 'g2' }));
+    const afterGuard = guarded.state.units.find((u) => u.id === 'g2')!;
+    expect(afterGuard.statuses.find((st) => st.id === 'guard')?.potency).toBe(2 + SENTINEL_END_GUARD);
+    expect(afterGuard.shield).toBe(GUARDIAN_GUARD_SHIELD);
+  });
+
+  it('Bastion grants +2 Armor, +4 Shield at turn end, and +1 AP / +2 MP on exit', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2)), 'g_shield_bash', 'g_bulwark', 'g_ground_slam');
+    const h = makeUnit('h', 'cleric', hex(1, 2));
+    const e = makeUnit('e', 'thrall', hex(0, 0), { hp: 50, maxHp: 50, dormant: true });
+
+    // Enter Bastion with Bulwark (1 AP -> 1 AP left, +8 Shield)
+    const r1 = useAbility(combatState([g, e, h], { controlled: 'g' }), 'g', 1, hex(0, 2));
+    expect(r1.ok).toBe(true);
+    let g1 = r1.state.units.find((u) => u.id === 'g')!;
+    expect(g1.stance).toBe('bastion');
+    expect(g1.shield).toBe(8);
+    expect(effectiveArmor(g1)).toBe(BASTION_ARMOR);
+    expect(r1.events.some((ev) => ev.type === 'STANCE' && ev.from === 'sentinel' && ev.to === 'bastion')).toBe(true);
+
+    // Re-entering Bastion emits no STANCE event and grants no exit bonus
+    const rAgain = useAbility(
+      combatState([{ ...g1, ap: 2, abilities: g1.abilities.map((a) => ({ ...a, cooldown: 0 })) }, e], { controlled: 'g' }),
+      'g',
+      1,
+      hex(0, 2),
+    );
+    expect(rAgain.events.some((ev) => ev.type === 'STANCE')).toBe(false);
+    expect(rAgain.state.units.find((u) => u.id === 'g')!.ap).toBe(1);
+
+    // Ending turn in Bastion grants BASTION_END_SHIELD (and no Sentinel guard); h holds the turn so g1 keeps end-of-turn shield
+    const rEnd = endHeroTurn(r1.state);
+    g1 = rEnd.state.units.find((u) => u.id === 'g')!;
+    expect(g1.shield).toBe(8 + BASTION_END_SHIELD);
+    expect(g1.statuses.some((st) => st.id === 'guard')).toBe(false);
+
+    // Next turn, leaving Bastion via Ground Slam (costs 1 AP) grants +1 AP and +2 MP
+    const afterH = endHeroTurn(rEnd.state);
+    const gTurn2 = afterH.state.units.find((u) => u.id === 'g')!;
+    const startAp = gTurn2.ap;
+    const startMp = gTurn2.mp;
+    const rLeave = useAbility(afterH.state, 'g', 2, hex(0, 2));
+    expect(rLeave.ok).toBe(true);
+    const g2 = rLeave.state.units.find((u) => u.id === 'g')!;
+    expect(g2.stance).toBe('sentinel');
+    expect(g2.ap).toBe(startAp - 1 + BASTION_EXIT_AP);
+    expect(g2.mp).toBe(startMp + BASTION_EXIT_MP);
+  });
+
+  it('Vanguard boosts damage and non-pull push distance by +1, halves Shield gained, and increases damage taken', () => {
+    const g = withAbilities(
+      makeUnit('g', 'guardian', hex(0, 2), { stance: 'vanguard' }),
+      'g_shield_bash',
+      'g_bulwark',
+      'g_earthshaker',
+      'g_chain_hook',
+    );
+    const e1 = makeUnit('e1', 'thrall', hex(0, 1), { hp: 60, maxHp: 60 });
+    const e2 = makeUnit('e2', 'thrall', hex(0, -2), { hp: 60, maxHp: 60 });
+
+    // Preview Shield Bash in Vanguard: base 7 * 1.5 = 10.5 -> 11, push 1 + 1 = 2 hexes
+    const prev = previewAbility(combatState([g, e1]), 'g', 0, hex(0, 1));
+    expect(prev.outcomes.e1.damage).toBe(Math.round(7 * 1.5));
+
+    const bash = useAbility(combatState([g, e1]), 'g', 0, hex(0, 1));
+    expect(bash.state.units.find((u) => u.id === 'e1')!.pos).toEqual(hex(0, -1)); // pushed 2 hexes
+    // Push shield is halved in Vanguard: floor(3 / 2) = 1
+    expect(bash.state.units.find((u) => u.id === 'g')!.shield).toBe(Math.floor(GUARDIAN_PUSH_SHIELD / 2));
+
+    // Pull in Vanguard does NOT get +1 distance (Chain Hook pull 3 from dist 4 -> stops at dist 1)
+    const hook = useAbility({ ...combatState([g, e2]), rng: 7 }, 'g', 3, hex(0, -2));
+    expect(hook.events.some((ev) => ev.type === 'AVOID')).toBe(false);
+    expect(hook.state.units.find((u) => u.id === 'e2')!.pos).toEqual(hex(0, 1));
+
+    // Incoming enemy attack deals 1.5x damage while Guardian is in Vanguard
+    const attacker = makeUnit('atk', 'thrall', hex(0, 1), { abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
+    const gDef = makeUnit('gd', 'guardian', hex(0, 2), { stance: 'vanguard', hp: 40, maxHp: 40 });
+    const clawPrev = previewAbility(combatState([attacker, gDef], { controlled: 'atk' }), 'atk', 0, hex(0, 2));
+    // e_claw is 4 dmg * 1.5 = 6
+    expect(clawPrev.outcomes.gd.damage).toBe(Math.round(4 * 1.5));
+    const enemyTurn = endHeroTurn(combatState([gDef, attacker]));
+    const dmgEv = enemyTurn.events.find((ev) => ev.type === 'DAMAGE' && ev.unitId === 'gd');
+    expect(dmgEv && dmgEv.type === 'DAMAGE' && dmgEv.amount).toBe(Math.round(4 * 1.5));
+
+    // Earthshaker gets +5 bonus in Vanguard (9 + 5 = 14, * 1.5 = 21) and shifts to Sentinel
+    const es = useAbility(combatState([g, e1]), 'g', 2, hex(0, 1));
+    expect(60 - es.state.units.find((u) => u.id === 'e1')!.hp).toBe(Math.round((9 + 5) * 1.5));
+    expect(es.state.units.find((u) => u.id === 'g')!.stance).toBe('sentinel');
+  });
+
+  it('Juggernaut: Momentum, Reeling Hook, Avalanche, Crushing Impact, and Titanic Force synergize on pushes and pulls', () => {
+    const g = withAbilities(
+      makeUnit('g', 'guardian', hex(0, 2)),
+      'g_reeling_hook',
+      'g_seismic_pull',
+      'g_momentum',
+      'g_crushing_impact',
+      'g_titanic_force',
+    );
+    const e1 = makeUnit('e1', 'thrall', hex(0, 0), { hp: 50, maxHp: 50, dormant: true });
+    const e2 = makeUnit('e2', 'thrall', hex(1, -1), { hp: 50, maxHp: 50, dormant: true });
+
+    const s0 = combatState([g, e1, e2]);
+    const r1 = useAbility(s0, 'g', 0, hex(0, -1));
+    expect(r1.ok).toBe(true);
+    const g1 = r1.state.units.find((u) => u.id === 'g')!;
+    expect(g1.pushesThisTurn).toBe(2);
+    // 5 Reeling Hook + 4 Titanic Force + (2 + 4 Crushing Impact) bump = 15 damage
+    expect(r1.state.units.find((u) => u.id === 'e1')!.hp).toBe(50 - 5 - 4 - (BUMP_DAMAGE + 4));
+    expect(r1.state.units.find((u) => u.id === 'e2')!.hp).toBe(50 - 5 - 4 - (BUMP_DAMAGE + 4));
+
+    // Now cast Avalanche (g_seismic_pull: base 7 + 4 per push + 4 Momentum per push = 23, plus +4 Titanic Force from push = 27)
+    const e1Pos = r1.state.units.find((u) => u.id === 'e1')!.pos;
+    // e1 moved to (0, -1), dist 3 from (0, 2); move g closer or check preview from range 2
+    const rClose = combatState(
+      r1.state.units.map((u) => (u.id === 'g' ? { ...u, pos: hex(0, 1) } : u)),
+      { controlled: 'g' },
+    );
+    const prev = previewAbility(rClose, 'g', 1, e1Pos);
+    expect(prev.outcomes.e1.damage).toBe(7 + 2 * 4 + 2 * 4 + 4);
+
+    // Crushing Impact increases bump damage when slamming an enemy into a pillar
+    const jugg = withAbilities(makeUnit('j', 'guardian', hex(0, 2)), 'g_shield_bash', 'g_crushing_impact');
+    const foe = makeUnit('f', 'thrall', hex(0, 1), { hp: 40, maxHp: 40 });
+    const slam = useAbility(combatState([jugg, foe], { terrain: [[hex(0, 0), 'pillar']] }), 'j', 0, hex(0, 1));
+    // 7 bash + (BUMP_DAMAGE + 4) bump = 13
+    expect(40 - slam.state.units.find((u) => u.id === 'f')!.hp).toBe(7 + BUMP_DAMAGE + 4);
+
+    // pushesThisTurn resets on next turn
+    const nextRound = endHeroTurn(r1.state);
+    expect(nextRound.state.units.find((u) => u.id === 'g')!.pushesThisTurn).toBe(0);
+  });
+
+  it('Juggernaut legendaries: Colossus Slam and Tempest Smash shift stances and displace enemies', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 3)), 'g_colossus_slam', 'g_tempest_smash');
+    const e1 = makeUnit('e1', 'thrall', hex(0, 1), { hp: 50, maxHp: 50, dormant: true });
+    const e2 = makeUnit('e2', 'thrall', hex(1, 0), { hp: 50, maxHp: 50, dormant: true });
+
+    const r1 = useAbility(combatState([g, e1, e2]), 'g', 0, hex(0, 1));
+    expect(r1.ok).toBe(true);
+    const g1 = r1.state.units.find((u) => u.id === 'g')!;
+    expect(g1.pos).toEqual(hex(0, 2)); // dashed next to target
+    expect(g1.stance).toBe('vanguard');
+    const e1After = r1.state.units.find((u) => u.id === 'e1')!;
+    expect(e1After.statuses.some((st) => st.id === 'stun')).toBe(true);
+    expect(e1After.pos).toEqual(hex(0, -3)); // 3 + 1 vanguard push = 4 hexes from (0,1) -> (0,-3)
+
+    // Tempest Smash pushes radius 2 and returns to Sentinel
+    const gReset = { ...g1, ap: 2, abilities: g1.abilities.map((a) => ({ ...a, cooldown: 0 })) };
+    const r2 = useAbility(combatState([gReset, e2]), 'g', 1, hex(0, 2));
+    expect(r2.ok).toBe(true);
+    expect(r2.state.units.find((u) => u.id === 'g')!.stance).toBe('sentinel');
+    expect(r2.state.units.find((u) => u.id === 'e2')!.pos).not.toEqual(hex(1, 0));
+  });
+
+  it('Warden: Provoke, Living Bastion, Fortified, Shield Riposte, Undying Sentinel, and Stance Flow', () => {
+    const g = withAbilities(
+      makeUnit('g', 'guardian', hex(0, 1), { hp: 20, maxHp: 40, shield: 10 }),
+      'g_provoke',
+      'g_second_breath',
+      'g_shield_riposte',
+      'g_living_bastion',
+      'g_fortified',
+      'g_undying_sentinel',
+    );
+    const e = makeUnit('e', 'thrall', hex(0, 0), { hp: 50, maxHp: 50, dormant: true });
+
+    // Provoke (0 AP) taunts enemy and Living Bastion grants +4 Shield
+    const pRes = useAbility(combatState([g, e]), 'g', 0, hex(0, 0));
+    expect(pRes.ok).toBe(true);
+    const g1 = pRes.state.units.find((u) => u.id === 'g')!;
+    expect(g1.ap).toBe(2);
+    expect(g1.shield).toBe(10 + 7 + 4); // 10 start + 7 provoke + 4 wardenAura shieldOnTaunt
+    expect(pRes.state.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'taunt')).toBe(true);
+
+    // Shield Riposte deals 7 + 50% of 21 shield = 18 dmg (in Sentinel)
+    const rip = useAbility(pRes.state, 'g', 2, hex(0, 0));
+    expect(rip.ok).toBe(true);
+    expect(50 - rip.state.units.find((u) => u.id === 'e')!.hp).toBe(7 + Math.round(21 * 0.5));
+
+    // Second Breath enters Bastion, heals 6, and cleanses Bleed; Fortified + Undying Sentinel stack Armor + heal at turn end
+    const h = makeUnit('h', 'cleric', hex(1, 2));
+    const bleeding = { ...g, hp: 20, maxHp: 40, statuses: [{ id: 'bleed' as const, duration: 2, potency: 3 }] };
+    const sb = useAbility(combatState([bleeding, e, h], { controlled: 'g' }), 'g', 1, hex(0, 1));
+    const gBastion = sb.state.units.find((u) => u.id === 'g')!;
+    expect(gBastion.stance).toBe('bastion');
+    expect(gBastion.statuses.some((st) => st.id === 'bleed')).toBe(false);
+    expect(gBastion.hp).toBe(26);
+    // Armor = 2 (Bastion) + 1 (Fortified) + 2 (Undying Sentinel) = 5
+    expect(effectiveArmor(gBastion)).toBe(5);
+
+    const ended = endHeroTurn(sb.state);
+    const gEnd = ended.state.units.find((u) => u.id === 'g')!;
+    expect(gEnd.hp).toBe(26 + 4); // Undying Sentinel heals 4 at end of turn in Bastion
+    expect(gEnd.shield).toBe(10 + BASTION_END_SHIELD);
+
+    // Stance Flow grants Shield on shift and heals on leaving Bastion
+    const flowG = withAbilities(makeUnit('gf', 'guardian', hex(0, 2), { hp: 25, maxHp: 40, stance: 'bastion' }), 'g_stance_flow', 'g_charge');
+    const flowRes = useAbility(combatState([flowG, e]), 'gf', 1, hex(0, 0));
+    const flowAfter = flowRes.state.units.find((u) => u.id === 'gf')!;
+    expect(flowAfter.stance).toBe('vanguard');
+    expect(flowAfter.hp).toBe(29); // +4 heal on leaving Bastion
+    // +4 shield on shift (halved in Vanguard -> 2) + GUARDIAN_PUSH_SHIELD 3 (halved -> 1) = 3
+    expect(flowAfter.shield).toBe(Math.floor(4 / 2) + Math.floor(GUARDIAN_PUSH_SHIELD / 2));
+  });
+
+  it('subclass draft bias prefers Juggernaut or Warden abilities when already in kit', () => {
+    const [base] = createParty(['guardian'], { rng: 5 });
+    const juggHero = {
+      ...base,
+      abilities: [
+        ...base.abilities,
+        { id: 'g_reeling_hook', level: 1, cooldown: 0 },
+        { id: 'g_momentum', level: 1, cooldown: 0 },
+        { id: 'g_reckless_swing', level: 1, cooldown: 0 },
+      ],
+    };
+    const wardenHero = {
+      ...base,
+      abilities: [
+        ...base.abilities,
+        { id: 'g_provoke', level: 1, cooldown: 0 },
+        { id: 'g_aegis_ward', level: 1, cooldown: 0 },
+        { id: 'g_vigil', level: 1, cooldown: 0 },
+      ],
+    };
+    let juggWhenJugg = 0;
+    let juggWhenWarden = 0;
+    let wardenWhenWarden = 0;
+    let wardenWhenJugg = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const [jo] = generateDraftOffers([juggHero], { rng: seed });
+      const [wo] = generateDraftOffers([wardenHero], { rng: seed });
+      juggWhenJugg += jo.options.filter((id) => getAbility(id).subclass === 'juggernaut').length;
+      wardenWhenJugg += jo.options.filter((id) => getAbility(id).subclass === 'warden').length;
+      wardenWhenWarden += wo.options.filter((id) => getAbility(id).subclass === 'warden').length;
+      juggWhenWarden += wo.options.filter((id) => getAbility(id).subclass === 'juggernaut').length;
+    }
+    expect(juggWhenJugg).toBeGreaterThan(juggWhenWarden);
+    expect(wardenWhenWarden).toBeGreaterThan(wardenWhenJugg);
+  });
+
+  it('cannot undo a stance-shifting ability as a whiff, unless stance did not change and nothing was hit', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2), { ap: 3, maxAp: 3 }), 'g_bulwark', 'g_ground_slam');
+    const e = makeUnit('e', 'thrall', hex(0, -3), { dormant: true });
+    // Bulwark shifts Sentinel -> Bastion: emits STANCE, so NOT a whiff
+    const rShift = useAbility(combatState([g, e]), 'g', 0, hex(0, 2));
+    expect(rShift.state.undo.length).toBe(0);
+    expect(undoMove(rShift.state).ok).toBe(false);
+
+    // Ground Slam in Sentinel hitting empty air: no STANCE event, no hits -> IS a whiff -> undoable!
+    const rWhiff = useAbility(combatState([g, e]), 'g', 1, hex(0, 2));
+    expect(rWhiff.ok).toBe(true);
+    expect(rWhiff.state.undo.length).toBe(1);
+    const undone = undoMove(rWhiff.state);
+    expect(undone.ok).toBe(true);
+    expect(undone.state.units.find((u) => u.id === 'g')!.ap).toBe(3);
+  });
+
+  it('new guardian items have valid slots, passive labels, and combat effects', () => {
+    const itemIds = [
+      'vanguard_greaves',
+      'siegebreaker_helm',
+      'sentinels_cloak',
+      'ironroot_cloak',
+      'pendulum_ring',
+      'stonewall_visor',
+      'craghammer',
+      'shatterspike_shield',
+      'momentum_band',
+      'vigilant_blade',
+      'oathkeeper_amulet',
+      'battering_maul',
+      'aegis_of_eternity',
+      'stancebreaker_signet',
+    ];
+    for (const id of itemIds) {
+      const def = getItem(id);
+      expect(slotsFor(id).length).toBeGreaterThan(0);
+      for (const p of def.passives ?? []) {
+        expect(passiveLabel(p).length).toBeGreaterThan(5);
+      }
+    }
+
+    // Ironroot Cloak starts Guardian in Bastion; Stonewall Visor adds +2 Armor in Bastion
+    const [base] = createParty(['guardian'], { rng: 1 });
+    const withBastionGear = {
+      ...base,
+      items: [
+        { ...makeItem('ironroot_cloak', 'i1'), slot: 'cloak' as const },
+        { ...makeItem('stonewall_visor', 'i2'), slot: 'head' as const },
+      ],
+    };
+    const cBastion = createCombat([withBastionGear], 1, 1);
+    const gStart = cBastion.units.find((u) => u.defId === 'guardian')!;
+    expect(gStart.stance).toBe('bastion');
+    // 2 (Bastion) + 1 (ironroot_cloak) + 1 (stonewall_visor) + 2 (bastionArmorBonus) = 6
+    expect(effectiveArmor(gStart)).toBe(6);
+
+    // Pendulum Ring + Stancebreaker Signet: +3 +4 = +7 Shield & +1 MP on stance shift (plus Bastion exit +1 AP/+2 MP)
+    const dancer = withAbilities(
+      makeUnit('gd', 'guardian', hex(0, 2), {
+        stance: 'bastion',
+        passives: [...(getItem('pendulum_ring').passives ?? []), ...(getItem('stancebreaker_signet').passives ?? [])],
+      }),
+      'g_ground_slam',
+    );
+    const dummy = makeUnit('d', 'thrall', hex(0, -3), { dormant: true });
+    const dRes = useAbility(combatState([dancer, dummy]), 'gd', 0, hex(0, 2));
+    const gdAfter = dRes.state.units.find((u) => u.id === 'gd')!;
+    expect(gdAfter.stance).toBe('sentinel');
+    expect(gdAfter.shield).toBe(7);
+    expect(gdAfter.mp).toBe(dancer.mp + BASTION_EXIT_MP + 1);
+
+    // Battering Maul (+1 push/pull distance & +4 bump), Shatterspike Shield (Vulnerable on push), Momentum Band (+1 dmg/push)
+    const jugg = withAbilities(
+      makeUnit('jg', 'guardian', hex(0, 3), {
+        passives: [
+          ...(getItem('battering_maul').passives ?? []),
+          ...(getItem('shatterspike_shield').passives ?? []),
+          ...(getItem('momentum_band').passives ?? []),
+        ],
+      }),
+      'g_chain_hook',
+      'g_shield_bash',
+    );
+    // Pull foe from (0, -1) to (0, 2) via Chain Hook (dist 4), applying Vulnerable and +1 pushesThisTurn
+    const pullFoe = makeUnit('pf', 'thrall', hex(0, -1), { hp: 50, maxHp: 50, dormant: true });
+    const pillarFoe = makeUnit('bf', 'thrall', hex(1, 2), { hp: 50, maxHp: 50, dormant: true });
+    const hookRes = useAbility({ ...combatState([jugg, pullFoe, pillarFoe]), rng: 7 }, 'jg', 0, hex(0, -1));
+    expect(hookRes.ok).toBe(true);
+    const pulled = hookRes.state.units.find((u) => u.id === 'pf')!;
+    expect(pulled.pos).toEqual(hex(0, 2));
+    expect(pulled.statuses.some((st) => st.id === 'vulnerable')).toBe(true);
+
+    // Shield Bash pillarFoe at (1, 2) toward pillar at (3, 0) (2 hexes away: needs Battering Maul +1 push to reach the pillar!):
+    // Momentum Band adds +1 dmg (7 + 1 = 8), bump adds +4 (2 + 4 = 6), Vulnerable 1.5x -> 9
+    const bashRes = useAbility(
+      combatState(hookRes.state.units, { terrain: [[hex(3, 0), 'pillar']], controlled: 'jg' }),
+      'jg',
+      1,
+      hex(1, 2),
+    );
+    const bashed = bashRes.state.units.find((u) => u.id === 'bf')!;
+    expect(bashed.pos).toEqual(hex(2, 1));
+    expect(50 - bashed.hp).toBe(8 + Math.round((BUMP_DAMAGE + 4) * 1.5));
+
+    // Vigilant Blade (+1 Guard reaction & +3 Guard reaction damage) + Oathkeeper Amulet (+3 Shield on Taunt & +2 Heal) + Aegis of Eternity (50% Shield retained)
+    const warden = withAbilities(
+      makeUnit('wd', 'guardian', hex(0, 2), {
+        hp: 20,
+        maxHp: 40,
+        shield: 10,
+        passives: [
+          ...(getItem('vigilant_blade').passives ?? []),
+          ...(getItem('oathkeeper_amulet').passives ?? []),
+          ...(getItem('aegis_of_eternity').passives ?? []),
+        ],
+      }),
+      'g_shield_bash',
+      'g_provoke',
+      'g_second_breath',
+    );
+    const h2 = makeUnit('h2', 'cleric', hex(1, 3));
+    const mover = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
+
+    // Provoke taunts mover -> +7 (Provoke) +3 (Oathkeeper) = +10 Shield; Second Breath heals 6 + 2 = 8 HP
+    const pr = useAbility(combatState([warden, mover, h2], { controlled: 'wd' }), 'wd', 1, hex(0, -1));
+    expect(pr.state.units.find((u) => u.id === 'wd')!.shield).toBe(10 + 7 + 3);
+    const sb = useAbility(pr.state, 'wd', 2, hex(0, 2)); // enters Bastion, heals 8
+    expect(sb.state.units.find((u) => u.id === 'wd')!.hp).toBe(28);
+
+    // End in Sentinel with Vigilant Blade + Aegis of Eternity -> Sentinel (1) + Vigilant (1) + Aegis (1) = 3 Guard reactions
+    const wSentinel = makeUnit('ws', 'guardian', hex(0, 2), {
+      shield: 10,
+      passives: [
+        ...(getItem('vigilant_blade').passives ?? []),
+        ...(getItem('aegis_of_eternity').passives ?? []),
+      ],
+    });
+    const rGuard = endHeroTurn(combatState([wSentinel, h2, mover], { controlled: 'ws' }));
+    expect(rGuard.state.units.find((u) => u.id === 'ws')!.statuses.find((st) => st.id === 'guard')?.potency).toBe(
+      SENTINEL_END_GUARD + 2,
+    );
+
+    // End h2's turn -> mover steps into range of ws -> ws reacts with Shield Bash (7 + 3 Vigilant Blade = 10 dmg)!
+    const rReact = endHeroTurn(rGuard.state);
+    const reactDmg = rReact.events.find((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv');
+    expect(reactDmg && reactDmg.type === 'DAMAGE' && reactDmg.amount).toBe(7 + 3);
+    // And on ws's turn 2 start, Aegis of Eternity retained 50% of (10 + GUARDIAN_PUSH_SHIELD 3) = 6!
+    expect(rReact.state.units.find((u) => u.id === 'ws')!.shield).toBe(Math.floor((10 + GUARDIAN_PUSH_SHIELD) * 0.5));
+  });
+});

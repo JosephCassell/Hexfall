@@ -7,6 +7,8 @@ export function EndScreen({ victory }: { victory: boolean }) {
   const room = useGame((s) => s.room);
   const stats = useGame((s) => s.stats);
   const back = useGame((s) => s.backToMenu);
+  const canRestart = useGame((s) => !victory && !s.devMode && s.restartsLeft > 0 && !!s.roomStart);
+  const restartRoom = useGame((s) => s.restartRoom);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-6 px-6 text-center">
       <div className="anim-fade-up">
@@ -56,9 +58,21 @@ export function EndScreen({ victory }: { victory: boolean }) {
           <div className="font-display text-xl">{stats.damageDealt}</div>
         </div>
       </div>
-      <button type="button" onClick={back} className="btn-arcane px-10 py-3 text-white">
-        New Run
-      </button>
+      <div className="flex flex-col items-center gap-3">
+        {canRestart && (
+          <button
+            type="button"
+            onClick={restartRoom}
+            className="rounded-md border border-amber-300/50 bg-amber-400/10 px-10 py-3 font-display tracking-wider text-amber-100 hover:bg-amber-400/20"
+            title="Replay this room from the start with your party as it entered. One restart per run."
+          >
+            Restart Level (1 left)
+          </button>
+        )}
+        <button type="button" onClick={back} className="btn-arcane px-10 py-3 text-white">
+          New Run
+        </button>
+      </div>
     </div>
   );
 }

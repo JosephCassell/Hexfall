@@ -94,6 +94,10 @@ export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { comba
     <DecalOpacity.Provider value={linearBlend ? 0.5 : 1}>
     <group>
       <HexDecals hexes={o.deployZone} heightOf={heightOf} layer={0} style={{ color: '#a78bfa', fill: 0.22, ring: 0.8, dashed: true, small: true }} />
+      <HexDecals hexes={o.exitZone} heightOf={heightOf} layer={0} style={{ color: '#34d399', fill: 0.28, ring: 0.95 }} />
+      <HexDecals hexes={o.exitZone} heightOf={heightOf} layer={1} style={{ color: '#fbbf24', fill: 0, ring: 0.8, dashed: true, small: true }} />
+      <HexDecals hexes={o.collapseZone} heightOf={heightOf} layer={0} style={{ color: '#f97316', fill: 0.3, ring: 0.95 }} />
+      <HexDecals hexes={o.collapseZone} heightOf={heightOf} layer={1} style={{ color: '#fde047', fill: 0, ring: 0.85, dashed: true, small: true }} />
       {threatLayers && (
         <>
           <HexDecals hexes={threatLayers.moveOnly} heightOf={heightOf} layer={1} style={{ color: '#f43f5e', fill: 0.22, ring: 0.45 }} />

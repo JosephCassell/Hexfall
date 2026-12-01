@@ -34,7 +34,7 @@ describe('pushes and terrain', () => {
     const r = useAbility(bashSetup(), 'g', 0, hex(0, 0));
     expect(r.ok).toBe(true);
     expect(unit(r.state, 'x').pos).toEqual(hex(0, -1));
-    expect(unit(r.state, 'x').hp).toBe(35);
+    expect(unit(r.state, 'x').hp).toBe(33);
   });
 
   it('a push into a pit kills instantly', () => {
@@ -49,7 +49,7 @@ describe('pushes and terrain', () => {
     const x = unit(r.state, 'x');
     expect(x.alive).toBe(true);
     expect(x.pos).toEqual(hex(0, 0));
-    expect(x.hp).toBe(40 - 5 - BUMP_DAMAGE);
+    expect(x.hp).toBe(40 - 7 - BUMP_DAMAGE);
   });
 
   it('flyers hover over pits unharmed', () => {
@@ -61,14 +61,14 @@ describe('pushes and terrain', () => {
   it('lava burns whoever is pushed in', () => {
     const r = useAbility(bashSetup([[hex(0, -1), 'lava']]), 'g', 0, hex(0, 0));
     const x = unit(r.state, 'x');
-    expect(x.hp).toBe(40 - 5 - LAVA_DAMAGE);
+    expect(x.hp).toBe(40 - 7 - LAVA_DAMAGE);
     expect(x.statuses.some((s) => s.id === 'burn')).toBe(true);
   });
 
   it('slamming into a pillar deals bump damage', () => {
     const r = useAbility(bashSetup([[hex(0, -1), 'pillar']]), 'g', 0, hex(0, 0));
     expect(unit(r.state, 'x').pos).toEqual(hex(0, 0));
-    expect(unit(r.state, 'x').hp).toBe(40 - 5 - BUMP_DAMAGE);
+    expect(unit(r.state, 'x').hp).toBe(40 - 7 - BUMP_DAMAGE);
     expect(r.events.some((e) => e.type === 'BUMP')).toBe(true);
   });
 
@@ -77,7 +77,7 @@ describe('pushes and terrain', () => {
     s.units.push(makeUnit('y', 'thrall', hex(0, -1), { hp: 20, maxHp: 20 }));
     s.order.push('y');
     const r = useAbility(s, 'g', 0, hex(0, 0));
-    expect(unit(r.state, 'x').hp).toBe(40 - 5 - BUMP_DAMAGE);
+    expect(unit(r.state, 'x').hp).toBe(40 - 7 - BUMP_DAMAGE);
     expect(unit(r.state, 'y').hp).toBe(20 - BUMP_DAMAGE);
   });
 

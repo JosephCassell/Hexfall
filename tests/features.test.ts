@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, endHeroTurn, heroMoveOptions, moveUnit, previewAbility, useAbility } from '../src/engine/combat';
 import { planTurn } from '../src/engine/ai';
 import { BARREL_DAMAGE, LAVA_DAMAGE, SPIKE_DAMAGE } from '../src/engine/data/constants';
-import { ENEMIES } from '../src/engine/data/enemies';
+import { ENEMIES, getEnemy } from '../src/engine/data/enemies';
 import { bossRelics, makePact, train, generateEncounter, payPactCost } from '../src/engine/encounters';
 import { getAbility } from '../src/engine/data/abilities';
 import { getItem } from '../src/engine/data/items';
-import { roomRadius } from '../src/engine/data/rooms';
+import { buildRoomSpec, roomRadius, SPAWN_TABLE } from '../src/engine/data/rooms';
 import { makeItem } from '../src/engine/stats';
+import { isValidTarget } from '../src/engine/targeting';
 import { hexEquals, hexKey, type Hex } from '../src/engine/hex';
 import { bossRecovery, createParty, generateDraftOffers, generatePath, recoverParty } from '../src/engine/run';
 import { getUnit, hasStatus } from '../src/engine/state';
@@ -62,7 +63,7 @@ describe('terrain', () => {
     expect(r.ok).toBe(true);
     expect(r.events.some((e) => e.type === 'EXPLODE')).toBe(true);
     expect(r.state.tiles[hexKey(hex(0, 0))].terrain).toBe('floor');
-    expect(damageTo(r.events, 'x')).toBe(BARREL_DAMAGE);
+    expect(damageTo(r.events, 'x')).toBe(BARREL_DAMAGE + 8);
     expect(hasStatus(unit(r.state, 'x'), 'burn')).toBe(true);
   });
 
@@ -128,16 +129,26 @@ describe('enemy traits', () => {
   });
 
   it('shieldbearers carry a guardian-style block', () => {
-    expect(ENEMIES.shieldbearer.block).toEqual({ front: 30, frontLeft: 30, frontRight: 10 });
+    expect(ENEMIES.shieldbearer.block).toEqual({ front: 50, frontLeft: 40, frontRight: 15 });
     const party = createParty(['guardian'], { rng: 1 });
     for (let seed = 1; seed < 200; seed++) {
-      const c = createCombat(party, 5, seed, { theme: 'elite' });
+      const c = createCombat(party, 6, seed, { theme: 'elite' });
       const sb = c.units.find((u) => u.defId === 'shieldbearer');
       if (!sb) continue;
-      expect(sb.block).toEqual({ front: 30, frontLeft: 30, frontRight: 10 });
+      expect(sb.block).toEqual({ front: 50, frontLeft: 40, frontRight: 15 });
       return;
     }
     throw new Error('no shieldbearer spawned');
+  });
+
+  it('elite rooms are banned on room 2 and spawn a dedicated elite from room 3 onward', () => {
+    for (let seed = 1; seed < 150; seed++) {
+      const doors = generatePath(2, { rng: seed }, false);
+      expect(doors.some((d) => d.theme === 'elite')).toBe(false);
+    }
+    const party = createParty(['guardian', 'mage'], { rng: 1 });
+    const c = createCombat(party, 4, 42, { theme: 'elite' });
+    expect(c.units.some((u) => u.team === 'enemy' && u.elite)).toBe(true);
   });
 
   it('the acolyte heals a wounded ally instead of attacking', () => {
@@ -147,6 +158,57 @@ describe('enemy traits', () => {
     const plan = planTurn(combatState([h, a, g]), 'a');
     expect(plan.kind).toBe('attack');
     expect(plan.abilityId).toBe('e_dark_mend');
+  });
+
+  it('magic-resistant units (golem, null_wight, spellbane) take only a sliver of magical damage', () => {
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 1)), 'm_frost_nova');
+    const guard = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+    for (const enemyId of ['golem', 'null_wight', 'spellbane']) {
+      const e = makeUnit('e', enemyId, hex(0, 0), { hp: 30, maxHp: 30 });
+      // Magical Frost Nova (AoE area attack)
+      const pMage = previewAbility(combatState([mage, e]), 'm', 0, hex(0, 1));
+      expect(pMage.outcomes.e?.damage).toBe(1);
+      expect(pMage.outcomes.e?.immune).toBe(true);
+      // Physical shield bash
+      const pGuard = previewAbility(combatState([guard, e]), 'g', 0, hex(0, 0));
+      expect(pGuard.outcomes.e?.damage).toBeGreaterThan(0);
+      expect(pGuard.outcomes.e?.immune).toBeFalsy();
+    }
+  });
+
+  it('physical-resistant units (banshee, wisp, shade) take only a sliver of physical damage', () => {
+    const guard = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 1)), 'm_frost_nova');
+    for (const enemyId of ['banshee', 'wisp', 'shade']) {
+      const e = makeUnit('e', enemyId, hex(0, 0), { hp: 30, maxHp: 30 });
+      // Physical shield bash
+      const pGuard = previewAbility(combatState([guard, e]), 'g', 0, hex(0, 0));
+      expect(pGuard.outcomes.e?.damage).toBe(1);
+      expect(pGuard.outcomes.e?.immune).toBe(true);
+      // Magical Frost Nova (AoE area attack)
+      const pMage = previewAbility(combatState([mage, e]), 'm', 0, hex(0, 1));
+      expect(pMage.outcomes.e?.damage).toBeGreaterThan(0);
+      expect(pMage.outcomes.e?.immune).toBeFalsy();
+    }
+  });
+
+  it('immune enemies do not appear in the first 4 rooms', () => {
+    for (const entry of SPAWN_TABLE) {
+      if (getEnemy(entry.enemyId).immune?.length) {
+        expect(entry.minRoom).toBeGreaterThanOrEqual(5);
+      }
+    }
+    const themes = ['standard', 'horde', 'hazard', 'elite', 'ritual'] as const;
+    for (let room = 1; room <= 4; room++) {
+      for (const theme of themes) {
+        for (let seed = 1; seed <= 10; seed++) {
+          const spec = buildRoomSpec(room, { rng: seed }, theme);
+          for (const enemyId of spec.enemies) {
+            expect(getEnemy(enemyId).immune ?? []).toEqual([]);
+          }
+        }
+      }
+    }
   });
 });
 
@@ -163,11 +225,11 @@ describe('combos', () => {
   });
 
   it('extinguish: freezing a burning unit puts out the fire', () => {
-    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_frost_bolt');
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 1), { mana: 2 }), 'm_frost_nova');
     const x = makeUnit('x', 'thrall', hex(0, 0), { hp: 40, maxHp: 40, statuses: [{ id: 'burn', duration: 2, potency: 3 }] });
-    const p = previewAbility(combatState([m, x]), 'm', 0, hex(0, 0));
+    const p = previewAbility(combatState([m, x]), 'm', 0, hex(0, 1));
     expect(p.outcomes.x.statuses).toContain('freeze');
-    const r = useAbility(combatState([m, x]), 'm', 0, hex(0, 0));
+    const r = useAbility(combatState([m, x]), 'm', 0, hex(0, 1));
     if (r.events.some((e) => e.type === 'AVOID')) return; // a rolled miss: nothing to check
     expect(hasStatus(unit(r.state, 'x'), 'burn')).toBe(false);
     expect(combos(r.events)).toContain('extinguish');
@@ -248,6 +310,7 @@ describe('doors', () => {
           expect(door.ambush).toBe(false);
           continue;
         }
+        if (door.kind !== 'combat') continue; // campfires and merchants have no roster
         const c = createCombat(party, 4, door.seed, { theme: door.theme });
         const spawned = c.units.filter((u) => u.team === 'enemy').map((u) => u.defId).sort();
         expect([...(door.enemies ?? [])].sort()).toEqual(spawned);
@@ -300,12 +363,12 @@ describe('item passives', () => {
     const party = createParty(['guardian', 'mage'], { rng: 2 });
     const g = { ...party[0], items: [...party[0].items, makeItem('aegis_of_dawn', 'x1')] };
     const c = createCombat([g, party[1]], 2, 3);
-    expect(unit(c, g.id).shield).toBe(4);
+    expect(unit(c, g.id).shield).toBe(9);
 
-    // Frost Bolt costs 1 mana: spend the only point, get it back from the kill.
+    // Entangle costs 1 mana: spend the only point, get it back from the kill.
     const m = makeUnit('m', 'mage', hex(0, 1), { mana: 1, passives: [{ kind: 'manaOnKill', amount: 1 }] });
     const x = makeUnit('x', 'thrall', hex(0, 0), { hp: 1 });
-    const r = useAbility(combatState([withAbilities(m, 'm_frost_bolt'), x]), 'm', 0, hex(0, 0));
+    const r = useAbility(combatState([withAbilities(m, 'm_entangle'), x]), 'm', 0, hex(0, 0));
     expect(r.ok).toBe(true);
     if (r.events.some((e) => e.type === 'AVOID')) return;
     expect(unit(r.state, 'x').alive).toBe(false);
@@ -322,10 +385,9 @@ describe('item passives', () => {
   });
 
   it('spell burn sets spell targets alight', () => {
-    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2), { passives: [{ kind: 'spellBurn', potency: 2 }] }), 'm_frost_bolt');
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2), { passives: [{ kind: 'spellBurn', potency: 2 }] }), 'm_entangle');
     const x = makeUnit('x', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
     const p = previewAbility(combatState([m, x]), 'm', 0, hex(0, 0));
-    // Burn lands, then the frost bolt's freeze puts it out again (Extinguish): both statuses were applied.
     expect(p.outcomes.x.statuses).toContain('burn');
   });
 });
@@ -388,11 +450,114 @@ describe('boss rewards', () => {
   it('the boss draft offers rare techniques and the hoard holds boss relics', () => {
     const party = createParty(['guardian', 'mage'], { rng: 4 });
     const offers = generateDraftOffers(party, { rng: 8 }, { rare: true });
-    for (const o of offers) expect(getAbility(o.options[0]).rarity).toBe('rare');
+    for (const o of offers) {
+      expect(['rare', 'legendary']).toContain(getAbility(o.options[0]).rarity);
+      expect(o.options.every((id) => ['rare', 'legendary'].includes(getAbility(id).rarity))).toBe(true);
+    }
     const hoard = bossRelics({ rng: 3 });
     expect(hoard.kind === 'treasure' && hoard.items.every((it) => getItem(it.defId).boss)).toBe(true);
-    const healed = bossRecovery([{ ...party[0], hp: 0, alive: false }]);
+    // Survivors are fully healed; the fallen auto-revive at 50% HP without spending their Ember and still get the boss draft.
+    const healed = bossRecovery([{ ...party[0], hp: 1 }, { ...party[1], hp: 0, alive: false }]);
     expect(healed[0].hp).toBe(healed[0].maxHp);
     expect(healed[0].fellLastRoom).toBe(false);
+    expect(healed[1].alive).toBe(true);
+    expect(healed[1].hp).toBe(Math.ceil(party[1].maxHp * 0.5));
+    expect(healed[1].fellLastRoom).toBe(false);
+  });
+});
+
+describe('enemy overhaul traits', () => {
+  it('thralls are weak to holy and skeletons are immune to bleed', () => {
+    const c = withAbilities(makeUnit('c', 'cleric', hex(0, 1)), 'c_smite');
+    const thrall = makeUnit('t', 'thrall', hex(0, 0), { hp: 30, maxHp: 30 });
+    const p = previewAbility(combatState([c, thrall]), 'c', 0, hex(0, 0), 0);
+    expect(p.outcomes.t.damage).toBe(8); // 5 * 1.5 rounded = 8
+
+    const r = withAbilities(makeUnit('r', 'rogue', hex(0, 1)), 'r_serrated_blade');
+    const arch = makeUnit('sa', 'skeleton_archer', hex(0, 0), { hp: 30, maxHp: 30, facing: 4 });
+    const res = useAbility(combatState([r, arch]), 'r', 0, hex(0, 0));
+    expect(res.ok).toBe(true);
+    expect(hasStatus(unit(res.state, 'sa'), 'bleed')).toBe(false);
+  });
+
+  it('skeleton archer gains +1 range with Steady Aim when no foe is within 3 hexes', () => {
+    const sa = makeUnit('sa', 'skeleton_archer', hex(0, -2));
+    const farHero = makeUnit('h', 'guardian', hex(0, 3));
+    const sFar = combatState([sa, farHero], { controlled: 'sa' });
+    expect(isValidTarget(sFar, sa, getAbility('e_bone_arrow'), hex(0, 3))).toBe(true);
+
+    const nearHero = makeUnit('h', 'guardian', hex(0, 0));
+    const sNear = combatState([sa, nearHero], { controlled: 'sa' });
+    expect(isValidTarget(sNear, sa, getAbility('e_bone_arrow'), hex(0, 3))).toBe(false);
+
+    // Adjacent hero drops Bone Arrow accuracy from 80% to 50%
+    const adjHero = makeUnit('h1', 'guardian', hex(0, -1));
+    const targetHero = makeUnit('h2', 'guardian', hex(0, 1));
+    const sAdj = combatState([sa, adjHero, targetHero], { controlled: 'sa' });
+    expect(previewAbility(sAdj, 'sa', 0, hex(0, 1)).outcomes.h2.hitChance).toBeCloseTo(0.5);
+  });
+
+  it('shade loses physical resistance after a magical hit until the caster next turn', () => {
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_fireball');
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+    const shade = makeUnit('sh', 'shade', hex(0, 0), { hp: 30, maxHp: 30 });
+    const s0 = combatState([m, g, shade], { controlled: 'm' });
+
+    // Before magic hit, guardian's slash is resisted (90%)
+    expect(previewAbility(s0, 'g', 0, hex(0, 0)).outcomes.sh.immune).toBe(true);
+
+    const cast = useAbility(s0, 'm', 0, hex(0, 0));
+    expect(cast.ok).toBe(true);
+    expect(unit(cast.state, 'sh').immuneSuppressedBy).toBe('m');
+    expect(previewAbility(cast.state, 'g', 0, hex(0, 0)).outcomes.sh.immune).toBeFalsy();
+  });
+
+  it('vampire resists frost, is immune to freeze, weak to fire, and gains Bloodshield on overheal', () => {
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_fireball');
+    const mFrost = withAbilities(makeUnit('mf', 'mage', hex(0, 1)), 'm_frost_nova');
+    const vamp = makeUnit('v', 'vampire', hex(0, 0), { hp: 20, maxHp: 20, facing: 4 });
+    // Fireball (8 base) -> +50% fire weakness = 12
+    expect(previewAbility(combatState([m, vamp], { controlled: 'm' }), 'm', 0, hex(0, 0)).outcomes.v.damage).toBe(12);
+    // Frost Nova (5 base) -> -50% frost resist = 3, and immune to freeze
+    const frost = useAbility(combatState([mFrost, vamp], { controlled: 'mf' }), 'mf', 0, hex(0, 1));
+    expect(frost.ok).toBe(true);
+    expect(damageTo(frost.events, 'v')).toBe(3);
+    expect(hasStatus(unit(frost.state, 'v'), 'freeze')).toBe(false);
+
+    // Bloodshield: vampire at full HP biting a hero turns overheal into Shield
+    const hero = makeUnit('h', 'guardian', hex(0, 1), { hp: 30, maxHp: 30, shield: 0, stats: { strength: 0, dexterity: 0, intellect: 0, armor: 0, dodge: 0 } });
+    const vFull = makeUnit('v', 'vampire', hex(0, 0), { hp: 20, maxHp: 20, shield: 0 });
+    const bite = endHeroTurn(combatState([hero, vFull], { controlled: 'h' }));
+    expect(unit(bite.state, 'v').shield).toBeGreaterThan(0);
+  });
+
+  it('frail enemies take +50% melee and bleed damage while resisting 50% magic (hex_caster)', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_fireball');
+    const hc = makeUnit('hc', 'hex_caster', hex(0, 0), { hp: 30, maxHp: 30, facing: 4 });
+    const s0 = combatState([g, m, hc], { controlled: 'g' });
+    // g_shield_bash (7 base) * 1.5 (frail melee) = 11
+    expect(previewAbility(s0, 'g', 0, hex(0, 0)).outcomes.hc.damage).toBe(11);
+    // m_fireball (8 base) * 0.5 (50% magic resist) = 4
+    expect(previewAbility(s0, 'm', 0, hex(0, 0)).outcomes.hc.damage).toBe(4);
+  });
+
+  it('void wisp is weak to magical damage and teleports with Phase Flicker when surviving an attack', () => {
+    const m = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_fireball');
+    const wisp = makeUnit('w', 'wisp', hex(0, 0), { hp: 20, maxHp: 20 });
+    const s0 = combatState([m, wisp], { controlled: 'm' });
+    // 8 * 1.5 = 12
+    expect(previewAbility(s0, 'm', 0, hex(0, 0)).outcomes.w.damage).toBe(12);
+    const hit = useAbility(s0, 'm', 0, hex(0, 0));
+    expect(hit.events.some((e) => e.type === 'TELEPORT' && e.unitId === 'w')).toBe(true);
+    expect(hexEquals(unit(hit.state, 'w').pos, hex(0, 0))).toBe(false);
+  });
+
+  it('cyclops is rooted for 1 turn when struck by a critical hit', () => {
+    const a = withAbilities(makeUnit('a', 'archer', hex(0, 3), { critChance: 100 }), 'a_piercing_arrow');
+    const cyc = makeUnit('cy', 'cyclops', hex(0, 0), { hp: 40, maxHp: 40 });
+    const shot = useAbility(combatState([a, cyc], { controlled: 'a' }), 'a', 0, hex(0, 0));
+    expect(shot.ok).toBe(true);
+    expect(hasStatus(unit(shot.state, 'cy'), 'root')).toBe(true);
   });
 });

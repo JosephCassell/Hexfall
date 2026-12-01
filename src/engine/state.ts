@@ -1,10 +1,22 @@
 import { directionBetween, hexDistance, hexEquals, hexKey, ORIGIN, type Hex } from './hex';
 import { RUBBLE_EXTRA_MP } from './data/constants';
 import { getStatus } from './data/statuses';
-import type { CombatState, EdgeKind, StatusInstance, Team, Tile, Trap, Unit, UnitAttribute } from './types';
+import type { CombatState, EdgeKind, StatusInstance, Team, Tile, Trap, Unit, UnitAttribute, VaultFeature } from './types';
 
 export function cloneCombat(state: CombatState): CombatState {
   return JSON.parse(JSON.stringify(state)) as CombatState;
+}
+
+export function isEscaped(state: CombatState, unitId: string): boolean {
+  return !!state.vault?.escapedIds.includes(unitId);
+}
+
+export function isExitHex(state: CombatState, h: Hex): boolean {
+  return !!state.vault?.exitHexes.some((x) => hexEquals(x, h));
+}
+
+export function activeFeatureAt(state: CombatState, h: Hex): VaultFeature | undefined {
+  return state.vault?.features.find((f) => f.state === 'active' && hexEquals(f.pos, h));
 }
 
 export function getUnit(state: CombatState, id: string): Unit | undefined {
@@ -12,11 +24,11 @@ export function getUnit(state: CombatState, id: string): Unit | undefined {
 }
 
 export function unitAt(state: CombatState, h: Hex): Unit | undefined {
-  return state.units.find((u) => u.alive && hexEquals(u.pos, h));
+  return state.units.find((u) => u.alive && !isEscaped(state, u.id) && hexEquals(u.pos, h));
 }
 
 export function livingUnits(state: CombatState, team?: Team): Unit[] {
-  return state.units.filter((u) => u.alive && (team === undefined || u.team === team));
+  return state.units.filter((u) => u.alive && !isEscaped(state, u.id) && (team === undefined || u.team === team));
 }
 
 export function tileAt(state: CombatState, h: Hex): Tile | undefined {
@@ -61,10 +73,10 @@ export function isBarrel(state: CombatState, h: Hex): boolean {
   return tileAt(state, h)?.terrain === 'barrel';
 }
 
-/** Blocks movement and pushes (pillars and oil barrels). Only pillars block line of sight. */
+/** Blocks movement and pushes (pillars, oil barrels, and active vault features). Only pillars block line of sight. */
 export function isObstacle(state: CombatState, h: Hex): boolean {
   const t = tileAt(state, h)?.terrain;
-  return t === 'pillar' || t === 'barrel';
+  return t === 'pillar' || t === 'barrel' || !!activeFeatureAt(state, h);
 }
 
 /** Hurts a walker that enters it (lava, spikes). */
@@ -97,6 +109,7 @@ export interface StatusFlags {
   damageDealtFlat: number;
   damageTakenMult: number;
   mpBonus: number;
+  mpPenalty: number;
   tauntedBy: string | null;
 }
 
@@ -108,6 +121,7 @@ export function statusFlags(unit: Unit): StatusFlags {
     damageDealtFlat: 0,
     damageTakenMult: 1,
     mpBonus: 0,
+    mpPenalty: 0,
     tauntedBy: null,
   };
   for (const inst of unit.statuses) {
@@ -119,6 +133,7 @@ export function statusFlags(unit: Unit): StatusFlags {
     if (def.damageDealtFlat) flags.damageDealtFlat += inst.potency;
     if (def.damageTakenMult !== undefined) flags.damageTakenMult *= def.damageTakenMult;
     if (def.mpBonus) flags.mpBonus += inst.potency;
+    if (def.mpPenalty) flags.mpPenalty += inst.potency;
     if (def.taunt && inst.sourceId) flags.tauntedBy = inst.sourceId;
   }
   return flags;

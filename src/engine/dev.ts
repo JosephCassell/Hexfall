@@ -7,14 +7,17 @@
 import { generateBoard } from './board';
 import { initiativeOrder, makeEnemyUnit, makeHeroUnit } from './combat';
 import { getAbility } from './data/abilities';
-import { MAX_ABILITIES, MAX_ABILITY_LEVEL, MAX_ITEMS } from './data/constants';
+import { MALICE_CEILING, MAX_ABILITY_LEVEL, MAX_MALICE, MAX_ZEAL, ZEAL_CEILING } from './data/constants';
+import { maliceReserve, zealReserve } from './formulas';
+import { hasRoomFor, sortKit } from './kit';
 import { getEnemy } from './data/enemies';
 import { getItem } from './data/items';
-import type { EdgeStyle, RoomSpec } from './data/rooms';
+import { MAX_RADIUS, MIN_RADIUS, type EdgeStyle, type RoomSpec } from './data/rooms';
 import { hexEquals, ORIGIN, type Hex } from './hex';
 import { createParty } from './run';
 import { cloneCombat, facingToward, getUnit, inBoard, isObstacle, isPit, unitAt } from './state';
-import { makeItem, refreshHero } from './stats';
+import { EQUIP_SLOTS, giveItem, slotsFor } from './inventory';
+import { heroBlock, heroPassives, heroStats, makeItem, passiveTotal, refreshHero, unitStatsOf } from './stats';
 import type { ActionResult, CombatEvent, CombatState, HeroClassId, HeroRunState, Unit } from './types';
 
 export interface DevHeroConfig {
@@ -54,15 +57,18 @@ export function devParty(config: DevConfig, seed = 1): HeroRunState[] {
   );
   return base.map((hero, i) => {
     const c = config.heroes[i];
-    const abilities = c.abilities.slice(0, MAX_ABILITIES).map((a) => {
+    const kit: { id: string; level: number; cooldown: number }[] = [];
+    for (const a of c.abilities) {
       getAbility(a.id);
-      return { id: a.id, level: Math.max(1, Math.min(MAX_ABILITY_LEVEL, a.level)), cooldown: 0 };
-    });
-    const items = c.items.slice(0, MAX_ITEMS).map((id, n) => {
+      if (hasRoomFor(kit, a.id)) kit.push({ id: a.id, level: Math.max(1, Math.min(MAX_ABILITY_LEVEL, a.level)), cooldown: 0 });
+    }
+    const abilities = sortKit(kit);
+    let geared: HeroRunState = { ...hero, abilities, items: [], backpack: [] };
+    c.items.slice(0, EQUIP_SLOTS.length).forEach((id, n) => {
       getItem(id);
-      return makeItem(id, `${hero.id}-dev${n}`);
+      geared = giveItem(geared, makeItem(id, `${hero.id}-dev${n}`));
     });
-    const refreshed = refreshHero({ ...hero, abilities, items });
+    const refreshed = refreshHero(geared);
     return { ...refreshed, hp: refreshed.maxHp };
   });
 }
@@ -76,7 +82,7 @@ const TERRAIN: Record<DevTerrain, Pick<RoomSpec, 'pillars' | 'lavaClusters' | 'p
 export function createDevCombat(party: HeroRunState[], config: DevConfig, seed: number): CombatState {
   const rng = { rng: seed };
   const enemies = config.enemies.slice(0, DEV_MAX_ENEMIES);
-  const radius = Math.max(4, Math.min(6, config.radius));
+  const radius = Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, config.radius));
   const scale = (3 * radius * radius + 3 * radius + 1) / 61;
   const t = TERRAIN[config.terrain];
   const spec: RoomSpec = {
@@ -204,6 +210,17 @@ export function devRefill(state: CombatState): CombatState {
     u.ap = u.maxAp;
     u.mp = u.maxMp;
     u.mana = u.maxMana;
+    if (u.maxMalice) u.malice = u.maxMalice;
+    if (u.maxPrep) u.prep = u.maxPrep;
+    if (u.maxZeal) u.zeal = u.maxZeal;
+    if (u.defId === 'archer') {
+      u.steady = true;
+      u.steadyMoveUsed = false;
+    }
+    if (u.defId === 'guardian') {
+      u.stance = passiveTotal(u.passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel';
+      u.pushesThisTurn = 0;
+    }
     u.statuses = u.statuses.filter((st) => !['burn', 'bleed', 'freeze', 'stun', 'root', 'weaken', 'vulnerable', 'taunt'].includes(st.id));
     for (const a of u.abilities) a.cooldown = 0;
   }
@@ -224,4 +241,72 @@ export function defaultDevConfig(): DevConfig {
     edges: 'mixed',
     godMode: false,
   };
+}
+
+// ------------------------------------------------------------------ mid-fight hero edits
+
+export type DevHeroEdit =
+  | { kind: 'level'; index: number; level: number }
+  | { kind: 'learn'; abilityId: string }
+  | { kind: 'forget'; index: number }
+  | { kind: 'equip'; defId: string }
+  | { kind: 'unequip'; uid: string };
+
+/** Apply a dev edit to a run hero: abilities (any level, any owner) and worn items (an item replaces whatever is in its slot). */
+export function devEditHero(hero: HeroRunState, edit: DevHeroEdit, uid: string): HeroRunState {
+  switch (edit.kind) {
+    case 'level':
+      return {
+        ...hero,
+        abilities: hero.abilities.map((a, i) => (i === edit.index ? { ...a, level: Math.max(1, Math.min(MAX_ABILITY_LEVEL, edit.level)) } : a)),
+      };
+    case 'learn':
+      getAbility(edit.abilityId);
+      if (!hasRoomFor(hero.abilities, edit.abilityId) || hero.abilities.some((a) => a.id === edit.abilityId)) return hero;
+      return { ...hero, abilities: sortKit([...hero.abilities, { id: edit.abilityId, level: 1, cooldown: 0 }]) };
+    case 'forget':
+      return { ...hero, abilities: hero.abilities.filter((_, i) => i !== edit.index) };
+    case 'equip': {
+      getItem(edit.defId);
+      const slots = slotsFor(edit.defId);
+      const slot = slots.find((sl) => !hero.items.some((it) => it.slot === sl)) ?? slots[0];
+      const items = hero.items.filter((it) => it.slot !== slot);
+      return refreshHero({ ...hero, items: [...items, { ...makeItem(edit.defId, uid), slot }] });
+    }
+    case 'unequip':
+      return refreshHero({ ...hero, items: hero.items.filter((it) => it.uid !== edit.uid) });
+  }
+}
+
+/**
+ * Rebuild a hero unit mid-fight from its (edited) run hero: stats, block, passives, max HP / MP and kit change;
+ * position, facing, statuses, AP, mana and the cooldowns of abilities it kept stay as they were.
+ */
+export function devApplyHero(state: CombatState, hero: HeroRunState): CombatState {
+  const s = cloneCombat(state);
+  const u = getUnit(s, hero.id);
+  if (!u) return state;
+  const stats = heroStats(hero);
+  const hpDelta = hero.maxHp - u.maxHp;
+  const mpDelta = stats.mobility - u.maxMp;
+  u.maxHp = hero.maxHp;
+  u.hp = u.alive ? Math.max(1, Math.min(u.maxHp, u.hp + hpDelta)) : 0;
+  if (u.immortal) u.hp = u.maxHp;
+  u.maxMp = stats.mobility;
+  u.mp = Math.max(0, u.mp + mpDelta);
+  u.stats = unitStatsOf(stats);
+  u.block = heroBlock(hero);
+  u.passives = heroPassives(hero);
+  u.abilities = hero.abilities.map((a) => ({ id: a.id, level: a.level, cooldown: u.abilities.find((x) => x.id === a.id)?.cooldown ?? 0 }));
+  if (u.defId === 'rogue') {
+    const mReserve = maliceReserve(hero);
+    u.maxMalice = Math.min(MALICE_CEILING, MAX_MALICE + mReserve.maxMalice + passiveTotal(u.passives, 'maxMana') + passiveTotal(u.passives, 'maxMalice'));
+    u.malice = Math.min(u.maxMalice, u.malice ?? 0);
+  }
+  if (u.defId === 'cleric') {
+    const zReserve = zealReserve(hero);
+    u.maxZeal = Math.min(ZEAL_CEILING, MAX_ZEAL + zReserve.maxZeal + passiveTotal(u.passives, 'maxMana') + passiveTotal(u.passives, 'maxZeal'));
+    u.zeal = Math.min(u.maxZeal, u.zeal ?? 0);
+  }
+  return s;
 }

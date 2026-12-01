@@ -12,8 +12,8 @@ import { boardBaseGeometry, hexFillGeometry, pillarGeometry, pitWellGeometry, TI
 import { lavaMaterial } from './lavaMaterial';
 
 const PIT_DEPTH = 0.55;
-/** Margin of stone plinth around the tiles (room for braziers and rubble). */
-const PLINTH_PADDING = 1.6;
+/** Margin of stone plinth around the tiles: covers the wall/chasm ring with room beyond it for braziers and rubble. */
+const PLINTH_PADDING = 2.6;
 
 /** Circumradius of the flat-top stone plinth the board sits on. */
 export function plinthRadius(boardRadius: number): number {
@@ -51,7 +51,7 @@ export function Terrain({ combat }: { combat: CombatState }) {
     () =>
       tiles
         .filter((t) => t.terrain === 'pillar')
-        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('pillar', t.hex), rotY: hexNoise(t.hex) * Math.PI, scale: 0.92 + hexNoise({ q: t.hex.r, r: t.hex.q }) * 0.14 })),
+        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('pillar', t.hex) })),
     [tiles],
   );
 

@@ -33,7 +33,7 @@ export function threatZone(state: CombatState, unitId: string): ThreatZone {
   const flags = statusFlags(unit);
   const reach = flags.preventsMove
     ? null
-    : reachableHexes(unit.pos, unit.maxMp + flags.mpBonus, (h) => canEnterHex(state, h, unit, false), undefined, (h) =>
+    : reachableHexes(unit.pos, Math.max(0, unit.maxMp + flags.mpBonus - flags.mpPenalty), (h) => canEnterHex(state, h, unit, false), undefined, (h) =>
         moveCost(state, h, unit),
       );
   const spots = reach

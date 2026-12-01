@@ -2,6 +2,37 @@ import type { ReactNode } from 'react';
 import type { IconId } from '../../engine/types';
 
 const ICONS: Record<IconId, ReactNode> = {
+  // Equipment-slot glyphs.
+  helm: (
+    <>
+      <path d="M4 16a8 8 0 0 1 16 0v4h-5v-4.5H9V20H4Z" />
+      <path d="M12 4v5" />
+    </>
+  ),
+  amulet: (
+    <>
+      <path d="M5 3l7 9 7-9" />
+      <path d="M12 12l3.5 4.5L12 21l-3.5-4.5Z" />
+    </>
+  ),
+  cloak: (
+    <>
+      <path d="M8 3h8l1 3 3 15H4L7 6Z" />
+      <path d="M10 3.5c.5 1.5 1.2 2.5 2 2.5s1.5-1 2-2.5M9.5 21l1-10M14.5 21l-1-10" />
+    </>
+  ),
+  armor: (
+    <>
+      <path d="M8 3 4 5v6l2 1v9h12v-9l2-1V5l-4-2c-1 2-2.3 3-4 3S9 5 8 3Z" />
+      <path d="M9 13h6M9 17h6" />
+    </>
+  ),
+  ring: (
+    <>
+      <circle cx="12" cy="15" r="6" />
+      <path d="M9.5 6.5 12 3l2.5 3.5L12 9Z" />
+    </>
+  ),
   sword: (
     <>
       <path d="M14.5 3.5 20.5 3.5 20.5 9.5 9 21 3 15Z" />

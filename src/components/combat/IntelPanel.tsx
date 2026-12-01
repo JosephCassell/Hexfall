@@ -4,9 +4,12 @@ import { BUMP_DAMAGE, LAVA_DAMAGE, RUBBLE_EXTRA_MP, SPIKE_DAMAGE } from '../../e
 import { BARREL_TEXT } from '../../engine/combos';
 import { getEnemy } from '../../engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
+import { getStance } from '../../engine/data/stances';
 import { ATTRIBUTE_INFO } from '../../engine/describe';
 import { hexEquals, hexKey } from '../../engine/hex';
-import { getUnit, trapAt, unitAt } from '../../engine/state';
+import { activeFeatureAt, getUnit, isExitHex, trapAt, unitAt } from '../../engine/state';
+import { VAULT_FEATURE_INFO } from '../../engine/vault';
+import { getItem } from '../../engine/data/items';
 import type { CombatState, LogTone, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
@@ -17,6 +20,8 @@ import { heroStats } from '../../engine/stats';
 import { Portrait } from '../ui/Portrait';
 import { StatusBadge } from '../ui/StatusBadge';
 import { Tooltip } from '../ui/Tooltip';
+import { CollapseButton, ResizeHandle, Zoom } from '../ui/Resizable';
+import { useLayout } from '../../store/layoutSettings';
 
 function UnitDetails({ unit }: { unit: Unit }) {
   const view = useGame((s) => s.view[unit.id]);
@@ -30,7 +35,7 @@ function UnitDetails({ unit }: { unit: Unit }) {
         <div className="min-w-0 flex-1">
           <div className="font-display text-sm text-slate-100">{unit.name}</div>
           <div className="text-[10px] uppercase tracking-wider text-slate-500">
-            {heroClass ? heroClass.role : unit.boss ? 'Boss' : 'Enemy'} · Move {unit.maxMp} · Init {unit.initiative}
+            {heroClass ? heroClass.role : unit.boss ? 'Boss' : unit.elite ? 'Elite' : 'Enemy'} · Move {unit.maxMp} · Init {unit.initiative}
           </div>
         </div>
       </div>
@@ -41,7 +46,7 @@ function UnitDetails({ unit }: { unit: Unit }) {
           <StatGrid stats={heroStats(runHero)} />
           <div className="flex flex-wrap gap-1">
             {runHero.items.map((it) => (
-              <ItemChip key={it.uid} item={it} />
+              <ItemChip key={it.uid} item={it} classId={runHero.classId} />
             ))}
           </div>
         </div>
@@ -51,12 +56,63 @@ function UnitDetails({ unit }: { unit: Unit }) {
           Red hexes: where it can move (filled) and strike (outlined) on its next turn.
         </p>
       )}
-      {(unit.attributes.length > 0 || unit.stable || unit.team === 'hero' || unit.block.front > 0 || unit.immortal || unit.dormant) && (
+      {(unit.attributes.length > 0 || unit.stable || unit.team === 'hero' || unit.block.front > 0 || unit.immortal || unit.dormant || !!unit.immune?.length) && (
         <div className="flex flex-wrap gap-1">
           {unit.team === 'hero' && (
-            <span className="rounded border border-sky-400/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
-              Mana {unit.mana}/{unit.maxMana}
-            </span>
+            (unit.maxMalice ?? 0) > 0 ? (
+              <span className="rounded border border-rose-400/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-200">
+                Malice {unit.malice ?? 0}/{unit.maxMalice}
+              </span>
+            ) : (unit.maxZeal ?? 0) > 0 ? (
+              <span className="rounded border border-yellow-400/40 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-200">
+                Zeal {unit.zeal ?? 0}/{unit.maxZeal}
+              </span>
+            ) : (unit.maxPrep ?? 0) > 0 ? (
+              <>
+                <span className="rounded border border-emerald-400/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                  Prep {unit.prep ?? 0}/{unit.maxPrep}
+                </span>
+                <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                  {unit.steady ? 'Steady' : 'Moved'}
+                </span>
+              </>
+            ) : unit.stance ? (
+              (() => {
+                const st = getStance(unit.stance);
+                return (
+                  <>
+                    <Tooltip
+                      content={
+                        <div className="space-y-1 text-[11px] text-slate-300">
+                          <div className="font-display text-sm" style={{ color: st.color }}>
+                            {st.name} Stance
+                          </div>
+                          <p>{st.description}</p>
+                        </div>
+                      }
+                      width="w-56"
+                    >
+                      <span
+                        className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{ borderColor: `${st.color}66`, backgroundColor: `${st.color}18`, color: st.color }}
+                      >
+                        <AbilityIcon icon={st.icon} size={10} />
+                        {st.name}
+                      </span>
+                    </Tooltip>
+                    {(unit.pushesThisTurn ?? 0) > 0 && (
+                      <span className="rounded border border-orange-400/40 bg-orange-500/10 px-1.5 py-0.5 text-[10px] text-orange-200">
+                        Pushes {unit.pushesThisTurn}
+                      </span>
+                    )}
+                  </>
+                );
+              })()
+            ) : (
+              <span className="rounded border border-sky-400/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
+                Mana {unit.mana}/{unit.maxMana}
+              </span>
+            )
           )}
           {unit.attributes.map((a) => (
             <Tooltip key={a} content={<p className="text-[11px] text-slate-300">{ATTRIBUTE_INFO[a].text}</p>} width="w-56">
@@ -75,6 +131,32 @@ function UnitDetails({ unit }: { unit: Unit }) {
               </span>
             </Tooltip>
           )}
+          {unit.immune?.map((k) => (
+            <Tooltip
+              key={k}
+              content={<p className="text-[11px] text-slate-300">Resists 90% of {k} damage. Hits that are both physical and magical (enchanted weapons) land in full.</p>}
+              width="w-56"
+            >
+              <span className="rounded border border-indigo-300/50 bg-indigo-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                Resist 90%: {k === 'physical' ? 'Physical' : 'Magical'}
+                {k === 'physical' && unit.immuneSuppressedBy ? ' (Stripped)' : ''}
+              </span>
+            </Tooltip>
+          ))}
+          {unit.resist?.map((r) => (
+            <Tooltip key={`res-${r}`} content={<p className="text-[11px] text-slate-300">Takes 50% less {r} damage.</p>} width="w-48">
+              <span className="rounded border border-sky-300/40 bg-sky-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                Resist 50%: {r.charAt(0).toUpperCase() + r.slice(1)}
+              </span>
+            </Tooltip>
+          ))}
+          {unit.weak?.map((w) => (
+            <Tooltip key={`weak-${w}`} content={<p className="text-[11px] text-slate-300">Takes 50% more {w} damage.</p>} width="w-48">
+              <span className="rounded border border-rose-400/50 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                Weak +50%: {w.charAt(0).toUpperCase() + w.slice(1)}
+              </span>
+            </Tooltip>
+          ))}
           {unit.immortal && (
             <span className="rounded border border-amber-300/50 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100">Immortal</span>
           )}
@@ -120,6 +202,53 @@ function HoverInfo({ combat }: { combat: CombatState }) {
   if (combat.phase === 'DEPLOY' && hoverHex && hoverHex.r >= combat.radius - 1)
     return <p className="text-[11px] text-violet-200"><b>Deployment zone</b> — select a hero, then click here to place them.</p>;
   const tile = hoverHex ? combat.tiles[hexKey(hoverHex)] : undefined;
+  const feat = hoverHex ? activeFeatureAt(combat, hoverHex) : undefined;
+  if (feat) {
+    const meta = VAULT_FEATURE_INFO[feat.kind];
+    const item = getItem(feat.item.defId);
+    return (
+      <div className="space-y-1.5 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <b className="font-display text-sm text-amber-100">{meta.name}</b>
+          <span className="rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase" style={{ borderColor: meta.color, color: meta.color }}>
+            {meta.tag}
+          </span>
+        </div>
+        <p className="text-emerald-200">{meta.ideal}</p>
+        {meta.fallback && <p className="text-rose-300/90">{meta.fallback}</p>}
+        <p className="text-amber-200/90">
+          Contains: <b>{item.name}</b> — solving it raises a chest a hero must walk onto.
+        </p>
+      </div>
+    );
+  }
+  const chest = hoverHex ? combat.vault?.chests.find((c) => hexEquals(c.pos, hoverHex)) : undefined;
+  if (chest) {
+    return (
+      <div className="space-y-1.5 text-[11px]">
+        <b className="font-display text-sm text-amber-100">Treasure Chest</b>
+        <p className="text-amber-200/90">
+          Holds <b>{getItem(chest.item.defId).name}</b>. Walk a hero onto this hex to loot it — before the floor gives way.
+        </p>
+      </div>
+    );
+  }
+  const coin = hoverHex ? combat.vault?.coins.find((c) => hexEquals(c.pos, hoverHex)) : undefined;
+  if (coin) {
+    return (
+      <p className="text-[11px] text-amber-200">
+        <b>Gold pile</b> — {coin.gold} gold. Walk a hero over it to pick it up.
+      </p>
+    );
+  }
+  const collapsing = !!hoverHex && !!combat.vault?.collapseNext.some((c) => hexEquals(c, hoverHex));
+  if (hoverHex && isExitHex(combat, hoverHex)) {
+    return (
+      <p className="text-[11px] text-emerald-200">
+        <b>Exit Portal</b> — step onto this hex to escape the vault safely with your gear and loot.
+      </p>
+    );
+  }
   const windup = hoverHex ? telegraphs.find((t) => t.hexes.some((h) => hexEquals(h, hoverHex))) : undefined;
   if (windup) {
     const caster = getUnit(combat, windup.unitId);
@@ -163,11 +292,18 @@ function HoverInfo({ combat }: { combat: CombatState }) {
   if (tile?.terrain === 'pillar')
     return (
       <p className="text-[11px] text-slate-300">
-        <b>Stone pillar</b> — blocks movement and line of sight. Units knocked into it take {BUMP_DAMAGE} damage.
+        <b>Stone pillar</b> — blocks movement and line of sight. Units knocked
+        into it take {BUMP_DAMAGE} damage. Area spells can be aimed at it to hit everyone around it.
       </p>
     );
   if (hoverHex && trapAt(combat, hoverHex))
     return <p className="text-[11px] text-lime-200">A hidden trap — the next enemy to step here springs it.</p>;
+  if (collapsing)
+    return (
+      <p className="text-[11px] text-orange-300">
+        <b>Unstable Floor</b> — collapses into a bottomless pit at the end of this round! Get clear!
+      </p>
+    );
   return <p className="text-[11px] text-slate-500">Hover a unit or hex for details. Click an enemy to pin it.</p>;
 }
 
@@ -204,20 +340,43 @@ function CombatLog() {
   );
 }
 
-export function IntelPanel() {
+export function IntelPanel({ width }: { width: number }) {
   const combat = useGame((s) => s.combat);
+  const scale = useLayout((s) => s.uiScale);
+  const inspectHeight = useLayout((s) => s.inspectHeight);
+  const set = useLayout((s) => s.set);
+  const toggle = useLayout((s) => s.toggle);
+  const startHeight = useRef(inspectHeight);
+  const inspectRef = useRef<HTMLElement>(null);
   if (!combat) return null;
   return (
-    <aside className="flex min-h-0 w-72 shrink-0 flex-col gap-3">
-      <section className="panel scroll-thin h-52 shrink-0 overflow-y-auto p-3">
-        <div className="panel-title mb-2">Inspect</div>
-        <HoverInfo combat={combat} />
+    <aside className="flex min-h-0 shrink-0 flex-col" style={{ width }}>
+      <section ref={inspectRef} className="panel shrink-0 overflow-hidden" style={{ height: inspectHeight, maxHeight: 'calc(100% - 100px)' }}>
+        <Zoom scale={scale} className="scroll-thin h-full overflow-y-auto p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="panel-title">Inspect</span>
+            <CollapseButton side="right" label="inspect panel" hotkey="]" onClick={() => toggle('intelOpen')} />
+          </div>
+          <HoverInfo combat={combat} />
+        </Zoom>
       </section>
-      <section className="panel flex min-h-0 flex-1 flex-col p-3">
-        <div className="panel-title mb-2">Chronicle</div>
-        <div className="min-h-0 flex-1">
-          <CombatLog />
-        </div>
+      <ResizeHandle
+        axis="y"
+        title="Drag to resize Inspect / Chronicle · double-click to reset"
+        onStart={() => {
+          // Start from the size actually on screen (it may be capped by a short window).
+          startHeight.current = inspectRef.current?.getBoundingClientRect().height ?? inspectHeight;
+        }}
+        onDrag={(d) => set({ inspectHeight: startHeight.current + d })}
+        onReset={() => set({ inspectHeight: 208 })}
+      />
+      <section className="panel min-h-0 flex-1 overflow-hidden">
+        <Zoom scale={scale} className="flex h-full flex-col p-3">
+          <div className="panel-title mb-2">Chronicle</div>
+          <div className="min-h-0 flex-1">
+            <CombatLog />
+          </div>
+        </Zoom>
       </section>
     </aside>
   );

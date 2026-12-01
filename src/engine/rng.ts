@@ -38,3 +38,29 @@ export function weightedPick<T>(holder: RngHolder, items: readonly { item: T; we
   }
   return items[items.length - 1].item;
 }
+
+/** Sample up to `count` distinct items without replacement, with selection probability proportional to `weightOf`. */
+export function weightedSample<T>(holder: RngHolder, items: readonly T[], weightOf: (item: T) => number, count: number): T[] {
+  const pool = items.map((item) => ({ item, weight: Math.max(0, weightOf(item)) }));
+  const out: T[] = [];
+  const n = Math.min(count, pool.length);
+  for (let i = 0; i < n; i++) {
+    const total = pool.reduce((sum, it) => sum + it.weight, 0);
+    if (total <= 0) {
+      const idx = Math.floor(random(holder) * pool.length);
+      out.push(pool.splice(idx, 1)[0].item);
+      continue;
+    }
+    let roll = random(holder) * total;
+    let chosen = pool.length - 1;
+    for (let j = 0; j < pool.length; j++) {
+      roll -= pool[j].weight;
+      if (roll <= 0) {
+        chosen = j;
+        break;
+      }
+    }
+    out.push(pool.splice(chosen, 1)[0].item);
+  }
+  return out;
+}

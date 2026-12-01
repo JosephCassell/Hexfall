@@ -3,12 +3,14 @@
  * Only settled state is stored (the engine's CombatState is plain JSON); animation state is rebuilt.
  */
 
+import { normalizeHero } from '../engine/inventory';
 import { getAbility } from '../engine/data/abilities';
+import { MAX_ZEAL } from '../engine/data/constants';
 import { getEnemy } from '../engine/data/enemies';
 import { isHeroClassId } from '../engine/data/heroes';
 import { getItem } from '../engine/data/items';
-import type { DraftChoice, DraftOffer } from '../engine/run';
-import type { CombatState, Door, Encounter, HeroRunState, RunBuffs } from '../engine/types';
+import { orderStartingKit, type DraftChoice, type DraftOffer } from '../engine/run';
+import type { CombatState, Door, Encounter, HeroRunState, RoomTheme, RunBuffs } from '../engine/types';
 
 export const RUN_KEY = 'hexfall.run.v4';
 const VERSION = 4;
@@ -25,10 +27,30 @@ export interface SavedRun {
   log: { id: number; text: string; tone: string; color?: string }[];
   draftOffers: DraftOffer[];
   draftChoices: Record<string, DraftChoice>;
+  /** Missing in saves from before legendary upgrades. */
+  legendaryChoices?: Record<string, string>;
   pathChoices: Door[];
   runBuffs: RunBuffs;
   encounter: Encounter | null;
   encounterResult: string | null;
+  gold?: number;
+  /** Restarts left this run (missing in older saves: a full allowance). */
+  restartsLeft?: number;
+  /** How the current room began, for Restart Level. */
+  roomStart?: RoomStart | null;
+}
+
+/** Everything needed to replay the current room from its first moment (same layout, same party). */
+export interface RoomStart {
+  room: number;
+  kind: 'room' | 'vault';
+  seed: number;
+  ambush?: boolean;
+  theme?: RoomTheme;
+  party: HeroRunState[];
+  runBuffs: RunBuffs;
+  gold: number;
+  stats: { kills: number; turns: number; damageDealt: number };
 }
 
 export type SavedScreen = 'combat' | 'draft' | 'path' | 'encounter';
@@ -75,10 +97,24 @@ function validate(run: SavedRun): void {
   }
   if (run.screen === 'encounter' && !run.encounter) throw new Error('encounter');
   if (run.encounter?.kind === 'treasure') run.encounter.items.forEach((it) => getItem(it.defId));
-  if (run.encounter?.kind === 'bloodShrine') run.encounter.pacts.forEach((p) => p.reward.kind === 'item' && getItem(p.reward.item.defId));
+  if (run.encounter?.kind === 'bloodShrine')
+    Object.values(run.encounter.offers).forEach((p) => p.reward.kind === 'item' && getItem(p.reward.item.defId));
+  if (run.encounter?.kind === 'merchant') run.encounter.stock.forEach((o) => getItem(o.item.defId));
   if (run.encounter?.kind === 'training') Object.values(run.encounter.rares).forEach((id) => getAbility(id));
-  for (const d of run.pathChoices ?? []) if (typeof d !== 'object' || (d.kind !== 'combat' && d.kind !== 'encounter')) throw new Error('door');
+  if (run.encounter?.kind === 'recruit') {
+    for (const c of run.encounter.candidates) {
+      if (!isHeroClassId(c.classId)) throw new Error('class');
+      c.abilities.forEach((a) => getAbility(a.id));
+      c.items.forEach((it) => getItem(it.defId));
+    }
+  }
+  if (run.encounter?.kind === 'vault') run.encounter.collected.forEach((c) => getItem(c.item.defId));
+  for (const d of run.pathChoices ?? [])
+    if (typeof d !== 'object' || (d.kind !== 'combat' && d.kind !== 'encounter' && d.kind !== 'campfire' && d.kind !== 'merchant'))
+      throw new Error('door');
   if (run.screen === 'combat' && !run.combat) throw new Error('combat');
+  for (const f of run.combat?.vault?.features ?? []) getItem(f.item.defId);
+  for (const c of run.combat?.vault?.chests ?? []) getItem(c.item.defId);
   for (const u of run.combat?.units ?? []) {
     if (u.team === 'enemy') getEnemy(u.defId);
     u.abilities.forEach((a) => getAbility(a.id));
@@ -102,10 +138,43 @@ export function loadRun(store: KV | null = storage()): SavedRun | null {
     run.log ??= [];
     run.draftOffers ??= [];
     run.draftChoices ??= {};
+    run.legendaryChoices ??= {};
     run.pathChoices ??= [];
     run.runBuffs ??= {};
     run.encounter ??= null;
     run.encounterResult ??= null;
+    run.gold ??= 0;
+    if (run.combat?.vault) {
+      // Saves from before vault chests and gold piles.
+      run.combat.vault.chests ??= [];
+      run.combat.vault.coins ??= [];
+      run.combat.vault.gold ??= 0;
+    }
+    run.restartsLeft ??= 1;
+    run.roomStart ??= null;
+    if (run.roomStart) {
+      try {
+        for (const h of run.roomStart.party) {
+          h.abilities.forEach((a) => getAbility(a.id));
+          h.items.forEach((it) => getItem(it.defId));
+        }
+        run.roomStart.party = run.roomStart.party.map((h) => orderStartingKit(normalizeHero(h)));
+      } catch {
+        run.roomStart = null;
+      }
+    }
+    // Saves from before equipment slots: wear what fits, stow the rest.
+    run.party = run.party.map((h) => orderStartingKit(normalizeHero(h)));
+    for (const u of run.combat?.units ?? []) {
+      const immune = u.team === 'enemy' ? getEnemy(u.defId).immune : undefined;
+      if (immune && !u.immune) u.immune = [...immune];
+      if (u.team === 'hero' && u.defId === 'cleric' && u.maxZeal === undefined) {
+        u.maxMana = 0;
+        u.mana = 0;
+        u.maxZeal = MAX_ZEAL;
+        u.zeal = u.zeal ?? 0;
+      }
+    }
     // A path screen saved without doors (shouldn't happen) would strand the run.
     if (run.screen === 'path' && run.pathChoices.length === 0) run.pathChoices = [{ kind: 'combat', seed: run.rng, theme: 'standard', tags: [] }];
     return run;

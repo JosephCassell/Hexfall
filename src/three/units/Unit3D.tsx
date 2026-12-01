@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getEnemy } from '../../engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
+import { getStance } from '../../engine/data/stances';
 import type { Unit } from '../../engine/types';
 import { useGame, type UnitMotion, type UnitView } from '../../store/gameStore';
 import { arc, easeOutBack, easeOutCubic, lunge, moveSeconds, progress, shake } from './motion';
@@ -173,6 +174,7 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
   const target = hexToWorld(view.pos);
   const yaw = facingYaw(view.facing);
   const ringColor = focused && !hero ? '#fbbf24' : teamColor;
+  const stanceColor = unit.stance && unit.stance !== 'sentinel' && !view.dying ? getStance(unit.stance).color : null;
 
   const anim = useRef<AnimState>({
     from: new THREE.Vector3(target.x, groundY, target.z),
@@ -327,6 +329,11 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
       {active && !view.dying && (
         <mesh geometry={ringGeo(0.36, 0.42)} position={[0, 0.032, 0]} scale={scale} raycast={noRaycast} renderOrder={3}>
           <meshBasicMaterial color="#f8fafc" transparent opacity={0.55} depthWrite={false} toneMapped={false} />
+        </mesh>
+      )}
+      {stanceColor && (
+        <mesh geometry={ringGeo(0.28, 0.34)} position={[0, 0.034, 0]} scale={scale} raycast={noRaycast} renderOrder={3}>
+          <meshBasicMaterial color={stanceColor} transparent opacity={0.85} depthWrite={false} toneMapped={false} />
         </mesh>
       )}
       {targetColor && (

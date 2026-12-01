@@ -7,6 +7,7 @@
 import { getStatus } from '../../engine/data/statuses';
 import { hexKey, type Hex } from '../../engine/hex';
 import { getUnit } from '../../engine/state';
+import { VAULT_FEATURE_INFO } from '../../engine/vault';
 import type { CombatState, Outcome } from '../../engine/types';
 import type { BoardOverlays } from '../../components/board/useBoardOverlays';
 import { useGame, type FloatTone } from '../../store/gameStore';
@@ -26,10 +27,13 @@ function chipsFor(o: Outcome): { text: string; bg: string; border: string }[] {
   const chips: { text: string; bg: string; border: string }[] = [];
   const total = o.damage + o.absorbed;
   if (total > 0) chips.push({ text: `-${total}`, bg: '#7f1d1d', border: '#f87171' });
+  if (o.immune) chips.push({ text: 'Resisted', bg: '#1e1b4b', border: '#a5b4fc' });
   if (o.heal > 0) chips.push({ text: `+${o.heal}`, bg: '#14532d', border: '#4ade80' });
   if (o.shield > 0) chips.push({ text: `+${o.shield}◈`, bg: '#0c4a6e', border: '#7dd3fc' });
   for (const st of o.statuses) chips.push({ text: getStatus(st).name, bg: '#1e1b2e', border: getStatus(st).color });
   if (o.backstab) chips.push({ text: 'Backstab', bg: '#3b0764', border: '#e879f9' });
+  if (o.crit) chips.push({ text: 'Crit', bg: '#78350f', border: '#fbbf24' });
+  else if (o.critChance !== undefined) chips.push({ text: `${Math.round(o.critChance * 100)}% Crit`, bg: '#451a03', border: '#f59e0b' });
   if (o.killed) chips.push({ text: 'KO', bg: '#000', border: '#fbbf24' });
   if (o.hitChance !== undefined) chips.push({ text: `${Math.round(o.hitChance * 100)}%`, bg: '#1e293b', border: '#94a3b8' });
   return chips;
@@ -45,24 +49,31 @@ const FLOAT_STYLE: Record<FloatTone, { color: string; size: number; display?: bo
   ability: { color: '#fdba74', size: 12, display: true },
 };
 
-/** Floating combat text pinned above a unit's head; rises and fades (CSS), stacked by `lift` px. */
-function Floats() {
+/** Floating combat text pinned above a unit's head or a hex; rises and fades (CSS), stacked by `lift` px. */
+function Floats({ heightOf }: { heightOf: (h: Hex) => number }) {
   const fx = useGame((s) => s.fx);
   return (
     <>
       {fx.map((f) => {
-        if (f.kind !== 'float') return null;
+        if (f.kind !== 'float' && f.kind !== 'hexFloat') return null;
         const st = FLOAT_STYLE[f.tone];
-        return (
-          <ScreenLabel key={f.id} anchor={`unit:${f.unitId}`}>
-            <div style={{ transform: `translateY(${-14 - f.lift}px)` }}>
-              <div
-                className={`anim-float whitespace-nowrap font-black ${st.display ? 'font-display tracking-widest' : ''}`}
-                style={{ color: f.color ?? st.color, fontSize: st.size, textShadow: '0 0 3px #05060b, 0 0 3px #05060b, 0 1px 0 #05060b' }}
-              >
-                {f.tone === 'ability' ? f.text.toUpperCase() : f.text}
-              </div>
+        const inner = (
+          <div style={{ transform: `translateY(${-14 - f.lift}px)` }}>
+            <div
+              className={`anim-float whitespace-nowrap font-black ${st.display ? 'font-display tracking-widest' : ''}`}
+              style={{ color: f.color ?? st.color, fontSize: st.size, textShadow: '0 0 3px #05060b, 0 0 3px #05060b, 0 1px 0 #05060b' }}
+            >
+              {f.tone === 'ability' ? f.text.toUpperCase() : f.text}
             </div>
+          </div>
+        );
+        return f.kind === 'float' ? (
+          <ScreenLabel key={f.id} anchor={`unit:${f.unitId}`}>
+            {inner}
+          </ScreenLabel>
+        ) : (
+          <ScreenLabel key={f.id} at={at(f.at, heightOf(f.at))} lift={0.8}>
+            {inner}
           </ScreenLabel>
         );
       })}
@@ -73,6 +84,7 @@ function Floats() {
 export function LabelLayer({ combat, o, heightOf }: { combat: CombatState; o: BoardOverlays; heightOf: (h: Hex) => number }) {
   const view = useGame((s) => s.view);
   const hoverHex = useGame((s) => s.hoverHex);
+  const hiddenLoot = useGame((s) => s.hiddenLoot);
   const deploying = combat.phase === 'DEPLOY';
   const units = combat.units.filter((u) => {
     const v = view[u.id];
@@ -133,7 +145,49 @@ export function LabelLayer({ combat, o, heightOf }: { combat: CombatState; o: Bo
         </>
       )}
 
-      <Floats />
+      {combat.vault?.features
+        .filter((f) => f.state === 'active')
+        .map((f) => {
+          const meta = VAULT_FEATURE_INFO[f.kind];
+          return (
+            <ScreenLabel key={f.id} at={at(f.pos, heightOf(f.pos))} lift={1.1}>
+              <span
+                className="whitespace-nowrap rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white shadow"
+                style={{ background: 'rgba(10, 12, 22, 0.85)', borderColor: meta.color, color: meta.color }}
+              >
+                {meta.tag}
+              </span>
+            </ScreenLabel>
+          );
+        })}
+
+      {combat.vault?.chests.filter((c) => !hiddenLoot.includes(c.id)).map((c) => (
+        <ScreenLabel key={c.id} at={at(c.pos, heightOf(c.pos))} lift={1.25}>
+          <span
+            className="whitespace-nowrap rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider shadow"
+            style={{ background: 'rgba(10, 12, 22, 0.85)', borderColor: '#fbbf24', color: '#fcd34d' }}
+          >
+            Loot
+          </span>
+        </ScreenLabel>
+      ))}
+
+      {o.preview?.vaultOutcomes?.map((vo) => (
+        <ScreenLabel key={`vo-${vo.featureId}`} at={at(vo.pos, heightOf(vo.pos))} lift={1.5}>
+          <span
+            className="whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-black text-white shadow"
+            style={
+              vo.outcome === 'claimed'
+                ? { background: '#14532d', borderColor: '#4ade80' }
+                : { background: '#7f1d1d', borderColor: '#f87171' }
+            }
+          >
+            {vo.outcome === 'claimed' ? 'Unlock (Free)' : `Smash (-${vo.damage ?? 6} HP, Curse)`}
+          </span>
+        </ScreenLabel>
+      ))}
+
+      <Floats heightOf={heightOf} />
 
       {o.movePath && o.movePath.length > 0 && (
         <ScreenLabel key={hexKey(o.movePath[o.movePath.length - 1])} at={at(o.movePath[o.movePath.length - 1], heightOf(o.movePath[o.movePath.length - 1]))} lift={0.1}>

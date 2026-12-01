@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { FINAL_ROOM } from '../src/engine/data/constants';
 import { roomMood } from '../src/three/lighting/mood';
 import { QUALITY, QUALITIES } from '../src/three/quality';
 
 describe('room moods', () => {
   it('changes as the party descends and for each boss', () => {
-    const names = [roomMood(1, null), roomMood(3, null), roomMood(5, 'colossus'), roomMood(7, null), roomMood(10, 'lich')].map((m) => m.name);
+    const names = [roomMood(1, null), roomMood(3, null), roomMood(7, 'colossus'), roomMood(9, null), roomMood(15, 'lich')].map((m) => m.name);
     expect(new Set(names).size).toBe(5);
     expect(roomMood(2, null)).toEqual(roomMood(1, null));
   });
 
   it('keeps fog behind the board and lights positive', () => {
-    for (let room = 1; room <= 10; room++) {
-      const m = roomMood(room, room === 5 ? 'colossus' : room === 10 ? 'lich' : null);
+    for (let room = 1; room <= FINAL_ROOM; room++) {
+      const m = roomMood(room, room === 7 ? 'colossus' : room === 15 ? 'lich' : null);
       expect(m.fogFar).toBeGreaterThan(m.fogNear);
       expect(m.fogNear).toBeGreaterThan(15);
       expect(m.keyIntensity).toBeGreaterThan(1);

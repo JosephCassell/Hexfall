@@ -5,7 +5,9 @@
  */
 
 import { ABILITIES, getAbility } from '../engine/data/abilities';
-import { MAX_ABILITIES, MAX_ABILITY_LEVEL, MAX_ITEMS } from '../engine/data/constants';
+import { MAX_ABILITIES, MAX_ABILITY_LEVEL, MAX_PASSIVES } from '../engine/data/constants';
+import { hasRoomFor, kitCount } from '../engine/kit';
+import { EQUIP_SLOTS } from '../engine/inventory';
 import { ENEMIES, getEnemy } from '../engine/data/enemies';
 import { HERO_CLASS_IDS, HERO_CLASSES } from '../engine/data/heroes';
 import { getItem, ITEMS } from '../engine/data/items';
@@ -78,7 +80,7 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
       </div>
 
       <div className="panel-title">
-        Abilities ({hero.abilities.length}/{MAX_ABILITIES})
+        Abilities ({kitCount(hero.abilities, false)}/{MAX_ABILITIES} · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passive)
       </div>
       <div className="space-y-1">
         {hero.abilities.map((a, i) => {
@@ -115,7 +117,7 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
             </div>
           );
         })}
-        {hero.abilities.length < MAX_ABILITIES && (
+        {(kitCount(hero.abilities, false) < MAX_ABILITIES || kitCount(hero.abilities, true) < MAX_PASSIVES) && (
           <select
             className={`${selectCls} w-full`}
             value=""
@@ -125,11 +127,11 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
             {[hero.classId as AbilityOwner, ...OWNERS.filter((o) => o !== hero.classId)].map((owner) => (
               <optgroup key={owner} label={OWNER_LABEL[owner]}>
                 {Object.values(ABILITIES)
-                  .filter((d) => d.owner === owner && !owned.has(d.id))
+                  .filter((d) => d.owner === owner && !owned.has(d.id) && hasRoomFor(hero.abilities, d.id))
                   .map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
-                      {d.rarity === 'rare' ? ' ★' : ''}
+                      {d.rarity === 'legendary' ? ' ★★' : d.rarity === 'rare' ? ' ★' : ''}
                     </option>
                   ))}
               </optgroup>
@@ -139,12 +141,12 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
       </div>
 
       <div className="panel-title">
-        Items ({hero.items.length}/{MAX_ITEMS})
+        Items ({hero.items.length}/{EQUIP_SLOTS.length}) <span className="normal-case tracking-normal text-slate-500">· worn in the first free slot that fits</span>
       </div>
       <div className="flex flex-wrap gap-1">
         {hero.items.map((id, i) => (
           <span key={`${id}-${i}`} className="flex items-center gap-0.5">
-            <ItemDefChip defId={id} />
+            <ItemDefChip defId={id} classId={hero.classId} />
             <button
               type="button"
               onClick={() => onChange({ ...hero, items: hero.items.filter((_, j) => j !== i) })}
@@ -156,7 +158,7 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
           </span>
         ))}
       </div>
-      {hero.items.length < MAX_ITEMS && (
+      {hero.items.length < EQUIP_SLOTS.length && (
         <select className={`${selectCls} w-full`} value="" onChange={(e) => e.target.value && onChange({ ...hero, items: [...hero.items, e.target.value] })}>
           <option value="">+ Add item…</option>
           {ITEM_GROUPS.map((g) => (
@@ -201,7 +203,7 @@ export function DevRoom() {
           label="Board size"
           value={config.radius}
           onChange={(radius) => patch({ radius })}
-          options={[4, 5, 6].map((v) => ({ v, label: `Radius ${v}` }))}
+          options={[4, 5, 6, 7].map((v) => ({ v, label: `Radius ${v}` }))}
         />
         <Segmented<DevTerrain>
           label="Terrain"

@@ -1,7 +1,8 @@
 import { getItem, STAT_INFO, STAT_ORDER } from '../../engine/data/items';
 import { itemName } from '../../engine/encounters';
+import { SLOT_INFO, slotsFor } from '../../engine/inventory';
 import { formatMod, passiveLabel } from '../../engine/stats';
-import type { BlockArc, ItemInstance, Passive, StatId, StatMods, Stats } from '../../engine/types';
+import type { BlockArc, HeroClassId, ItemInstance, Passive, StatId, StatMods, Stats } from '../../engine/types';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { Tooltip } from './Tooltip';
 
@@ -42,16 +43,54 @@ export function blockLabel(b: Partial<BlockArc> | undefined): string | null {
 }
 
 /** Passive effects as a list of highlighted lines. */
-export function PassiveList({ passives, className = '' }: { passives?: Passive[]; className?: string }) {
+export function PassiveList({ passives, classId, className = '' }: { passives?: Passive[]; classId?: HeroClassId; className?: string }) {
   if (!passives || passives.length === 0) return null;
   return (
     <ul className={`space-y-0.5 ${className}`}>
       {passives.map((p, i) => (
         <li key={i} className="text-[10px] font-semibold text-emerald-300">
-          ✦ {passiveLabel(p)}
+          ✦ {passiveLabel(p, classId)}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Human label for where an item is worn, e.g. "Head" or "Main hand / Off hand". */
+export function slotText(defId: string): string {
+  const slots = slotsFor(defId);
+  // Consumables are never worn: they ride in the backpack until used.
+  if (slots.length === 0) return 'Backpack';
+  return slots.map((sl) => SLOT_INFO[sl].name).join(' / ');
+}
+
+/** Pill showing the equipment slot an item goes in (icon + name). */
+export function SlotTag({ defId }: { defId: string }) {
+  const slots = slotsFor(defId);
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded border border-sky-300/30 bg-sky-400/10 px-1 text-[9px] font-semibold uppercase tracking-wider text-sky-200"
+      title={slots.length === 0 ? 'Carried in the backpack, never worn' : `Worn in: ${slotText(defId)}`}
+    >
+      {slots.slice(0, 2).map((sl) => (
+        <AbilityIcon key={sl} icon={SLOT_INFO[sl].icon} size={10} strokeWidth={2.2} />
+      ))}
+      {slotText(defId)}
+    </span>
+  );
+}
+
+/** Tiny corner badge with the item's (first) slot icon, for small item tiles. */
+export function SlotBadge({ defId, size = 9 }: { defId: string; size?: number }) {
+  const slot = slotsFor(defId)[0];
+  if (!slot || !SLOT_INFO[slot]) return null;
+  return (
+    <span
+      className="pointer-events-none absolute -bottom-1 -right-1 flex items-center justify-center rounded-full border border-sky-300/50 bg-slate-950 p-[2px] text-sky-200"
+      title={slotText(defId)}
+    >
+      <AbilityIcon icon={SLOT_INFO[slot].icon} size={size} strokeWidth={2.4} />
+    </span>
   );
 }
 
@@ -71,6 +110,7 @@ function ItemTooltip({
   corrupted,
   block,
   passives,
+  classId,
 }: {
   defId: string;
   name: string;
@@ -79,6 +119,7 @@ function ItemTooltip({
   corrupted: boolean;
   block?: Partial<BlockArc>;
   passives?: Passive[];
+  classId?: HeroClassId;
 }) {
   const blockText = blockLabel(block);
   return (
@@ -87,27 +128,36 @@ function ItemTooltip({
         <span className={`font-display text-sm ${corrupted ? 'text-fuchsia-300' : 'text-amber-100'}`}>{name}</span>
         <RarityTag defId={defId} />
       </div>
+      <SlotTag defId={defId} />
       <ModList mods={mods} />
       {blockText && <p className="text-[10px] font-semibold text-sky-300">{blockText}</p>}
-      <PassiveList passives={passives} />
+      <PassiveList passives={passives} classId={classId} />
       <p className="text-[11px] italic leading-snug text-slate-400">{flavor}</p>
     </div>
   );
 }
 
+/** Full tooltip for a specific item (stats, block, passives, flavor). */
+export function ItemTooltipContent({ item, classId }: { item: ItemInstance; classId?: HeroClassId }) {
+  const def = getItem(item.defId);
+  return (
+    <ItemTooltip defId={item.defId} name={itemName(item)} flavor={def.flavor} mods={item.stats} corrupted={item.corrupted > 0} block={def.block} passives={def.passives} classId={classId} />
+  );
+}
+
 /** A carried item: icon, name and stat tooltip. */
-export function ItemChip({ item, compact = false }: { item: ItemInstance; compact?: boolean }) {
+export function ItemChip({ item, compact = false, classId }: { item: ItemInstance; compact?: boolean; classId?: HeroClassId }) {
   const def = getItem(item.defId);
   const corrupted = item.corrupted > 0;
   return (
     <Tooltip
       content={
-        <ItemTooltip defId={item.defId} name={itemName(item)} flavor={def.flavor} mods={item.stats} corrupted={corrupted} block={def.block} passives={def.passives} />
+        <ItemTooltip defId={item.defId} name={itemName(item)} flavor={def.flavor} mods={item.stats} corrupted={corrupted} block={def.block} passives={def.passives} classId={classId} />
       }
       width="w-60"
     >
       <span
-        className={`flex items-center gap-1 rounded-md border px-1.5 py-1 text-[10px] ${
+        className={`relative flex items-center gap-1 rounded-md border px-1.5 py-1 text-[10px] ${
           corrupted
             ? 'border-fuchsia-400/40 bg-fuchsia-500/10 text-fuchsia-100'
             : def.boss
@@ -121,14 +171,15 @@ export function ItemChip({ item, compact = false }: { item: ItemInstance; compac
           <AbilityIcon icon={def.icon} size={14} />
         </span>
         {!compact && <span className="truncate">{itemName(item)}</span>}
+        <SlotBadge defId={item.defId} size={8} />
       </span>
     </Tooltip>
   );
 }
 
 /** An item definition (e.g. starting gear on the party select screen). */
-export function ItemDefChip({ defId }: { defId: string }) {
-  return <ItemChip item={{ uid: defId, defId, stats: getItem(defId).stats, corrupted: 0 }} />;
+export function ItemDefChip({ defId, classId }: { defId: string; classId?: HeroClassId }) {
+  return <ItemChip item={{ uid: defId, defId, stats: getItem(defId).stats, corrupted: 0 }} classId={classId} />;
 }
 
 /** One stat with its explanation on hover. */

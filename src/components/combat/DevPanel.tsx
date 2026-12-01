@@ -1,12 +1,141 @@
-/** Dev room controls over the board: spawn enemies by clicking a hex, refill heroes, toggle or remove units. */
+/**
+ * Dev room controls over the board: spawn enemies by clicking a hex, refill heroes, toggle or remove units, and
+ * change a hero's abilities (any, at any level) and worn items mid-fight.
+ */
 
 import { useState } from 'react';
+import { ABILITIES, getAbility } from '../../engine/data/abilities';
+import { MAX_ABILITIES, MAX_ABILITY_LEVEL, MAX_PASSIVES } from '../../engine/data/constants';
+import { hasRoomFor, kitCount } from '../../engine/kit';
 import { ENEMIES, getEnemy } from '../../engine/data/enemies';
+import { getItem, ITEMS } from '../../engine/data/items';
+import { EQUIP_SLOTS, SLOT_INFO } from '../../engine/inventory';
+import type { AbilityOwner } from '../../engine/types';
+import { AbilityTooltipContent } from '../ui/AbilityTooltip';
+import { ItemChip } from '../ui/ItemChip';
+import { Tooltip } from '../ui/Tooltip';
 import { getUnit } from '../../engine/state';
 import { useGame } from '../../store/gameStore';
 
 const selectCls = 'rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none';
 const btn = 'rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-30';
+
+const OWNERS: AbilityOwner[] = ['guardian', 'archer', 'mage', 'rogue', 'cleric', 'universal', 'enemy'];
+const ITEM_GROUPS: { label: string; ids: string[] }[] = [
+  { label: 'Starter', ids: Object.values(ITEMS).filter((i) => i.starter).map((i) => i.id) },
+  { label: 'Treasure', ids: Object.values(ITEMS).filter((i) => !i.starter && !i.rare && !i.boss).map((i) => i.id) },
+  { label: 'Rare', ids: Object.values(ITEMS).filter((i) => i.rare).map((i) => i.id) },
+  { label: 'Boss relic', ids: Object.values(ITEMS).filter((i) => i.boss).map((i) => i.id) },
+];
+
+/** Mid-fight loadout editor for one hero: ability levels, learn / forget, equip / unequip. */
+function HeroLoadout({ heroId }: { heroId: string }) {
+  const hero = useGame((s) => s.party.find((h) => h.id === heroId));
+  const edit = useGame((s) => s.devEditHero);
+  const isAnimating = useGame((s) => s.isAnimating);
+  if (!hero) return null;
+  const owned = new Set(hero.abilities.map((a) => a.id));
+  return (
+    <div className="space-y-1.5">
+      <div className="panel-title">
+        Abilities ({kitCount(hero.abilities, false)}/{MAX_ABILITIES} · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passive)
+      </div>
+      {hero.abilities.map((a, i) => (
+        <div key={a.id} className="flex items-center gap-1">
+          <Tooltip content={<AbilityTooltipContent abilityId={a.id} level={a.level} />} className="min-w-0 flex-1">
+            <span className="block truncate text-[11px] text-slate-200">{getAbility(a.id).name}</span>
+          </Tooltip>
+          <select
+            className={selectCls}
+            disabled={isAnimating}
+            value={a.level}
+            onChange={(e) => edit(heroId, { kind: 'level', index: i, level: Number(e.target.value) })}
+            title="Level"
+          >
+            {Array.from({ length: MAX_ABILITY_LEVEL }, (_, n) => (
+              <option key={n} value={n + 1}>
+                L{n + 1}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={isAnimating}
+            onClick={() => edit(heroId, { kind: 'forget', index: i })}
+            className="rounded px-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+            title="Forget ability"
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      {(kitCount(hero.abilities, false) < MAX_ABILITIES || kitCount(hero.abilities, true) < MAX_PASSIVES) && (
+        <select
+          className={`${selectCls} w-full`}
+          disabled={isAnimating}
+          value=""
+          onChange={(e) => e.target.value && edit(heroId, { kind: 'learn', abilityId: e.target.value })}
+        >
+          <option value="">+ Learn ability…</option>
+          {[hero.classId as AbilityOwner, ...OWNERS.filter((o) => o !== hero.classId)].map((owner) => (
+            <optgroup key={owner} label={owner}>
+              {Object.values(ABILITIES)
+                .filter((d) => d.owner === owner && !owned.has(d.id) && hasRoomFor(hero.abilities, d.id))
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.rarity === 'legendary' ? ' ★★' : d.rarity === 'rare' ? ' ★' : ''}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+      )}
+
+      <div className="panel-title pt-1">
+        Worn items ({hero.items.length}/{EQUIP_SLOTS.length})
+      </div>
+      {EQUIP_SLOTS.map((slot) => {
+        const it = hero.items.find((x) => x.slot === slot);
+        if (!it) return null;
+        return (
+          <div key={slot} className="flex items-center gap-1">
+            <span className="w-14 shrink-0 text-[9px] uppercase tracking-wider text-slate-500">{SLOT_INFO[slot].name}</span>
+            <ItemChip item={it} classId={hero.classId} />
+            <button
+              type="button"
+              disabled={isAnimating}
+              onClick={() => edit(heroId, { kind: 'unequip', uid: it.uid })}
+              className="ml-auto rounded px-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+              title="Unequip"
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })}
+      <select
+        className={`${selectCls} w-full`}
+        disabled={isAnimating}
+        value=""
+        onChange={(e) => e.target.value && edit(heroId, { kind: 'equip', defId: e.target.value })}
+        title="Goes in the first free slot it fits, else replaces what's there"
+      >
+        <option value="">+ Equip item…</option>
+        {ITEM_GROUPS.map((g) => (
+          <optgroup key={g.label} label={g.label}>
+            {g.ids.map((id) => (
+              <option key={id} value={id}>
+                {getItem(id).name}
+                {getItem(id).passives ? ' ✦' : ''}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 export function DevPanel() {
   const combat = useGame((s) => s.combat);
@@ -16,6 +145,7 @@ export function DevPanel() {
   const remove = useGame((s) => s.devRemove);
   const toggle = useGame((s) => s.devToggle);
   const openDev = useGame((s) => s.openDev);
+  const leave = useGame((s) => s.backToMenu);
   const isAnimating = useGame((s) => s.isAnimating);
   const focusId = useGame((s) => s.inspectUnitId ?? s.selectedUnitId);
   const [enemyId, setEnemyId] = useState('ghoul');
@@ -26,7 +156,7 @@ export function DevPanel() {
   const focus = focusId ? getUnit(combat, focusId) : undefined;
 
   return (
-    <div className="pointer-events-auto absolute left-2 top-2 z-20 w-60 rounded-lg border border-emerald-400/30 bg-slate-950/90 p-2 text-slate-300 shadow-lg">
+    <div className="scroll-thin pointer-events-auto absolute left-2 top-2 z-20 max-h-[calc(100%-1rem)] w-64 overflow-y-auto rounded-lg border border-emerald-400/30 bg-slate-950/90 p-2 text-slate-300 shadow-lg">
       <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center justify-between">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-emerald-300">Dev Room</span>
         <span className="text-[10px] text-slate-500">{open ? '▾' : '▸'}</span>
@@ -73,6 +203,9 @@ export function DevPanel() {
               Back to setup
             </button>
           </div>
+          <button type="button" onClick={leave} className={`${btn} w-full border-rose-400/40 text-rose-200 hover:bg-rose-500/15`} title="Leave the Dev Room (nothing here is saved)">
+            Leave to main menu
+          </button>
 
           {focus && focus.alive && (
             <div className="space-y-1 border-t border-white/10 pt-2">
@@ -100,7 +233,8 @@ export function DevPanel() {
               <button type="button" disabled={isAnimating} onClick={() => remove(focus.id)} className={`${btn} w-full border-rose-400/40 text-rose-200 hover:bg-rose-500/15`}>
                 Remove unit
               </button>
-              <p className="text-[10px] text-slate-500">Click an enemy to pick it here.</p>
+              {focus.team === 'hero' && <HeroLoadout heroId={focus.id} />}
+              <p className="text-[10px] text-slate-500">Click a unit to pick it here.</p>
             </div>
           )}
         </div>

@@ -11,6 +11,9 @@ import { ItemDefChip } from './ui/ItemChip';
 import { STARTING_ITEMS } from '../engine/data/items';
 import { Tooltip } from './ui/Tooltip';
 import { FINAL_ROOM } from '../engine/data/constants';
+import { BOSSES } from '../engine/data/rooms';
+
+const BOSS_ROOMS = [...new Set([...Object.keys(BOSSES).map(Number), FINAL_ROOM])].sort((a, b) => a - b);
 import { loadRun, type SavedRun } from '../store/persist';
 
 const PARTY_SIZE = 3;
@@ -87,7 +90,7 @@ function ClassCard({ id, picked, order, onToggle, disabled }: { id: HeroClassId;
         <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest text-slate-500">Starting gear</div>
         <div className="flex flex-wrap gap-1.5">
           {STARTING_ITEMS[id].map((itemId) => (
-            <ItemDefChip key={itemId} defId={itemId} />
+            <ItemDefChip key={itemId} defId={itemId} classId={id} />
           ))}
         </div>
         <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest text-slate-500">Unlockable</div>
@@ -157,7 +160,7 @@ export function PartySelect() {
         <div className="text-[11px] uppercase tracking-[0.5em] text-violet-300/70">A tactical hex roguelike</div>
         <h1 className="anim-title-glow mt-2 font-display text-6xl tracking-[0.3em] text-violet-100">HEXFALL</h1>
         <p className="mx-auto mt-3 max-w-xl text-sm text-slate-400">
-          Ten chambers lie between you and the Void Lich. Draft a party of three, deploy them with care, and outpace the dead
+          Fifteen chambers lie between you and the Void Lich. Draft a party of three, deploy them with care, and outpace the dead
           on the initiative track.
         </p>
       </div>
@@ -235,7 +238,7 @@ export function PartySelect() {
         <div className="panel p-3">
           <div className="panel-title mb-1 text-violet-300">Grow Stronger</div>
           After each room every surviving hero drafts a new ability. Full kits can upgrade (up to level 3) or replace. Bosses wait in
-          rooms 5 and 10.
+          rooms {BOSS_ROOMS.join(' and ')}.
         </div>
       </div>
     </div>

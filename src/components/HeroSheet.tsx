@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { MAX_ITEMS } from '../engine/data/constants';
+import { BACKPACK_SIZE } from '../engine/data/constants';
+import { EQUIP_SLOTS, packCount } from '../engine/inventory';
 import { getHeroClass } from '../engine/data/heroes';
 import { heroStats } from '../engine/stats';
 import type { HeroRunState } from '../engine/types';
@@ -46,12 +47,12 @@ export function HeroSheet({ hero, active = false, preview, onClick, items, child
       <StatGrid stats={stats} compare={preview ? heroStats(preview) : undefined} />
       <div>
         <div className="panel-title mb-1">
-          Items ({hero.items.length}/{MAX_ITEMS})
+          Worn ({hero.items.length}/{EQUIP_SLOTS.length}) · Pack ({packCount(hero)}/{BACKPACK_SIZE})
         </div>
         {items ?? (
           <div className="flex flex-wrap gap-1">
             {hero.items.map((it) => (
-              <ItemChip key={it.uid} item={it} />
+              <ItemChip key={it.uid} item={it} classId={hero.classId} />
             ))}
             {hero.items.length === 0 && <span className="text-[10px] text-slate-500">Empty-handed</span>}
           </div>

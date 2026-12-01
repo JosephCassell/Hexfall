@@ -78,26 +78,30 @@ export function hexDashedRingGeometry(radius: number, width: number, dashesPerEd
   });
 }
 
-/** A stone column: plinth, slightly tapering shaft, flared capital. Base at y = 0. */
+/**
+ * A six-sided stone column whose plinth corners sit on the corners of its hex tile.
+ * Lathe segments start at +z, which is a pointy-top corner direction, so 6 segments line up with the tile.
+ * Base at y = 0; radii are corner (circum) radii.
+ */
 export function pillarGeometry(): THREE.BufferGeometry {
   return shared('geo:pillar', () => {
     const profile: [number, number][] = [
       [0, 0],
-      [0.66, 0],
-      [0.66, 0.14],
-      [0.56, 0.2],
-      [0.5, 0.28],
-      [0.44, 0.34],
-      [0.4, 1.3],
-      [0.38, 1.62],
-      [0.46, 1.72],
-      [0.58, 1.8],
-      [0.6, 1.94],
+      [0.95, 0],
+      [0.95, 0.16],
+      [0.9, 0.22],
+      [0.86, 0.3],
+      [0.84, 0.36],
+      [0.82, 1.3],
+      [0.8, 1.6],
+      [0.86, 1.7],
+      [0.9, 1.78],
+      [0.92, 1.94],
       [0, 1.94],
     ];
     const g = new THREE.LatheGeometry(
       profile.map(([r, y]) => new THREE.Vector2(r * TILE, y * TILE)),
-      8,
+      6,
     );
     g.computeVertexNormals();
     return g;

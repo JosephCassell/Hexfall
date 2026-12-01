@@ -2,6 +2,7 @@
 
 import { playSfx, setMusicMood, type Sfx } from '../audio/audio';
 import { getAbility } from '../engine/data/abilities';
+import { getStance } from '../engine/data/stances';
 import { getStatus } from '../engine/data/statuses';
 import { COMBOS } from '../engine/combos';
 import { hexDistance, hexKey, type Hex } from '../engine/hex';
@@ -49,6 +50,19 @@ function floatAt(
   if (!get().view[unitId]) return;
   const stacked = get().fx.filter((f) => f.kind === 'float' && f.unitId === unitId).length;
   addFx(get, set, { kind: 'float', unitId, lift: liftPx + stacked * 15, text, tone, color }, 1150);
+}
+
+function floatHex(
+  get: Get,
+  set: Set,
+  at: Hex,
+  text: string,
+  tone: Extract<Fx, { kind: 'hexFloat' }>['tone'],
+  color?: string,
+  liftPx = 0,
+) {
+  const stacked = get().fx.filter((f) => f.kind === 'hexFloat' && hexDistance(f.at, at) === 0).length;
+  addFx(get, set, { kind: 'hexFloat', at, lift: liftPx + stacked * 15, text, tone, color }, 1150);
 }
 
 function patchView(get: Get, set: Set, unitId: string, patch: (v: UnitView) => Partial<UnitView>): void {
@@ -104,6 +118,8 @@ function delayFor(e: CombatEvent, next: CombatEvent | undefined): number {
       return 300;
     case 'REACTION':
       return 260;
+    case 'STANCE':
+      return 240;
     case 'EXPLODE':
       return 420;
     case 'COMBO':
@@ -114,6 +130,14 @@ function delayFor(e: CombatEvent, next: CombatEvent | undefined): number {
       return 120;
     case 'OBJECTIVE':
       return 500;
+    case 'ESCAPE':
+      return 340;
+    case 'VAULT_FEATURE':
+      return 320;
+    case 'VAULT_CHEST':
+      return 380;
+    case 'VAULT_PICKUP':
+      return 260;
     default:
       return 0;
   }
@@ -148,6 +172,10 @@ const STATUS_SFX: Record<StatusId, Sfx> = {
   regen: 'buff',
   taunt: 'roar',
   guard: 'buff',
+  elusive: 'buff',
+  veil: 'buff',
+  focus: 'buff',
+  chill: 'freeze',
 };
 
 const COMBO_SFX: Record<ComboId, Sfx> = {
@@ -181,7 +209,7 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
       return VFX_SFX[e.vfx];
     case 'DAMAGE':
       if (e.amount + e.absorbed <= 0) return null;
-      if (e.backstab) return 'backstab';
+      if (e.backstab || e.crit) return 'backstab';
       if (e.source === 'hazard') return 'sizzle';
       if (e.source === 'dot') return 'hit';
       return e.heavy ? 'heavy' : 'hit';
@@ -210,6 +238,8 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
       return 'step';
     case 'RESOURCE':
       return 'buff';
+    case 'STANCE':
+      return e.to === 'bastion' ? 'shield' : e.to === 'vanguard' ? 'roar' : 'buff';
     case 'CLEANSE':
       return 'holy';
     case 'TELEPORT':
@@ -226,6 +256,14 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
       return 'roar';
     case 'OBJECTIVE':
       return e.objective.status === 'done' ? 'levelup' : 'curse';
+    case 'ESCAPE':
+      return 'blink';
+    case 'VAULT_FEATURE':
+      return e.outcome === 'claimed' ? 'levelup' : e.outcome === 'smashed' ? 'heavy' : 'pit';
+    case 'VAULT_CHEST':
+      return 'buff';
+    case 'VAULT_PICKUP':
+      return e.lost ? 'pit' : e.item ? 'levelup' : 'mana';
     default:
       return null;
   }
@@ -303,7 +341,16 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
     case 'PHASE': {
       if (e.phase === 'DEPLOY') break;
       const tone = e.phase === 'COMBAT' ? 'player' : e.phase === 'VICTORY' ? 'victory' : 'defeat';
-      const text = e.phase === 'COMBAT' ? 'Battle Begins' : e.phase === 'VICTORY' ? 'Room Cleared' : 'Defeat';
+      const text =
+        e.phase === 'COMBAT'
+          ? 'Battle Begins'
+          : combat?.vault
+            ? e.phase === 'VICTORY'
+              ? 'Vault Escaped'
+              : 'Lost in the Collapse'
+            : e.phase === 'VICTORY'
+              ? 'Room Cleared'
+              : 'Defeat';
       const sub = e.phase === 'COMBAT' ? 'Round 1' : undefined;
       set({ banner: { text, sub, tone, tick: Date.now() }, activeUnitId: null });
       break;
@@ -356,8 +403,10 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       break;
     }
     case 'DAMAGE': {
+      if (e.immune) floatAt(get, set, e.unitId, 'Resisted', 'status', '#a5b4fc', 10);
       patchView(get, set, e.unitId, (v) => ({ hp: e.hp, shield: e.shield, hitTick: v.hitTick + 1 }));
       if (e.backstab) floatAt(get, set, e.unitId, 'Backstab!', 'status', '#e879f9', 12);
+      if (e.crit) floatAt(get, set, e.unitId, 'Crit!', 'status', '#fbbf24', 12);
       if (e.amount > 0 || e.absorbed === 0) floatAt(get, set, e.unitId, `-${e.amount}`, e.heavy ? 'heavy' : 'damage');
       if (e.absorbed > 0) floatAt(get, set, e.unitId, `-${e.absorbed} shield`, 'shield');
       if (e.heavy) set({ shakeTick: get().shakeTick + 1 });
@@ -383,8 +432,20 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       break;
     }
     case 'RESOURCE': {
-      const text = [e.mp ? `+${e.mp} MP` : '', e.ap ? `+${e.ap} AP` : '', e.mana ? `+${e.mana} Mana` : ''].filter(Boolean).join(' ');
-      if (text) floatAt(get, set, e.unitId, text, 'info');
+      const text = [
+        e.mp ? `+${e.mp} MP` : '',
+        e.ap ? `+${e.ap} AP` : '',
+        e.mana ? `+${e.mana} Mana` : '',
+        e.malice ? `+${e.malice} Malice` : '',
+        e.prep ? `+${e.prep} Prep` : '',
+        e.zeal ? `+${e.zeal} Zeal` : '',
+      ].filter(Boolean).join(' ');
+      if (text) floatAt(get, set, e.unitId, text, 'info', e.zeal && !e.mp && !e.ap && !e.mana ? '#fde047' : undefined);
+      break;
+    }
+    case 'STANCE': {
+      const st = getStance(e.to);
+      floatAt(get, set, e.unitId, `${st.name}!`, 'status', st.color, 20);
       break;
     }
     case 'BUMP': {
@@ -473,14 +534,61 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       set({ banner: { text: done ? 'Objective Complete' : 'Objective Failed', sub: done ? 'Bonus treasure awaits' : 'The phylactery bonus is lost', tone: done ? 'victory' : 'enemy', tick: Date.now() } });
       break;
     }
+    case 'ESCAPE': {
+      addFx(get, set, { kind: 'poof', at: e.at, color: '#34d399' }, 650);
+      patchView(get, set, e.unitId, () => ({ alive: false, dying: false }));
+      floatHex(get, set, e.at, 'Escaped!', 'heal', '#34d399', 16);
+      break;
+    }
+    case 'VAULT_FEATURE': {
+      set({ ghostFeatures: get().ghostFeatures.filter((f) => f.id !== e.featureId) });
+      const color = e.outcome === 'claimed' ? '#4ade80' : e.outcome === 'smashed' ? '#f43f5e' : '#64748b';
+      addFx(get, set, { kind: 'poof', at: e.pos, color }, 650);
+      if (e.outcome === 'claimed') floatHex(get, set, e.pos, 'Unlocked!', 'heal', '#4ade80', 18);
+      else if (e.outcome === 'smashed') {
+        floatHex(get, set, e.pos, 'Smashed!', 'heavy', '#fb7185', 18);
+        if (e.unitId) floatAt(get, set, e.unitId, 'Cursed!', 'status', '#e879f9', 22);
+      }
+      break;
+    }
+    case 'VAULT_CHEST': {
+      set({ hiddenLoot: get().hiddenLoot.filter((id) => id !== e.chest.id) });
+      addFx(get, set, { kind: 'poof', at: e.chest.pos, color: '#fbbf24' }, 650);
+      floatHex(get, set, e.chest.pos, 'Chest!', 'heal', '#fcd34d', 18);
+      break;
+    }
+    case 'VAULT_PICKUP': {
+      set({ ghostLoot: get().ghostLoot.filter((l) => l.id !== e.lootId), hiddenLoot: get().hiddenLoot.filter((id) => id !== e.lootId) });
+      if (e.lost) {
+        addFx(get, set, { kind: 'poof', at: e.pos, color: '#64748b' }, 650);
+      } else if (e.gold) {
+        addFx(get, set, { kind: 'poof', at: e.pos, color: '#facc15' }, 500);
+        floatHex(get, set, e.pos, `+${e.gold} gold`, 'heal', '#facc15', 18);
+      } else if (e.item) {
+        addFx(get, set, { kind: 'poof', at: e.pos, color: '#fbbf24' }, 650);
+        floatHex(get, set, e.pos, 'Looted!', 'heal', '#fcd34d', 18);
+      }
+      break;
+    }
   }
 }
 
-export async function playEvents(events: CombatEvent[], get: Get, set: Set): Promise<void> {
+let playbackGen = 0;
+
+/** Abandon any playback in flight (e.g. leaving a fight mid-animation): it stops applying events at its next step. */
+export function cancelPlayback(): void {
+  playbackGen++;
+}
+
+/** Resolves true when every event played, false if the playback was cancelled part-way. */
+export async function playEvents(events: CombatEvent[], get: Get, set: Set): Promise<boolean> {
+  const gen = playbackGen;
   for (let i = 0; i < events.length; i++) {
+    if (gen !== playbackGen) return false;
     applyEvent(events[i], get, set);
     // Read the speed every step so changing it mid-turn takes effect immediately.
     const delay = delayFor(events[i], events[i + 1]) / get().speed;
     if (delay > 0) await sleep(delay);
   }
+  return gen === playbackGen;
 }

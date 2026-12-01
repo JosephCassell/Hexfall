@@ -17,6 +17,18 @@ import { skeletonArcher } from './enemies/skeletonArcher';
 import { thrall } from './enemies/thrall';
 import { vampire } from './enemies/vampire';
 import { zombie } from './enemies/zombie';
+import { golem } from './enemies/golem';
+import { nullWight } from './enemies/nullWight';
+import { spellbane } from './enemies/spellbane';
+import { banshee } from './enemies/banshee';
+import { wisp } from './enemies/wisp';
+import { cyclops } from './enemies/cyclops';
+import { dreadCenturion } from './enemies/dreadCenturion';
+import { pyreExecutioner } from './enemies/pyreExecutioner';
+import { chainbinder } from './enemies/chainbinder';
+import { gloomstalker } from './enemies/gloomstalker';
+import { plagueCauldron } from './enemies/plagueCauldron';
+import { obsidianSentinel } from './enemies/obsidianSentinel';
 import type { UnitModel } from './types';
 
 const BUILDERS: Record<string, (color: string) => ModelSpec> = {
@@ -35,6 +47,18 @@ const BUILDERS: Record<string, (color: string) => ModelSpec> = {
   phylactery,
   colossus,
   lich,
+  golem,
+  null_wight: nullWight,
+  spellbane,
+  banshee,
+  wisp,
+  cyclops,
+  dread_centurion: dreadCenturion,
+  pyre_executioner: pyreExecutioner,
+  chainbinder,
+  gloomstalker,
+  plague_cauldron: plagueCauldron,
+  obsidian_sentinel: obsidianSentinel,
 };
 
 /** Enemy ids with a dedicated model (anything else falls back to the thrall). */

@@ -4,28 +4,36 @@
  * Every roll happens when the encounter is generated, so the player sees exactly what's on offer.
  */
 
-import { getAbility, UNIVERSAL_POOL } from './data/abilities';
+import { canLevelUp, getAbility, maxLevelOf, UNIVERSAL_POOL } from './data/abilities';
 import {
   BLOOD_PACT_PCT,
   CAMPFIRE_REST_PCT,
   CAMPFIRE_SHARPEN,
-  MAX_ABILITY_LEVEL,
-  MAX_ITEMS,
+  MERCHANT_HEAL_COST,
+  MERCHANT_HEAL_PCT,
+  MERCHANT_REROLL_COST,
+  MERCHANT_SELL_RATIO,
   SPRING_HEAL_PCT,
   TRAINING_TAX_PCT,
 } from './data/constants';
-import { getHeroClass } from './data/heroes';
-import { BOSS_RELIC_POOL, getItem, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
+import { getHeroClass, HERO_CLASSES } from './data/heroes';
+import { BOSS_RELIC_POOL, getItem, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
 import { getStatus } from './data/statuses';
-import { pick, random, randInt, shuffle, type RngHolder } from './rng';
+import { canReceive, freeSlotFor, giveItem } from './inventory';
+import { isPassiveAbility, sortKit } from './kit';
+import { createHeroRunState } from './run';
+import { pick, random, randInt, shuffle, weightedPick, type RngHolder } from './rng';
 import { addMods, formatMod, makeItem, refreshHero } from './stats';
 import type {
   BloodPact,
   Boon,
   Corruption,
   Encounter,
+  HeroClassId,
   HeroRunState,
   ItemInstance,
+  MerchantOffer,
+  MerchantTier,
   PactCost,
   StatId,
   StatMods,
@@ -42,7 +50,7 @@ export const ENCOUNTER_INFO: Record<EncounterKind, { title: string; text: string
   },
   treasure: {
     title: 'Forgotten Cache',
-    text: 'A strongbox, its lock long rusted through. Something inside still gleams.',
+    text: 'A strongbox of rare relics, its lock long rusted through. Take one before moving on.',
   },
   shrine: {
     title: 'Shrine of Trials',
@@ -54,26 +62,46 @@ export const ENCOUNTER_INFO: Record<EncounterKind, { title: string; text: string
   },
   bloodShrine: {
     title: 'Blood Shrine',
-    text: 'A basin of dark stone, stained to the brim. It gives generously — to those who give first.',
+    text: 'A basin of dark stone, stained to the brim. Each hero is offered a pact — take it or pass it by.',
   },
   training: {
     title: 'Training Grounds',
-    text: 'Battered dummies and a weapon rack. One hero can drill here — but drilling has a cost.',
+    text: 'Battered dummies and a grindstone. One hero can hone any technique or temper a worn item — at a cost.',
   },
   campfire: {
     title: 'Campfire',
     text: 'Embers still glow in a ring of stones. There is time for one thing before you press on.',
   },
+  merchant: {
+    title: 'Wandering Merchant',
+    text: 'A hooded peddler with a mule-pack of steel, rare relics, and bitter draughts.',
+  },
+  recruit: {
+    title: 'Reinforcements',
+    text: 'A seasoned wanderer steps out from the shadows of the vault, ready to bolster your company for the depths ahead.',
+  },
+  vault: {
+    title: 'Vault Escaped',
+    text: 'The chamber collapses behind you in a roar of falling stone.',
+  },
 };
 
-const ENCOUNTER_KINDS: EncounterKind[] = ['spring', 'treasure', 'shrine', 'altar', 'bloodShrine', 'training', 'campfire'];
+type MysteryEncounterKind = Exclude<EncounterKind, 'vault' | 'campfire' | 'merchant' | 'recruit'>;
+const ENCOUNTER_WEIGHTS: { item: MysteryEncounterKind; weight: number }[] = [
+  { item: 'spring', weight: 1 },
+  { item: 'treasure', weight: 1 },
+  { item: 'shrine', weight: 0.35 },
+  { item: 'altar', weight: 1 },
+  { item: 'bloodShrine', weight: 1 },
+  { item: 'training', weight: 1 },
+];
 /** Debuffs a curse-pact inflicts on the next fight. */
 const PACT_CURSE: StatusApplication[] = [
   { status: 'weaken', duration: 2 },
   { status: 'vulnerable', duration: 2 },
 ];
 const PACT_UPGRADES = 2;
-const TREASURE_CHOICES = 2;
+const TREASURE_CHOICES = 3;
 const SHRINE_BOONS = 3;
 
 function newUid(rng: RngHolder): string {
@@ -109,36 +137,74 @@ export function rareFor(hero: HeroRunState, rng: RngHolder): string | null {
   return pool.length > 0 ? pick(rng, pool) : null;
 }
 
+/** Step size and normalized score for Training Grounds item honing: +10% dodge equals +1 flat stat. */
+function trainingStatUnit(stat: StatId): number {
+  if (stat === 'dodge') return 10;
+  if (stat === 'maxHp') return 6;
+  return 1;
+}
+
+/**
+ * Pick the highest positive bonus on `item` (with percentages normalized by 10 so 10% dodge === +1 dex).
+ * Ties are broken randomly up front so the player sees the exact buff before choosing.
+ */
+export function rollItemTraining(item: ItemInstance, rng: RngHolder): Boon | null {
+  let bestScore = 0;
+  let tied: { stat: StatId; amount: number }[] = [];
+  for (const stat of STAT_ORDER) {
+    const val = item.stats[stat] ?? 0;
+    if (val <= 0) continue;
+    const unit = trainingStatUnit(stat);
+    const score = val / unit;
+    if (score > bestScore + 1e-9) {
+      bestScore = score;
+      tied = [{ stat, amount: unit }];
+    } else if (Math.abs(score - bestScore) <= 1e-9) {
+      tied.push({ stat, amount: unit });
+    }
+  }
+  if (tied.length === 0) return null;
+  return pick(rng, tied);
+}
+
 export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude: EncounterKind[] = []): Encounter {
   const items = party.flatMap((h) => h.items);
-  const kinds = ENCOUNTER_KINDS.filter((k) => (k !== 'altar' || items.length > 0) && !exclude.includes(k));
-  const kind = pick(rng, kinds);
+  const classes = party.map((h) => h.classId);
+  const rarePool = poolForClasses(RARE_POOL, classes);
+  const pool = ENCOUNTER_WEIGHTS.filter((w) => (w.item !== 'altar' || items.length > 0) && !exclude.includes(w.item));
+  const kind = weightedPick(rng, pool);
   switch (kind) {
     case 'bloodShrine': {
-      const costs: PactCost[] = shuffle(rng, [
-        { kind: 'blood', pct: BLOOD_PACT_PCT },
-        { kind: 'curse', statuses: PACT_CURSE },
-      ]);
-      const pacts: BloodPact[] = [
-        { cost: costs[0], reward: { kind: 'item', item: makeItem(pick(rng, RARE_POOL), newUid(rng)) } },
-        { cost: costs[1], reward: { kind: 'upgrades', count: PACT_UPGRADES } },
-      ];
-      return { kind, pacts };
+      const offers: Record<string, BloodPact> = {};
+      for (const h of party) {
+        const cost: PactCost =
+          random(rng) < 0.5 ? { kind: 'blood', pct: BLOOD_PACT_PCT } : { kind: 'curse', statuses: PACT_CURSE };
+        const canUpgrade = upgradeRoom(h) > 0;
+        const reward =
+          canUpgrade && random(rng) < 0.45
+            ? ({ kind: 'upgrades', count: PACT_UPGRADES } as const)
+            : ({ kind: 'item', item: makeItem(pick(rng, poolForClasses(RARE_POOL, [h.classId])), newUid(rng)) } as const);
+        offers[h.id] = { cost, reward };
+      }
+      return { kind, offers, claimed: [] };
     }
     case 'training': {
       const rares: Record<string, string> = {};
+      const itemBuffs: Record<string, Boon> = {};
       for (const h of party) {
         const r = rareFor(h, rng);
         if (r) rares[h.id] = r;
+        for (const it of h.items) {
+          const buff = rollItemTraining(it, rng);
+          if (buff) itemBuffs[it.uid] = buff;
+        }
       }
-      return { kind, rares, taxPct: TRAINING_TAX_PCT };
+      return { kind, rares, itemBuffs, taxPct: TRAINING_TAX_PCT };
     }
-    case 'campfire':
-      return { kind, restPct: CAMPFIRE_REST_PCT, sharpen: CAMPFIRE_SHARPEN };
     case 'spring':
       return { kind, healPct: SPRING_HEAL_PCT };
     case 'treasure':
-      return { kind, items: shuffle(rng, TREASURE_POOL).slice(0, TREASURE_CHOICES).map((id) => makeItem(id, newUid(rng))) };
+      return { kind, items: shuffle(rng, rarePool).slice(0, TREASURE_CHOICES).map((id) => makeItem(id, newUid(rng))) };
     case 'shrine': {
       const stats = shuffle(rng, STAT_ORDER).slice(0, SHRINE_BOONS);
       return { kind, boons: stats.map((stat) => ({ stat, amount: boonAmount(stat, rng) })) };
@@ -151,37 +217,171 @@ export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude
   }
 }
 
+export function generateCampfire(): Extract<Encounter, { kind: 'campfire' }> {
+  return { kind: 'campfire', restPct: CAMPFIRE_REST_PCT, sharpen: CAMPFIRE_SHARPEN };
+}
+
+export function itemBuyPrice(defId: string): number {
+  const def = getItem(defId);
+  if (def.boss) return 160;
+  if (def.rare) return 85;
+  if (def.starter) return 20;
+  return 40;
+}
+
+/** Revive items (Ember of Return) can't be turned into gold. */
+export function canSellItem(defId: string): boolean {
+  return !getItem(defId).revive;
+}
+
+export function itemSellPrice(defId: string): number {
+  return Math.floor(itemBuyPrice(defId) * MERCHANT_SELL_RATIO);
+}
+
+export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[]): Extract<Encounter, { kind: 'merchant' }> {
+  const regCount = randInt(rng, 4, 5);
+  const rareCount = randInt(rng, 2, 3);
+  const legCount = randInt(rng, 1, 2);
+  const pickOffers = (pool: string[], count: number, tier: MerchantTier): MerchantOffer[] =>
+    shuffle(rng, pool)
+      .slice(0, count)
+      .map((id) => ({
+        item: makeItem(id, newUid(rng)),
+        price: itemBuyPrice(id),
+        tier,
+      }));
+  const stock: MerchantOffer[] = [
+    ...pickOffers(poolForClasses(TREASURE_POOL, classes), regCount, 'regular'),
+    ...pickOffers(poolForClasses(RARE_POOL, classes), rareCount, 'rare'),
+    ...pickOffers(poolForClasses(BOSS_RELIC_POOL, classes), legCount, 'legendary'),
+  ];
+  return {
+    kind: 'merchant',
+    stock,
+    rerollCost: MERCHANT_REROLL_COST,
+    healCost: MERCHANT_HEAL_COST,
+    healPct: MERCHANT_HEAL_PCT,
+    healed: false,
+  };
+}
+
+export function sellHeroItem(
+  hero: HeroRunState,
+  target: { kind: 'worn'; uid: string } | { kind: 'backpack'; index: number },
+): { hero: HeroRunState; gold: number } | null {
+  const defId = target.kind === 'worn' ? hero.items.find((it) => it.uid === target.uid)?.defId : hero.backpack[target.index]?.defId;
+  if (defId && !canSellItem(defId)) return null;
+  if (target.kind === 'worn') {
+    const item = hero.items.find((it) => it.uid === target.uid);
+    if (!item) return null;
+    const next = refreshHero({ ...hero, items: hero.items.filter((it) => it.uid !== target.uid) });
+    return { hero: { ...next, hp: Math.min(next.hp, next.maxHp) }, gold: itemSellPrice(item.defId) };
+  }
+  const item = hero.backpack[target.index];
+  if (!item) return null;
+  const backpack = hero.backpack.map((slot, i) => (i === target.index ? null : slot));
+  return { hero: { ...hero, backpack }, gold: itemSellPrice(item.defId) };
+}
+
 /** Spoils of an elite room or a broken phylactery: a rare relic and a regular find to choose from. */
-export function bonusTreasure(rng: RngHolder): Encounter {
-  const items = [makeItem(pick(rng, RARE_POOL), newUid(rng)), makeItem(pick(rng, TREASURE_POOL), newUid(rng))];
+export function bonusTreasure(rng: RngHolder, classes?: readonly HeroClassId[]): Encounter {
+  const items = [
+    makeItem(pick(rng, poolForClasses(RARE_POOL, classes)), newUid(rng)),
+    makeItem(pick(rng, poolForClasses(TREASURE_POOL, classes)), newUid(rng)),
+  ];
   return { kind: 'treasure', items, bonus: true };
 }
 
 export const BOSS_RELIC_CHOICES = 3;
 
 /** A boss's hoard: pick one of three boss relics. */
-export function bossRelics(rng: RngHolder): Encounter {
-  const items = shuffle(rng, BOSS_RELIC_POOL).slice(0, BOSS_RELIC_CHOICES).map((id) => makeItem(id, newUid(rng)));
+export function bossRelics(rng: RngHolder, classes?: readonly HeroClassId[]): Encounter {
+  const items = shuffle(rng, poolForClasses(BOSS_RELIC_POOL, classes)).slice(0, BOSS_RELIC_CHOICES).map((id) => makeItem(id, newUid(rng)));
   return { kind: 'treasure', items, bonus: true, boss: true };
 }
 
-/** Heal every hero by a share of max HP; anyone down is brought back. */
-export function drinkSpring(party: HeroRunState[], healPct: number): HeroRunState[] {
+/**
+ * Post-boss recruitment: offer the unused hero classes with a mid-run catch-up kit
+ * (level-2 starters, 2 extra actives, 1 passive, and 1 bonus piece of gear).
+ */
+export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[]): Extract<Encounter, { kind: 'recruit' }> {
+  const takenClasses = new Set(party.map((h) => h.classId));
+  const allClasses = Object.keys(HERO_CLASSES) as HeroClassId[];
+  const unused = allClasses.filter((c) => !takenClasses.has(c));
+  const classChoices = unused.length > 0 ? unused : shuffle(rng, allClasses).slice(0, 2);
+
+  const usedIds = new Set(party.map((h) => h.id));
+  let idx = party.length;
+  while (usedIds.has(`hero-${idx}`)) idx++;
+  const newId = `hero-${idx}`;
+
+  const candidates = classChoices.map((classId) => {
+    const cls = getHeroClass(classId);
+    let hero = createHeroRunState(classId, newId, rng);
+
+    // Upgrade starting abilities to level 2 for Act II readiness.
+    const abilities = hero.abilities.map((a) => ({ ...a, level: Math.min(2, maxLevelOf(a.id)) }));
+
+    // Add 2 extra active abilities (preferring 1 rare) and 1 passive ability from the class pool.
+    const known = new Set(abilities.map((a) => a.id));
+    const poolActives = cls.pool.filter((id) => !known.has(id) && !isPassiveAbility(id));
+    const rareActives = shuffle(
+      rng,
+      poolActives.filter((id) => getAbility(id).rarity === 'rare'),
+    );
+    const otherActives = shuffle(
+      rng,
+      poolActives.filter((id) => getAbility(id).rarity !== 'rare'),
+    );
+    const pickedActives = [...rareActives.slice(0, 1), ...otherActives].slice(0, 2);
+    for (const id of pickedActives) {
+      abilities.push({ id, level: 1, cooldown: 0 });
+      known.add(id);
+    }
+
+    const poolPassives = shuffle(
+      rng,
+      cls.pool.filter((id) => !known.has(id) && isPassiveAbility(id)),
+    );
+    if (poolPassives.length > 0) {
+      abilities.push({ id: poolPassives[0], level: 1, cooldown: 0 });
+    }
+    hero = { ...hero, abilities: sortKit(abilities) };
+
+    // Grant 1 bonus piece of gear from the treasure pool (preferring one that fits a free slot).
+    const gearPool = shuffle(rng, poolForClasses(TREASURE_POOL, [classId]));
+    const fitting = gearPool.find((id) => freeSlotFor(hero, id) !== null) ?? gearPool[0];
+    if (fitting) {
+      hero = giveItem(hero, makeItem(fitting, newUid(rng)));
+    }
+
+    const refreshed = refreshHero(hero);
+    return { ...refreshed, hp: refreshed.maxHp };
+  });
+
+  return { kind: 'recruit', candidates };
+}
+
+/**
+ * Heal every living hero by a share of max HP. `revive` (campfire rest, the merchant's healer — the only
+ * revives besides a hero's own Ember of Return) also brings the fallen back with that share.
+ */
+export function drinkSpring(party: HeroRunState[], healPct: number, revive = false): HeroRunState[] {
   return party.map((h) => {
+    if (!h.alive && !revive) return h;
     const heal = Math.ceil(h.maxHp * healPct);
     return { ...h, alive: true, hp: Math.min(h.maxHp, (h.alive ? h.hp : 0) + heal) };
   });
 }
 
-export function canEquip(hero: HeroRunState): boolean {
-  return hero.items.length < MAX_ITEMS;
+/** The hero has room for this item: a free slot it fits, or backpack space. */
+export function canEquip(hero: HeroRunState, item: ItemInstance): boolean {
+  return canReceive(hero, item.defId);
 }
 
-/** Give a hero an item; with a full pack, `replaceIndex` says which item is dropped for it. */
-export function equipItem(hero: HeroRunState, item: ItemInstance, replaceIndex?: number): HeroRunState {
-  if (canEquip(hero)) return refreshHero({ ...hero, items: [...hero.items, item] });
-  if (replaceIndex === undefined || !hero.items[replaceIndex]) return hero;
-  return refreshHero({ ...hero, items: hero.items.map((it, i) => (i === replaceIndex ? item : it)) });
+/** Give a hero an item: worn in a free slot it fits, else stowed in the backpack. Unchanged if there's no room. */
+export function equipItem(hero: HeroRunState, item: ItemInstance): HeroRunState {
+  return giveItem(hero, item);
 }
 
 export function applyBoon(hero: HeroRunState, boon: Boon): HeroRunState {
@@ -231,9 +431,9 @@ export function payPactCost(hero: HeroRunState, cost: PactCost): HeroRunState {
   return { ...hero, curse: [...(hero.curse ?? []), ...cost.statuses] };
 }
 
-/** Levels an ability can still gain. */
+/** Levels the hero's techniques can still gain from pacts and training (legendaries only rise after a boss). */
 export function upgradeRoom(hero: HeroRunState): number {
-  return hero.abilities.reduce((n, a) => n + Math.max(0, MAX_ABILITY_LEVEL - a.level), 0);
+  return hero.abilities.reduce((n, a) => n + (canLevelUp(a) ? maxLevelOf(a.id) - a.level : 0), 0);
 }
 
 /** Apply one upgrade per entry in `indices` (the same ability may appear twice). */
@@ -241,16 +441,16 @@ export function upgradeAbilities(hero: HeroRunState, indices: number[]): HeroRun
   const abilities = hero.abilities.map((a) => ({ ...a }));
   for (const i of indices) {
     const a = abilities[i];
-    if (a && a.level < MAX_ABILITY_LEVEL) a.level += 1;
+    if (a && canLevelUp(a)) a.level += 1;
   }
   return { ...hero, abilities };
 }
 
-/** Make a blood pact: pay the cost, then take the relic (dropping `replaceIndex` if the pack is full) or the upgrades. */
-export function makePact(hero: HeroRunState, pact: BloodPact, choice: { upgrades?: number[]; replaceIndex?: number }): HeroRunState | null {
+/** Make a blood pact: pay the cost, then take the relic (it needs a free slot or backpack space) or the upgrades. */
+export function makePact(hero: HeroRunState, pact: BloodPact, choice: { upgrades?: number[] }): HeroRunState | null {
   if (pact.reward.kind === 'item') {
     const paid = payPactCost(hero, pact.cost);
-    const equipped = equipItem(paid, pact.reward.item, choice.replaceIndex);
+    const equipped = equipItem(paid, pact.reward.item);
     return equipped === paid ? null : equipped;
   }
   const ups = choice.upgrades ?? [];
@@ -260,7 +460,10 @@ export function makePact(hero: HeroRunState, pact: BloodPact, choice: { upgrades
 
 // ------------------------------------------------------------------ training grounds
 
-export type TrainingChoice = { kind: 'upgrade'; index: number } | { kind: 'swap'; index: number };
+export type TrainingChoice =
+  | { kind: 'upgrade'; index: number }
+  | { kind: 'swap'; index: number }
+  | { kind: 'item'; uid: string };
 
 export function trainingCostLabel(cost: TrainingCost, taxPct: number): string {
   return cost === 'tax' ? `Lose ${Math.round(taxPct * 100)}% of max HP` : 'No healing after the next fight';
@@ -271,16 +474,36 @@ export function isStarterAbility(id: string): boolean {
   return getAbility(id).rarity === 'starter';
 }
 
-export function train(hero: HeroRunState, choice: TrainingChoice, rareId: string | undefined, cost: TrainingCost, taxPct: number): HeroRunState | null {
+export function train(
+  hero: HeroRunState,
+  choice: TrainingChoice,
+  rareId: string | undefined,
+  cost: TrainingCost,
+  taxPct: number,
+  itemBuff?: Boon,
+): HeroRunState | null {
   let next: HeroRunState;
   if (choice.kind === 'upgrade') {
     const a = hero.abilities[choice.index];
-    if (!a || a.level >= MAX_ABILITY_LEVEL) return null;
-    next = upgradeAbilities(hero, [choice.index]);
-  } else {
+    if (!a || a.level >= maxLevelOf(a.id)) return null;
+    next = {
+      ...hero,
+      abilities: hero.abilities.map((x, i) => (i === choice.index ? { ...x, level: x.level + 1 } : x)),
+    };
+  } else if (choice.kind === 'swap') {
     const a = hero.abilities[choice.index];
     if (!a || !rareId || !isStarterAbility(a.id)) return null;
     next = { ...hero, abilities: hero.abilities.map((x, i) => (i === choice.index ? { id: rareId, level: 1, cooldown: 0 } : x)) };
+  } else {
+    if (!itemBuff) return null;
+    const exists = hero.items.some((it) => it.uid === choice.uid);
+    if (!exists) return null;
+    const items = hero.items.map((it) => {
+      if (it.uid !== choice.uid) return it;
+      const stats: StatMods = { ...it.stats, [itemBuff.stat]: (it.stats[itemBuff.stat] ?? 0) + itemBuff.amount };
+      return { ...it, stats };
+    });
+    next = refreshHero({ ...hero, items });
   }
   if (cost === 'tax') return { ...next, hp: Math.max(1, next.hp - Math.ceil(next.maxHp * taxPct)) };
   return { ...next, skipNextHeal: true };
@@ -288,10 +511,10 @@ export function train(hero: HeroRunState, choice: TrainingChoice, rareId: string
 
 // ------------------------------------------------------------------ campfire
 
-export type CampfireChoice = 'rest' | 'sharpen' | 'scout';
+export type CampfireChoice = 'rest' | 'sharpen' | 'train';
 
 export const CAMPFIRE_INFO: Record<CampfireChoice, { title: string; text: (restPct: number, sharpen: number) => string }> = {
-  rest: { title: 'Rest', text: (pct) => `Everyone recovers ${Math.round(pct * 100)}% of their max HP.` },
+  rest: { title: 'Rest', text: (pct) => `Everyone recovers ${Math.round(pct * 100)}% of their max HP. Fallen heroes are revived.` },
   sharpen: { title: 'Sharpen', text: (_p, n) => `Whetstones and oil: the whole party is Empowered (+${n} damage per hit) for the next fight.` },
-  scout: { title: 'Scout', text: () => 'Creep ahead: the next doors show exactly which enemies wait behind them, and none of them hide an ambush.' },
+  train: { title: 'Train', text: () => 'Drill by the fire: each hero chooses one ability to upgrade by +1 level.' },
 };

@@ -251,6 +251,97 @@ function Phylactery() {
   );
 }
 
+function Golem() {
+  return (
+    <g>
+      <rect x="-16" y="2" width="32" height="18" rx="2" fill="#57534e" stroke="#292524" strokeWidth="1.2" />
+      <rect x="-20" y="-10" width="12" height="14" rx="2" fill="#78716c" stroke="#292524" strokeWidth="1" />
+      <rect x="8" y="-10" width="12" height="14" rx="2" fill="#78716c" stroke="#292524" strokeWidth="1" />
+      <rect x="-10" y="-8" width="20" height="16" rx="2" fill="#78716c" stroke="#292524" strokeWidth="1.2" />
+      <path d="M0 -4 L0 4 M-5 0 L5 0" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="-7" y="-22" width="14" height="12" rx="2" fill="#a8a29e" stroke="#292524" strokeWidth="1.2" />
+      <rect x="-4" y="-17" width="8" height="2" fill="#38bdf8" />
+    </g>
+  );
+}
+
+function NullWight() {
+  return (
+    <g>
+      <path d="M-10 21 L-6 -2 Q0 -6 6 -2 L10 21 Z" fill="#1e293b" stroke="#0284c7" strokeWidth="1" />
+      <path d="M-8 8 L8 14 M-7 14 L7 8" stroke="#38bdf8" strokeWidth="1.2" strokeLinecap="round" />
+      <Skull y={-9} eye="#38bdf8" />
+      <path d="M12 -20 L16 20" stroke="#64748b" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M12 -20 Q20 -22 22 -14" stroke="#38bdf8" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Spellbane() {
+  return (
+    <g>
+      <path d="M-13 21 L-10 2 Q0 -1 10 2 L13 21 Z" fill="#334155" stroke="#1e293b" strokeWidth="1.2" />
+      <path d="M-16 1 L-10 2 L-10 8 L-16 6 Z M16 1 L10 2 L10 8 L16 6 Z" fill="#64748b" stroke="#1e293b" strokeWidth="1" />
+      <path d="M-12 -12 Q0 -18 12 -12 L16 -8 L-16 -8 Z" fill="#1e293b" stroke="#475569" strokeWidth="1" />
+      <rect x="-7" y="-12" width="14" height="10" rx="2" fill="#475569" stroke="#1e293b" strokeWidth="1" />
+      <line x1="-4" y1="-8" x2="4" y2="-8" stroke="#fbbf24" strokeWidth="1.5" />
+      <path d="M-14 20 L-14 -12 M-17 -6 L-11 -6" stroke="#cbd5e1" strokeWidth="1.8" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Banshee() {
+  return (
+    <g className="anim-flicker">
+      <path d="M0 -22 Q16 -18 12 4 Q8 16 15 22 Q9 18 5 22 Q0 16 -5 22 Q-9 18 -15 22 Q-8 16 -12 4 Q-16 -18 0 -22 Z" fill="#134e4a" opacity="0.9" stroke="#2dd4bf" strokeWidth="1.2" />
+      <path d="M0 -16 Q8 -14 7 -4 Q4 0 0 0 Q-4 0 -7 -4 Q-8 -14 0 -16 Z" fill="#042f2e" />
+      <circle cx="-3" cy="-9" r="1.2" fill="#5eead4" />
+      <circle cx="3" cy="-9" r="1.2" fill="#5eead4" />
+      <ellipse cx="0" cy="-4" rx="2" ry="3.5" fill="#115e59" stroke="#5eead4" strokeWidth="0.8" />
+      <path d="M-12 -12 Q-18 -20 -10 -25 M12 -12 Q18 -20 10 -25" stroke="#2dd4bf" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Wisp() {
+  return (
+    <g>
+      <circle cx="0" cy="0" r="11" fill="#7e22ce" opacity="0.4" />
+      <circle cx="0" cy="0" r="7.5" fill="#c084fc" opacity="0.85" />
+      <circle cx="0" cy="0" r="3.5" fill="#f5d0fe" />
+      <path d="M-4 9 Q-2 16 -4 21 M0 8 Q3 15 1 20 M4 9 Q2 15 4 21" stroke="#a855f7" strokeWidth="1.2" fill="none" strokeLinecap="round" opacity="0.75" />
+      <circle cx="-13" cy="-6" r="2" fill="#e879f9" />
+      <circle cx="12" cy="5" r="1.8" fill="#e879f9" />
+      <circle cx="-8" cy="11" r="1.4" fill="#c084fc" />
+    </g>
+  );
+}
+
+function Cyclops() {
+  return (
+    <g>
+      {/* Boulder club raised on the right */}
+      <path d="M15 -6 L20 14" stroke="#3f2a1a" strokeWidth="3.2" strokeLinecap="round" />
+      <polygon points="10,-21 18,-24 23,-15 19,-7 11,-9" fill="#78716c" stroke="#1c1917" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M11 -16 L22 -14" stroke="#4b5563" strokeWidth="1.4" />
+      {/* Broad muscular shoulders & chest */}
+      <path d="M-20 21 Q-22 1 -8 -3 Q0 -4 8 -3 Q22 1 20 21 Z" fill="#b97a57" stroke="#5c331e" strokeWidth="1.3" />
+      {/* Fur shoulder pelt & diagonal leather strap */}
+      <path d="M-20 4 Q-15 -5 -5 -3 L-8 6 Q-14 7 -20 4 Z" fill="#5c4033" stroke="#291d16" strokeWidth="1" />
+      <path d="M-12 -2 L10 19" stroke="#3f2a1a" strokeWidth="2.8" strokeLinecap="round" />
+      {/* Craggy head, heavy brow & tusks */}
+      <path d="M-10 -6 Q-11 -21 0 -22 Q11 -21 10 -6 L8 2 Q0 4 -8 2 Z" fill="#b97a57" stroke="#5c331e" strokeWidth="1.2" />
+      <path d="M-8 -14 Q0 -11 8 -14" stroke="#6d3e26" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+      {/* Giant central eye */}
+      <ellipse cx="0" cy="-9.5" rx="4.5" ry="3.8" fill="#f5f5f4" stroke="#5c331e" strokeWidth="1" />
+      <circle cx="0" cy="-9.5" r="2.3" fill="#f59e0b" />
+      <circle cx="0" cy="-9.5" r="1.1" fill="#09090b" />
+      {/* Tusks */}
+      <path d="M-5.5 1 L-4 -3.5 L-2.5 1 Z M5.5 1 L4 -3.5 L2.5 1 Z" fill="#e7e2d6" stroke="#44403c" strokeWidth="0.7" />
+    </g>
+  );
+}
+
 export function EnemyArt({ defId }: { defId: string }) {
   switch (defId) {
     case 'thrall':
@@ -283,6 +374,18 @@ export function EnemyArt({ defId }: { defId: string }) {
       return <Colossus />;
     case 'lich':
       return <Lich />;
+    case 'golem':
+      return <Golem />;
+    case 'null_wight':
+      return <NullWight />;
+    case 'spellbane':
+      return <Spellbane />;
+    case 'banshee':
+      return <Banshee />;
+    case 'wisp':
+      return <Wisp />;
+    case 'cyclops':
+      return <Cyclops />;
     default:
       return <Skull s={1.6} />;
   }

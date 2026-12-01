@@ -67,12 +67,13 @@ function Brazier({ position, mood, lit, embers, index }: { position: [number, nu
 }
 
 export function Braziers({ plinthRadius, mood, quality }: { plinthRadius: number; mood: Mood; quality: QualityPreset }) {
-  // Corners of the flat-top plinth hexagon (pulled in a little so they stand on it).
+  // Corners of the flat-top plinth hexagon, out past the wall/chasm ring (pulled in just enough to stand on it).
   const spots = useMemo(
     () =>
       [0, 1, 2, 3, 4, 5].map((i) => {
         const a = (Math.PI / 3) * i;
-        return [Math.cos(a) * plinthRadius * 0.9, PLINTH_Y, Math.sin(a) * plinthRadius * 0.9] as [number, number, number];
+        const r = plinthRadius - 0.75;
+        return [Math.cos(a) * r, PLINTH_Y, Math.sin(a) * r] as [number, number, number];
       }),
     [plinthRadius],
   );
@@ -87,7 +88,11 @@ export function Braziers({ plinthRadius, mood, quality }: { plinthRadius: number
       const n1 = hexNoise({ q: i, r: 7 });
       const n2 = hexNoise({ q: 3, r: i });
       const a = n1 * Math.PI * 2;
-      const r = plinthRadius * (0.78 + n2 * 0.15);
+      // Keep rubble in the outer band of the plinth, beyond the wall/chasm ring: distance to the hexagon's
+      // edge at this angle, minus a small margin.
+      const apothem = (plinthRadius * Math.sqrt(3)) / 2;
+      const dev = ((((a % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3)) - Math.PI / 6);
+      const r = (apothem - 0.75 + n2 * 0.5) / Math.cos(dev);
       out.push({ x: Math.cos(a) * r, y: PLINTH_Y + 0.05, z: Math.sin(a) * r, rotY: n2 * 6, scale: 0.4 + n1 * 0.9, color: n2 > 0.5 ? '#3a3b46' : '#2c2d36' });
     }
     return out;

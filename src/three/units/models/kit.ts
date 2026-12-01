@@ -95,7 +95,8 @@ export const geo = {
     }),
   /**
    * A cloak/cape: a plane hanging down from y = 0 to -height, curling back (-z) and flaring at the hem.
-   * `jag` > 0 cuts a ragged hem.
+   * Its side edges wrap forward (+z) around the wearer's shoulders and back, so it hugs the body instead of
+   * fanning out behind it. `jag` > 0 cuts a ragged hem.
    */
   cape: (width: number, height: number, curl = 0.12, flare = 1.3, jag = 0) =>
     shared(`kit:cape:${width}:${height}:${curl}:${flare}:${jag}`, () => {
@@ -110,7 +111,7 @@ export const geo = {
         const ragged = jag > 0 && t > 0.99 ? (col % 2 === 0 ? jag : 0) : 0;
         const nx = x * (1 + (flare - 1) * t);
         const across = (x / (width / 2)) ** 2;
-        p.setXYZ(i, nx, -t * height + ragged, -curl * t * t - across * 0.06 * (1 + t));
+        p.setXYZ(i, nx, -t * height + ragged, -curl * t * t + across * 0.07 * (1 - 0.6 * t));
       }
       g.computeVertexNormals();
       return g;

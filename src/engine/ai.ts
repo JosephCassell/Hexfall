@@ -6,20 +6,42 @@
 
 import {
   aStar,
+  directionBetween,
+  hasLineOfSight,
   hexDistance,
   hexEquals,
   hexKey,
+  hexNeighbors,
   pathFromReach,
+  pushPath,
   reachableHexes,
   type Hex,
   type ReachNode,
 } from './hex';
 import { getAbility } from './data/abilities';
 import { getEnemy } from './data/enemies';
-import { MAX_ENEMIES_ON_BOARD } from './data/constants';
+import { BUMP_DAMAGE, LAVA_DAMAGE, MAX_ENEMIES_ON_BOARD, SPIKE_DAMAGE } from './data/constants';
 import { getStatus } from './data/statuses';
-import { computeDamage, damageBase, hitChance, recipients } from './formulas';
-import { canEnterHex, canStopAt, cloneCombat, getUnit, hasAttr, isLava, livingUnits, moveCost, statusFlags, unitAt } from './state';
+import { abilityDamageType, computeDamage, damageBase, hitChance, isAreaAttack, isBackstab, recipients } from './formulas';
+import {
+  canEnterHex,
+  canStopAt,
+  cloneCombat,
+  getUnit,
+  hasAttr,
+  inBoard,
+  isChasmFor,
+  isHazard,
+  isLava,
+  isObstacle,
+  isPillar,
+  isPit,
+  isSpikes,
+  livingUnits,
+  moveCost,
+  statusFlags,
+  unitAt,
+} from './state';
 import { affectedHexes, scaledAmount, validTargets } from './targeting';
 import type { AbilityDef, CombatState, Unit } from './types';
 
@@ -55,6 +77,67 @@ function unitsIn(state: CombatState, hexes: Hex[]): Unit[] {
   return out;
 }
 
+/** Score a push/pull on `u` by simulating its trajectory into hazards, chasms, pits and obstacles. */
+function pushScore(
+  state: CombatState,
+  caster: Unit,
+  u: Unit,
+  targetHex: Hex,
+  def: AbilityDef,
+  distance: number,
+  pull: boolean,
+): number {
+  if (u.stable) return 0;
+  let origin = caster.pos;
+  if (def.aoe.kind === 'radius') {
+    if (!hexEquals(u.pos, targetHex)) origin = targetHex;
+    else if (pull) return 0;
+  }
+  if (hexEquals(origin, u.pos)) return 0;
+
+  const away = directionBetween(origin, u.pos);
+  const dir = pull ? (away + 3) % 6 : away;
+  const steps = pull ? Math.min(distance, hexDistance(u.pos, origin)) : distance;
+  const big = hasAttr(u, 'big');
+  const flying = hasAttr(u, 'flying');
+  const { path, blockedBy } = pushPath(
+    u.pos,
+    dir,
+    steps,
+    (h) => (!inBoard(state, h) && !isChasmFor(state, h, u)) || isObstacle(state, h) || !!unitAt(state, h) || (big && isPit(state, h)),
+  );
+
+  let hazardValue = 0;
+  let stopped = false;
+  for (const step of path) {
+    if (!inBoard(state, step) || (isPit(state, step) && !flying && !big)) {
+      hazardValue += u.hp + u.shield + 10;
+      stopped = true;
+      break;
+    }
+    if (isLava(state, step) && !flying) {
+      hazardValue += Math.min(LAVA_DAMAGE, u.hp + u.shield) + 4;
+      stopped = true;
+      break;
+    }
+    if (isSpikes(state, step)) {
+      hazardValue += Math.min(SPIKE_DAMAGE, u.hp + u.shield);
+    }
+  }
+  if (!stopped && blockedBy) {
+    const occupant = unitAt(state, blockedBy);
+    if (!(pull && occupant?.id === caster.id)) {
+      hazardValue += BUMP_DAMAGE;
+      const bleed = u.statuses.find((st) => st.id === 'bleed' && st.potency > 0);
+      if (bleed) hazardValue += bleed.potency;
+      if (occupant) hazardValue += occupant.team !== caster.team ? BUMP_DAMAGE : -BUMP_DAMAGE;
+    }
+  }
+
+  const total = (path.length > 0 || blockedBy ? 1.5 : 0) + hazardValue;
+  return u.team !== caster.team ? total : -total * 1.5;
+}
+
 /** Heuristic value of casting `def` at `target` (positive = worth doing). */
 function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level: number, target: Hex, affected: Hex[]): number {
   const inArea = unitsIn(state, affected);
@@ -67,12 +150,14 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
     switch (effect.type) {
       case 'damage':
         for (const u of recips) {
-          const dmg = computeDamage(caster, u, damageBase(state, effect, level, caster, u, def), 'attack');
+          const melee = def.target !== 'self' && def.range.max <= 1;
+          const dmg = computeDamage(caster, u, damageBase(state, effect, level, caster, u, def), 'attack', abilityDamageType(def, caster), isAreaAttack(def), false, def.elements, melee);
           // Expected value: scaled by the odds of missing, being dodged or blocked.
-          const chance = hitChance(def, caster.pos, u).chance;
+          const chance = hitChance(def, caster.pos, u, caster, state).chance;
           if (u.team !== caster.team) {
             const effective = Math.min(dmg, u.hp + u.shield);
-            value += (effective + (dmg >= u.hp + u.shield ? 10 : 0)) * chance + (u.hp < u.maxHp * 0.4 ? 1 : 0);
+            const flankBonus = isBackstab(caster, u) ? (hasAttr(caster, 'shadow_cloak') ? 10 : 3) : 0;
+            value += (effective + (dmg >= u.hp + u.shield ? 10 : 0) + flankBonus) * chance + (u.hp < u.maxHp * 0.4 ? 1 : 0);
             hitsFoe = true;
           } else {
             value -= dmg * chance * 1.5;
@@ -80,7 +165,15 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
         }
         break;
       case 'push':
-        value += recips.filter((u) => u.team !== caster.team && !u.stable).length * 1.5;
+        for (const u of recips) {
+          const s = pushScore(state, caster, u, target, def, effect.distance, !!effect.pull);
+          value += s;
+          if (u.team !== caster.team && s > 0) hitsFoe = true;
+        }
+        break;
+      case 'swap':
+        value += recips.filter((u) => u.team !== caster.team && !u.stable).length * 2.5;
+        if (recips.some((u) => u.team !== caster.team && !u.stable)) hitsFoe = true;
         break;
       case 'status': {
         const harmful = getStatus(effect.status).harmful;
@@ -121,11 +214,43 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
   return hitsFoe || helps ? value : 0;
 }
 
-function positionalScore(caster: Unit, dest: Hex, heroes: Unit[]): number {
+function positionalScore(state: CombatState, caster: Unit, dest: Hex, heroes: Unit[]): number {
+  if (heroes.length === 0) return 0;
   const ai = getEnemy(caster.defId).ai;
-  if (ai === 'melee' || heroes.length === 0) return 0;
   const nearest = Math.min(...heroes.map((h) => hexDistance(h.pos, dest)));
-  return Math.min(nearest, 4) * 0.8;
+  let score = 0;
+
+  // Avoid ending on spikes or beside a pit/chasm edge when a hero is close enough to shove.
+  if (isSpikes(state, dest)) score -= 2.5;
+  if (!caster.stable && nearest <= 3) {
+    const nearDrop = hexNeighbors(dest).some((n) => (!inBoard(state, n) && isChasmFor(state, n, caster)) || (isPit(state, n) && !hasAttr(caster, 'big') && !hasAttr(caster, 'flying')));
+    if (nearDrop) score -= 1.5;
+  }
+
+  if (ai === 'melee') {
+    const allies = livingUnits(state, 'enemy').filter((u) => u.id !== caster.id && !hasAttr(u, 'object'));
+    for (const h of heroes) {
+      if (hexDistance(h.pos, dest) !== 1) continue;
+      const dir = directionBetween(h.pos, dest);
+      const rel = (dir - h.facing + 6) % 6;
+      if (rel === 3) score += hasAttr(caster, 'shadow_cloak') ? 7.5 : 2.5;
+      else if (rel === 2 || rel === 4) score += hasAttr(caster, 'shadow_cloak') ? 3 : 1.2;
+      // Flanking: bonus if another enemy is already adjacent to this hero on a different angle.
+      if (allies.some((a) => hexDistance(a.pos, h.pos) === 1 && !hexEquals(a.pos, dest))) score += 1.0;
+    }
+    return score;
+  }
+
+  // Ranged & support kiting: keep distance (up to 6), avoid melee adjacency, stay out of corners, keep LoS.
+  score += Math.min(nearest, 6) * 0.9;
+  if (nearest <= 1) score -= 3;
+  const openNeighbors = hexNeighbors(dest).filter((n) => inBoard(state, n) && !isObstacle(state, n) && !isPit(state, n) && !isHazard(state, n)).length;
+  if (openNeighbors < 3) score += (openNeighbors - 3) * 0.8;
+  if (ai === 'ranged') {
+    const hasSight = heroes.some((h) => hexDistance(dest, h.pos) <= 5 && hasLineOfSight(dest, h.pos, (x) => isPillar(state, x)));
+    if (hasSight) score += 1.2;
+  }
+  return score;
 }
 
 function resolveConstraint(state: CombatState, enemy: Unit): Constraint {
@@ -225,7 +350,7 @@ export function planTurn(state: CombatState, enemyId: string, opts: { stay?: boo
           }
           const value = evaluateAction(s, enemy, def, inst.level, target, affected);
           if (value <= 0) continue;
-          const score = value * 10 - node.steps * 0.5 + positionalScore(enemy, node.hex, heroes);
+          const score = value * 10 - node.steps * 0.5 + positionalScore(s, enemy, node.hex, heroes);
           if (!best || score > best.score) best = { abilityId: def.id, def, destKey, target, affected, score };
         }
       }

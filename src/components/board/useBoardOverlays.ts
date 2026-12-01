@@ -7,9 +7,9 @@ import { useMemo } from 'react';
 import { heroMoveOptions, previewAbility, type AbilityPreview, type MoveOptions } from '../../engine/combat';
 import { getStatus } from '../../engine/data/statuses';
 import { hexEquals, hexesInRange, hexKey, hexLine, pathFromReach, type Hex } from '../../engine/hex';
-import { activeUnit, deployHexes, getUnit, inBoard, isPillar, unitAt } from '../../engine/state';
+import { activeFeatureAt, activeUnit, deployHexes, getUnit, inBoard, isPillar, unitAt } from '../../engine/state';
 import { threatZone, type ThreatZone } from '../../engine/threat';
-import { abilityAt, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
+import { abilityAt, effectiveRange, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
 import type { AbilityDef, AbilityInstance, CombatState, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 
@@ -44,6 +44,8 @@ export interface BoardOverlays {
   focusEnemyId: string | null;
   threat: ThreatZone | null;
   deployZone: Hex[];
+  exitZone: Hex[];
+  collapseZone: Hex[];
   /** The selected ability only helps (heal/shield/buff): previews are green instead of red. */
   support: boolean;
 }
@@ -51,6 +53,7 @@ export interface BoardOverlays {
 export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const selectedUnitId = useGame((s) => s.selectedUnitId);
   const selectedAbility = useGame((s) => s.selectedAbility);
+  const selectedZeal = useGame((s) => s.selectedZeal);
   const hoverHex = useGame((s) => s.hoverHex);
   const isAnimating = useGame((s) => s.isAnimating);
   const inspectUnitId = useGame((s) => s.inspectUnitId);
@@ -60,6 +63,7 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const canInteract = !isAnimating && combat.phase === 'COMBAT' && !!turnUnit && turnUnit.team === 'hero' && turnUnit.id === selectedUnitId;
   const selected = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
   const entry = selected && selected.alive && selectedAbility !== null ? abilityAt(selected, selectedAbility) : null;
+  const zealBoost = entry?.def.variableZeal ? Math.max(0, Math.min(selected?.zeal ?? 0, selectedZeal)) : 0;
   const hoverKey = hoverHex ? hexKey(hoverHex) : null;
 
   const moveOpts = useMemo(
@@ -72,15 +76,15 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   );
   const preview = useMemo(() => {
     if (!canInteract || !selected || selectedAbility === null || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
-    return previewAbility(combat, selected.id, selectedAbility, hoverHex);
-  }, [canInteract, combat, selected, selectedAbility, hoverHex, hoverKey, targetKeys]);
+    return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost);
+  }, [canInteract, combat, selected, selectedAbility, zealBoost, hoverHex, hoverKey, targetKeys]);
   /** In-range hexes the ability can't reach because of terrain (line of sight / blocked path). */
   const blockedKeys = useMemo(() => {
     if (!canInteract || !selected || !entry || entry.def.target === 'self') return [] as string[];
-    return hexesInRange(selected.pos, entry.def.range.max)
+    return hexesInRange(selected.pos, effectiveRange(entry.def, selected).max)
       .filter((hx) => inBoard(combat, hx) && !isPillar(combat, hx) && !targetKeys.has(hexKey(hx)))
       .filter((hx) => {
-        const why = geometryIssue(combat, selected.pos, entry.def, hx);
+        const why = geometryIssue(combat, selected.pos, entry.def, hx, selected);
         return why === 'No line of sight' || why === 'Path is blocked';
       })
       .map(hexKey);
@@ -89,8 +93,8 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
     if (!canInteract || !selected || !entry || !hoverHex || !hoverKey || !combat.tiles[hoverKey] || targetKeys.has(hoverKey)) return null;
     if (hexEquals(hoverHex, selected.pos)) return null;
     const why = targetIssue(combat, selected, entry.def, hoverHex);
-    // Far-away empty hexes are obviously out of range; only explain it when pointing at a unit.
-    if (!why || (why === 'Out of range' && !unitAt(combat, hoverHex))) return null;
+    // Far-away empty hexes are obviously out of range; only explain it when pointing at a unit or vault feature.
+    if (!why || (why === 'Out of range' && !unitAt(combat, hoverHex) && !activeFeatureAt(combat, hoverHex))) return null;
     const sight = why === 'No line of sight' || why === 'Path is blocked';
     const blocker = sight
       ? hexLine(selected.pos, hoverHex)
@@ -109,6 +113,8 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
     return u && u.alive && u.team === 'enemy' ? threatZone(combat, u.id) : null;
   }, [entry, isAnimating, combat, focusEnemyId]);
   const deployZone = useMemo(() => (deploying ? deployHexes(combat) : []), [deploying, combat]);
+  const exitZone = useMemo(() => combat.vault?.exitHexes ?? [], [combat.vault]);
+  const collapseZone = useMemo(() => combat.vault?.collapseNext ?? [], [combat.vault]);
 
   return {
     deploying,
@@ -126,6 +132,8 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
     focusEnemyId,
     threat,
     deployZone,
+    exitZone,
+    collapseZone,
     support: entry ? isSupportAbility(entry.def) : false,
   };
 }

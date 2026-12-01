@@ -22,30 +22,93 @@ import {
 import { planTurn } from './ai';
 import { generateBoard } from './board';
 import { getAbility } from './data/abilities';
+import { getItem } from './data/items';
 import {
+  ARCHER_PREP,
   BARREL_DAMAGE,
+  BASTION_END_SHIELD,
+  BASTION_EXIT_AP,
+  BASTION_EXIT_MP,
   BOARD_RADIUS,
   BUMP_DAMAGE,
   EXPLOSION_BURN,
   EXPLOSION_RADIUS,
+  GUARDIAN_GUARD_SHIELD,
+  GUARDIAN_PUSH_SHIELD,
+  GUARDIAN_START_SHIELD,
   LAVA_BURN,
   LAVA_DAMAGE,
+  MAGE_BONUS_MAX_MANA,
+  MAGE_MANA_TO_AP_COST,
+  MALICE_CEILING,
+  MAX_ELUSIVE,
   MAX_ENEMIES_ON_BOARD,
+  ENEMY_BONUS_HP,
+  ELITE_BONUS_HP,
+  MANA_CEILING,
+  MAX_MALICE,
   MAX_MANA,
+  MAX_ZEAL,
+  MEDITATE_AP_COST,
+  MEDITATE_MANA_GAIN,
   MOVE_AP_COST,
   PHYLACTERY_DEADLINE,
+  ROGUE_BACKSTAB_MALICE,
+  ROGUE_HIT_MALICE,
+  ROGUE_KILL_MALICE,
+  ROGUE_SLIP_AWAY_COST,
+  SENTINEL_END_GUARD,
   SPIKE_DAMAGE,
+  VANGUARD_PUSH_BONUS,
+  VAULT_SMASH_DAMAGE,
   VOLATILE_DAMAGE,
+  ZEAL_CEILING,
 } from './data/constants';
 import { getEnemy } from './data/enemies';
 import { getHeroClass } from './data/heroes';
-import { buildRoomSpec } from './data/rooms';
+import { buildRoomSpec, roomScaling } from './data/rooms';
+import { getStance } from './data/stances';
 import { comboName, isFireAbility } from './combos';
 import { getStatus } from './data/statuses';
 import { heroBlock, heroPassives, heroStats, NO_BLOCK, passiveTotal, unitStatsOf, ZERO_UNIT_STATS } from './stats';
-import { computeDamage, damageBase, hitChance, isAttack, isBackstab, isHarmful, reactionAbilityIndex, recipients } from './formulas';
+import {
+  abilityDamageType,
+  bastionEndHeal,
+  bumpDamageBonus,
+  computeDamage,
+  critChance,
+  damageBase,
+  damageOnPushBonus,
+  elusiveOnBackstab,
+  elusiveStacks,
+  fortifiedThorns,
+  hasNoSpellFocus,
+  healShieldBonus,
+  hitChance,
+  hungeringDark,
+  isAreaAttack,
+  isAttack,
+  isBackstab,
+  isHarmful,
+  isImmuneTo,
+  levelScaled,
+  maliceReserve,
+  manaReserve,
+  onMissedGains,
+  reactionAbilityIndex,
+  recipients,
+  sourceDamageType,
+  stanceFlowStats,
+  vulnerableOnCcDuration,
+  wardenAuraStats,
+  zealGainShield,
+  zealReserve,
+  zealSpendHealStats,
+} from './formulas';
 import { random } from './rng';
 import {
+  activeFeatureAt,
+  areFoes,
   canEnterHex,
   canStopAt,
   activeUnit,
@@ -57,6 +120,8 @@ import {
   isBarrel,
   isChasmFor,
   isDeployHex,
+  isEscaped,
+  isExitHex,
   isHazard,
   isLava,
   isObstacle,
@@ -70,22 +135,35 @@ import {
   trapAt,
   unitAt,
 } from './state';
+import {
+  abilityInteractsFeature,
+  abilityMatchesFeature,
+  chestSpotFor,
+  collapseHexesForRound,
+  generateVaultLayout,
+  VAULT_CURSE,
+  VAULT_FEATURE_INFO,
+} from './vault';
 import { abilityAt, affectedHexes, canCast, isValidTarget, scaledAmount } from './targeting';
 import type {
+  DamageElement,
   AbilityDef,
   AvoidReason,
   ActionResult,
   CombatEvent,
   CombatState,
   DamageSource,
+  DamageType,
   Effect,
   HeroRunState,
   LogTone,
   Outcome,
   RoomTheme,
+  StanceId,
   StatusApplication,
   Telegraph,
   Unit,
+  VaultFeature,
 } from './types';
 import type { ComboId } from './types';
 
@@ -108,6 +186,23 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0): Unit {
   // Campfire whetstones: Empowered for the whole fight.
   if (sharpen > 0) statuses.push({ id: 'empower', duration: 99, potency: sharpen });
   const passives = heroPassives(hero);
+  const usesMalice = hero.classId === 'rogue';
+  const usesPrep = hero.classId === 'archer';
+  const usesStances = hero.classId === 'guardian';
+  const usesZeal = hero.classId === 'cleric';
+  // Ley Conduit, Void Conduit, Abyssal Heart, Shroud of the Hollow: a deeper resource pool and some of it filled up front.
+  const reserve = manaReserve(hero);
+  const mReserve = maliceReserve(hero);
+  const zReserve = zealReserve(hero);
+  const mageMana = hero.classId === 'mage' ? MAGE_BONUS_MAX_MANA : 0;
+  const maxMana = usesMalice || usesPrep || usesStances || usesZeal ? 0 : Math.min(MANA_CEILING, MAX_MANA + mageMana + reserve.maxMana + passiveTotal(passives, 'maxMana'));
+  const startMana = usesMalice || usesPrep || usesStances || usesZeal ? 0 : Math.min(maxMana, reserve.startMana + passiveTotal(passives, 'startMana'));
+  const maxMalice = usesMalice ? Math.min(MALICE_CEILING, MAX_MALICE + mReserve.maxMalice + passiveTotal(passives, 'maxMana') + passiveTotal(passives, 'maxMalice')) : 0;
+  const startMalice = usesMalice ? Math.min(maxMalice, mReserve.startMalice + passiveTotal(passives, 'startMana') + passiveTotal(passives, 'startMalice')) : 0;
+  const maxZeal = usesZeal ? Math.min(ZEAL_CEILING, MAX_ZEAL + zReserve.maxZeal + passiveTotal(passives, 'maxMana') + passiveTotal(passives, 'maxZeal')) : 0;
+  const startZeal = usesZeal ? Math.min(maxZeal, zReserve.startZeal + passiveTotal(passives, 'startMana') + passiveTotal(passives, 'startZeal')) : 0;
+  const innateShield = usesStances ? GUARDIAN_START_SHIELD : 0;
+  const maxPrep = usesPrep ? ARCHER_PREP : 0;
   return {
     passives,
     id: hero.id,
@@ -117,14 +212,22 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0): Unit {
     pos,
     hp: hero.hp,
     maxHp: hero.maxHp,
-    shield: passiveTotal(passives, 'startShield'),
+    shield: innateShield + passiveTotal(passives, 'startShield'),
     mp: stats.mobility,
     maxMp: stats.mobility,
     ap: cls.ap,
     maxAp: cls.ap,
+    prep: maxPrep,
+    maxPrep,
+    ...(usesPrep ? { steady: true } : {}),
+    ...(usesStances ? { stance: (passiveTotal(passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel') as StanceId, pushesThisTurn: 0 } : {}),
     initiative: cls.initiative,
-    mana: 0,
-    maxMana: MAX_MANA,
+    mana: startMana,
+    maxMana,
+    malice: startMalice,
+    maxMalice,
+    zeal: startZeal,
+    maxZeal,
     attributes: [],
     facing: 1,
     canTurn: false,
@@ -141,7 +244,9 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0): Unit {
 
 export function makeEnemyUnit(s: CombatState, defId: string, pos: Hex): Unit {
   const def = getEnemy(defId);
-  const maxHp = Math.round(def.maxHp * s.scaling.hp);
+  // Every real enemy (not objects like the phylactery) gets a flat bonus on top of room scaling.
+  const bonus = def.attributes?.includes('object') ? 0 : ENEMY_BONUS_HP + (def.elite ? ELITE_BONUS_HP : 0);
+  const maxHp = Math.round(def.maxHp * s.scaling.hp) + bonus;
   return {
     id: `e${s.nextId++}`,
     team: 'enemy',
@@ -162,13 +267,19 @@ export function makeEnemyUnit(s: CombatState, defId: string, pos: Hex): Unit {
     facing: 4,
     canTurn: false,
     damageMult: (def.damageMult ?? 1) * s.scaling.dmg,
-    stats: { ...ZERO_UNIT_STATS },
+    stats: { ...ZERO_UNIT_STATS, ...(def.stats ?? {}) },
     block: { ...NO_BLOCK, ...(def.block ?? {}) },
     abilities: def.abilities.map((id) => ({ id, level: 1, cooldown: 0 })),
     statuses: [],
     alive: true,
     boss: !!def.boss,
+    ...(def.elite ? { elite: true } : {}),
     stable: !!def.stable,
+    ...(def.thorns ? { passives: [{ kind: 'thorns', amount: def.thorns }] } : {}),
+    ...(def.immune ? { immune: [...def.immune] } : {}),
+    ...(def.resist ? { resist: [...def.resist] } : {}),
+    ...(def.weak ? { weak: [...def.weak] } : {}),
+    ...(def.statusImmune ? { statusImmune: [...def.statusImmune] } : {}),
   };
 }
 
@@ -183,6 +294,9 @@ function killUnit(ctx: Ctx, u: Unit): void {
   emit(ctx, { type: 'DEATH', unitId: u.id });
   log(ctx, `${u.name} ${hasAttr(u, 'object') ? 'shatters' : 'falls'}.`, 'death');
   const s = ctx.s;
+  for (const other of s.units) {
+    if (other.immuneSuppressedBy === u.id) other.immuneSuppressedBy = undefined;
+  }
   for (const tg of (s.telegraphs ?? []).filter((t) => t.unitId === u.id)) endTelegraph(ctx, tg, 'caster');
   const obj = s.objective;
   if (obj && obj.unitId === u.id) {
@@ -192,28 +306,90 @@ function killUnit(ctx: Ctx, u: Unit): void {
       emit(ctx, { type: 'OBJECTIVE', objective: { ...obj } });
       log(ctx, obj.status === 'done' ? 'Objective complete: the phylactery is broken in time!' : 'The phylactery is broken — too late for the bonus.', 'victory');
     }
-    // Everything it raised crumbles with it.
-    for (const t of s.units.filter((x) => x.alive && x.summonerId === u.id)) {
-      log(ctx, `${t.name} crumbles to dust.`, 'enemy');
-      killUnit(ctx, t);
-    }
+  }
+  // Everything it raised (a necromancer's thralls, a phylactery's dead) crumbles with it.
+  for (const t of s.units.filter((x) => x.alive && x.summonerId === u.id)) {
+    log(ctx, `${t.name} crumbles to dust.`, 'enemy');
+    killUnit(ctx, t);
   }
 }
 
-/** Item passive: a kill restores mana. */
-function onKill(ctx: Ctx, killer: Unit): void {
-  const mana = passiveTotal(killer.passives, 'manaOnKill');
-  if (mana <= 0 || killer.maxMana <= 0) return;
-  const gain = Math.min(mana, killer.maxMana - killer.mana);
-  if (gain <= 0) return;
-  killer.mana += gain;
-  emit(ctx, { type: 'RESOURCE', unitId: killer.id, mp: 0, ap: 0, mana: gain });
+/** Give `u` up to `amount` mana (never past its max). Returns how much it actually gained. */
+function gainMana(ctx: Ctx, u: Unit, amount: number): number {
+  if (!u.alive || amount <= 0 || u.maxMana <= 0) return 0;
+  const gain = Math.min(amount, u.maxMana - u.mana);
+  if (gain <= 0) return 0;
+  u.mana += gain;
+  emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, mana: gain });
+  return gain;
 }
 
-/** Item passive: whoever strikes the wearer in melee gets hurt back. */
+/** Give `u` up to `amount` Malice (never past its max). Returns how much it actually gained. */
+function gainMalice(ctx: Ctx, u: Unit, amount: number): number {
+  const max = u.maxMalice ?? 0;
+  if (!u.alive || amount <= 0 || max <= 0) return 0;
+  const cur = u.malice ?? 0;
+  const gain = Math.min(amount, max - cur);
+  if (gain <= 0) return 0;
+  u.malice = cur + gain;
+  emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, malice: gain });
+  return gain;
+}
+
+/** Give `u` Prep (Archer resource; may temporarily exceed `maxPrep` during a turn). */
+function gainPrep(ctx: Ctx, u: Unit, amount: number): number {
+  if (!u.alive || amount <= 0 || (u.maxPrep ?? 0) <= 0) return 0;
+  u.prep = (u.prep ?? 0) + amount;
+  emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, prep: amount });
+  return amount;
+}
+
+/** Give `u` up to `amount` Zeal (never past its max). Triggers Templar's Mail shield when Zeal increases. */
+function gainZeal(ctx: Ctx, u: Unit, amount: number): number {
+  const max = u.maxZeal ?? 0;
+  if (!u.alive || amount <= 0 || max <= 0) return 0;
+  const cur = u.zeal ?? 0;
+  const gain = Math.min(amount, max - cur);
+  if (gain <= 0) return 0;
+  u.zeal = cur + gain;
+  emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, zeal: gain });
+  const shield = zealGainShield(u);
+  if (shield > 0) shieldUnit(ctx, u, shield);
+  return gain;
+}
+
+/** Give `u` its primary class resource (Malice for Rogue, Prep for Archer, Zeal for Cleric, Mana for Mana-based heroes). */
+function gainEnergy(ctx: Ctx, u: Unit, amount: number): number {
+  if ((u.maxMalice ?? 0) > 0) return gainMalice(ctx, u, amount);
+  if ((u.maxPrep ?? 0) > 0) return gainPrep(ctx, u, amount);
+  if ((u.maxZeal ?? 0) > 0) return gainZeal(ctx, u, amount);
+  return gainMana(ctx, u, amount);
+}
+
+/** Item passives on a kill: mana/malice, MP and cooldown resets. */
+function onKill(ctx: Ctx, killer: Unit): void {
+  const mp = passiveTotal(killer.passives, 'mpOnKill');
+  if (mp > 0) {
+    killer.mp += mp;
+    emit(ctx, { type: 'RESOURCE', unitId: killer.id, mp, ap: 0 });
+  }
+  for (const p of killer.passives ?? []) {
+    if (p.kind !== 'resetOnKill') continue;
+    const inst = killer.abilities.find((a) => a.id === p.abilityId);
+    if (inst && inst.cooldown > 0) {
+      inst.cooldown = 0;
+      log(ctx, `${killer.name}'s ${getAbility(p.abilityId).name} is ready again.`, 'hero');
+    }
+  }
+  gainEnergy(ctx, killer, passiveTotal(killer.passives, 'manaOnKill'));
+  gainMalice(ctx, killer, ((killer.maxMalice ?? 0) > 0 ? ROGUE_KILL_MALICE : 0) + passiveTotal(killer.passives, 'maliceOnKill'));
+  gainZeal(ctx, killer, passiveTotal(killer.passives, 'zealOnKill'));
+}
+
+/** Item & stance passives: whoever strikes the wearer in melee gets hurt back. */
 function thorns(ctx: Ctx, source: Unit | null, target: Unit, kind: DamageSource): void {
   if (kind !== 'attack' || !source || !source.alive || source.id === target.id) return;
-  const n = passiveTotal(target.passives, 'thorns');
+  const n = passiveTotal(target.passives, 'thorns') + fortifiedThorns(target);
   if (n <= 0 || hexDistance(source.pos, target.pos) !== 1) return;
   dealDamage(ctx, null, source, n, 'thorns');
 }
@@ -222,9 +398,82 @@ function combo(ctx: Ctx, u: Unit, id: ComboId): void {
   emit(ctx, { type: 'COMBO', unitId: u.id, combo: id });
 }
 
-function dealDamage(ctx: Ctx, source: Unit | null, target: Unit, base: number, kind: DamageSource): number {
+/** Passive technique: a landed backstab leaves the attacker Elusive (capped at MAX_ELUSIVE stacks). */
+function grantElusive(ctx: Ctx, u: Unit): void {
+  const fromAttr = hasAttr(u, 'shadow_cloak') ? 1 : 0;
+  const stacks = Math.min(elusiveOnBackstab(u) + fromAttr, MAX_ELUSIVE - elusiveStacks(u));
+  if (stacks <= 0 || !u.alive) return;
+  applyStatus(ctx, u, { status: 'elusive', duration: 99, potency: stacks });
+  log(ctx, `${u.name} slips into the shadows (Elusive).`, 'status');
+}
+
+/** Spend one Elusive stack: the attack that would have landed is dodged instead. */
+function useElusive(target: Unit): void {
+  const st = target.statuses.find((x) => x.id === 'elusive' && x.duration > 0);
+  if (!st) return;
+  st.potency -= 1;
+  if (st.potency <= 0) target.statuses = target.statuses.filter((x) => x !== st);
+}
+
+/** A foe attack was aimed at `u`: each dodge-boosting status (Veil) covers one fewer attack. */
+function useVeil(u: Unit): void {
+  for (const st of u.statuses) if (getStatus(st.id).dodgeBonus && st.potency > 0) st.potency -= 1;
+  u.statuses = u.statuses.filter((st) => !getStatus(st.id).dodgeBonus || st.potency > 0);
+}
+
+/** Item & ability passives on a landed backstab: Bleed on the target, resource for the first one each turn. */
+function onBackstab(ctx: Ctx, source: Unit, target: Unit): void {
+  for (const p of source.passives ?? []) {
+    if (p.kind === 'backstabBleed' && target.alive) applyStatus(ctx, target, { status: 'bleed', duration: p.duration, potency: p.potency }, source.id);
+  }
+  for (const a of source.abilities) {
+    const p = getAbility(a.id).passive;
+    if (p?.kind === 'bleedOnBackstab' && target.alive) {
+      applyStatus(ctx, target, { status: 'bleed', duration: p.duration, potency: levelScaled(p.potency, p.potencyPerLevel, a.level) }, source.id);
+    }
+  }
+  const mana = passiveTotal(source.passives, 'backstabMana');
+  const malice = passiveTotal(source.passives, 'backstabMalice');
+  if (!source.backstabManaUsed && (mana > 0 || malice > 0)) {
+    const gained = (mana > 0 ? gainEnergy(ctx, source, mana) : 0) + (malice > 0 ? gainMalice(ctx, source, malice) : 0);
+    if (gained > 0) source.backstabManaUsed = true;
+  }
+}
+
+/** Item passives on a landed critical hit: Bleed on the target, resource for the first one each turn. */
+function onCrit(ctx: Ctx, source: Unit, target: Unit): void {
+  for (const p of source.passives ?? []) {
+    if (p.kind === 'critBleed' && target.alive) applyStatus(ctx, target, { status: 'bleed', duration: p.duration, potency: p.potency }, source.id);
+  }
+  const mana = passiveTotal(source.passives, 'critMana');
+  if (mana > 0 && !source.critManaUsed && gainEnergy(ctx, source, mana) > 0) {
+    source.critManaUsed = true;
+  }
+}
+
+/** Shield from Hungering Dark: never raises the unit's Shield above the passive's cap. */
+function hungerShield(ctx: Ctx, u: Unit, amount: number): void {
+  const hunger = hungeringDark(u);
+  if (!hunger) return;
+  shieldUnit(ctx, u, Math.min(amount, hunger.cap - u.shield));
+}
+
+/** `area`: the hit comes from an area attack (Mist Form softens those). */
+function dealDamage(
+  ctx: Ctx,
+  source: Unit | null,
+  target: Unit,
+  base: number,
+  kind: DamageSource,
+  type: DamageType = sourceDamageType(kind),
+  area = false,
+  critRate = 0,
+  elements?: DamageElement[],
+  melee = false,
+): number {
   if (!target.alive) return 0;
-  const amount = computeDamage(source, target, base, kind);
+  const crit = kind === 'attack' && !!source && critRate > 0 && (critRate >= 1 || (!ctx.assumeHit && random(ctx.s) < critRate));
+  const amount = computeDamage(source, target, base, kind, type, area, crit, elements, melee);
   const shatter = kind === 'attack' && hasStatus(target, 'freeze') && amount > 0;
   const backstab = kind === 'attack' && isBackstab(source, target);
   const absorbed = Math.min(target.shield, amount);
@@ -240,11 +489,39 @@ function dealDamage(ctx: Ctx, source: Unit | null, target: Unit, base: number, k
     absorbed,
     hp: target.hp,
     shield: target.shield,
-    heavy: amount >= 8 || target.hp === 0,
+    heavy: amount >= 8 || target.hp === 0 || crit,
     source: kind,
     backstab,
+    crit,
+    damageType: type,
+    ...(elements?.length ? { elements } : {}),
+    ...(isImmuneTo(target, type) ? { immune: true } : {}),
   });
   if (backstab) log(ctx, `${source?.name ?? 'Someone'} backstabs ${target.name}!`, 'damage');
+  if (crit && source) {
+    log(ctx, `${source.name} lands a critical hit on ${target.name}!`, 'damage');
+    onCrit(ctx, source, target);
+    if (hasAttr(target, 'one_eyed') && target.alive) {
+      applyStatus(ctx, target, { status: 'root', duration: 1 }, source.id);
+      log(ctx, `${target.name}'s eye is struck — it is Rooted!`, 'status');
+    }
+    if (source.alive && source.team !== target.team && !source.critApUsed) {
+      for (const a of source.abilities) {
+        const p = getAbility(a.id).passive;
+        if (p?.kind === 'apOnCrit') {
+          source.critApUsed = true;
+          source.ap += p.ap;
+          emit(ctx, { type: 'RESOURCE', unitId: source.id, mp: 0, ap: p.ap });
+          log(ctx, `${source.name}'s ${getAbility(a.id).name} refunds ${p.ap} AP!`, 'hero');
+          break;
+        }
+      }
+    }
+  }
+  if (backstab && source) {
+    grantElusive(ctx, source);
+    onBackstab(ctx, source, target);
+  }
   if (target.hp <= 0) {
     killUnit(ctx, target);
     if (source && source.alive && source.team !== target.team) onKill(ctx, source);
@@ -252,6 +529,12 @@ function dealDamage(ctx: Ctx, source: Unit | null, target: Unit, base: number, k
     return amount;
   }
   thorns(ctx, source, target, kind);
+  // Abyssal Heart: the first time each fight the wearer drops below half HP, the relic floods them with power.
+  const heart = passiveTotal(target.passives, 'manaAtHalfHp');
+  if (heart > 0 && !target.halfHpManaUsed && target.alive && target.hp * 2 < target.maxHp) {
+    target.halfHpManaUsed = true;
+    if (gainEnergy(ctx, target, heart) > 0) log(ctx, `${target.name}'s Abyssal Heart pulses with power.`, 'hero');
+  }
   // Shatter: the blow breaks the ice (the bonus damage is in computeDamage).
   if (shatter) {
     target.statuses = target.statuses.filter((st) => st.id !== 'freeze');
@@ -262,6 +545,33 @@ function dealDamage(ctx: Ctx, source: Unit | null, target: Unit, base: number, k
   for (const tg of (ctx.s.telegraphs ?? []).filter((t) => t.unitId === target.id)) {
     tg.breakHp -= amount;
     if (tg.breakHp <= 0) endTelegraph(ctx, tg, 'interrupted');
+  }
+  // Shade: magical hits strip its physical resistance until the start of the caster's next turn.
+  if (kind === 'attack' && type !== 'physical' && amount > 0 && target.alive && source && target.immune?.includes('physical') && hasAttr(target, 'shadow_cloak')) {
+    if (target.immuneSuppressedBy !== source.id) {
+      target.immuneSuppressedBy = source.id;
+      log(ctx, `${target.name}'s shadow veil is pierced — its physical resistance is stripped!`, 'status');
+    }
+  }
+  // Spellbane Slayer: magical hits empower it.
+  if (kind === 'attack' && type !== 'physical' && amount > 0 && target.alive && hasAttr(target, 'mage_purge')) {
+    applyStatus(ctx, target, { status: 'empower', duration: 2, potency: 2 });
+    log(ctx, `${target.name}'s Mage Purge feeds on the spell (+2 Empower)!`, 'enemy');
+  }
+  // Void Wisp: teleports to a nearby open hex when it survives an attack.
+  if (kind === 'attack' && amount > 0 && target.alive && !ctx.assumeHit && hasAttr(target, 'phase_flicker')) {
+    const candidates = hexesInRange(target.pos, 2).filter(
+      (h) => !hexEquals(h, target.pos) && inBoard(ctx.s, h) && canStopAt(ctx.s, h, target.id),
+    );
+    const far = candidates.filter((h) => hexDistance(target.pos, h) === 2);
+    const pool = far.length > 0 ? far : candidates;
+    if (pool.length > 0) {
+      const dest = pool[Math.floor(random(ctx.s) * pool.length)];
+      const from = target.pos;
+      target.pos = dest;
+      emit(ctx, { type: 'TELEPORT', unitId: target.id, from, to: dest });
+      log(ctx, `${target.name} flickers through the void!`, 'enemy');
+    }
   }
   return amount;
 }
@@ -332,24 +642,60 @@ function resolveTelegraphs(ctx: Ctx, u: Unit): void {
   }
 }
 
-function healUnit(ctx: Ctx, u: Unit, amount: number): void {
-  if (!u.alive) return;
+/** Returns the HP actually restored (healing past max HP is lost). */
+function healUnit(ctx: Ctx, u: Unit, amount: number): number {
+  if (!u.alive) return 0;
   const actual = Math.min(amount, u.maxHp - u.hp);
-  if (actual <= 0) return;
+  if (actual <= 0) return 0;
   u.hp += actual;
   emit(ctx, { type: 'HEAL', unitId: u.id, amount: actual, hp: u.hp });
+  return actual;
 }
 
 function shieldUnit(ctx: Ctx, u: Unit, amount: number): void {
   if (!u.alive || amount <= 0) return;
-  u.shield += amount;
-  emit(ctx, { type: 'SHIELD', unitId: u.id, amount, shield: u.shield });
+  const actual = u.stance === 'vanguard' ? Math.floor(amount / 2) : amount;
+  if (actual <= 0) return;
+  u.shield += actual;
+  emit(ctx, { type: 'SHIELD', unitId: u.id, amount: actual, shield: u.shield });
+}
+
+function enterStance(ctx: Ctx, u: Unit, next: StanceId): void {
+  if (!u.alive) return;
+  const prev = u.stance ?? 'sentinel';
+  if (u.stance === next) return;
+  u.stance = next;
+  emit(ctx, { type: 'STANCE', unitId: u.id, from: prev, to: next });
+  log(ctx, `${u.name} shifts into ${getStance(next).name} stance.`, 'hero');
+  if (prev === 'bastion') {
+    u.ap += BASTION_EXIT_AP;
+    u.mp += BASTION_EXIT_MP;
+    emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: BASTION_EXIT_MP, ap: BASTION_EXIT_AP });
+    log(ctx, `${u.name} leaves Bastion (+${BASTION_EXIT_AP} AP, +${BASTION_EXIT_MP} MP)!`, 'hero');
+  }
+  const flow = stanceFlowStats(u);
+  const shiftShield = flow.shieldOnShift + passiveTotal(u.passives, 'stanceShiftShield');
+  if (shiftShield > 0) shieldUnit(ctx, u, shiftShield);
+  const shiftMp = passiveTotal(u.passives, 'mpOnStanceShift');
+  if (shiftMp > 0) {
+    u.mp += shiftMp;
+    emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: shiftMp, ap: 0 });
+  }
+  if (prev === 'bastion' && flow.healOnExitBastion > 0) healUnit(ctx, u, flow.healOnExitBastion);
 }
 
 function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: string): void {
   if (!u.alive) return;
   const def = getStatus(app.status);
-  if (u.boss && (def.preventsAction || def.preventsMove)) {
+  if ((u.boss || u.elite) && (def.preventsAction || def.preventsMove)) {
+    emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
+    return;
+  }
+  if (
+    u.statusImmune?.includes(app.status) ||
+    (hasAttr(u, 'skeleton') && app.status === 'bleed') ||
+    (hasAttr(u, 'object') && ['bleed', 'burn', 'freeze', 'stun', 'root', 'taunt'].includes(app.status))
+  ) {
     emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
     return;
   }
@@ -369,27 +715,55 @@ function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: strin
     log(ctx, `${comboName('extinguish')}: the frost puts out ${u.name}'s flames.`, 'status');
   }
   const potency = app.potency ?? 0;
+  const source = sourceId ? getUnit(ctx.s, sourceId) : undefined;
+  const isFoeSource = !!(source && areFoes(source.team, u.team));
+  const extraDuration =
+    isFoeSource && (app.status === 'weaken' || app.status === 'vulnerable' || app.status === 'root')
+      ? passiveTotal(source.passives, 'debuffDurationBonus')
+      : 0;
+  const duration = app.duration + extraDuration;
   const existing = u.statuses.find((s) => s.id === app.status);
   if (existing) {
     existing.potency = def.stacking === 'intensify' ? existing.potency + potency : Math.max(existing.potency, potency);
-    existing.duration = Math.max(existing.duration, app.duration);
+    if (def.elusive) existing.potency = Math.min(MAX_ELUSIVE, existing.potency);
+    existing.duration = Math.max(existing.duration, duration);
     if (sourceId) existing.sourceId = sourceId;
   } else {
-    u.statuses.push({ id: app.status, duration: app.duration, potency, sourceId });
+    u.statuses.push({ id: app.status, duration, potency, sourceId });
   }
   const final = u.statuses.find((s) => s.id === app.status);
   emit(ctx, {
     type: 'STATUS',
     unitId: u.id,
     status: app.status,
-    duration: final?.duration ?? app.duration,
+    duration: final?.duration ?? duration,
     potency: final?.potency ?? potency,
   });
+  // Hexbinder item passives & Shatterpoint on hard CC (Freeze, Stun, Root).
+  if ((def.preventsAction || def.preventsMove) && isFoeSource && source) {
+    const ccMana = passiveTotal(source.passives, 'manaOnCc');
+    if (ccMana > 0) gainEnergy(ctx, source, ccMana);
+    const ccZeal = passiveTotal(source.passives, 'zealOnCc');
+    if (ccZeal > 0) gainZeal(ctx, source, ccZeal);
+    const vulnDur = vulnerableOnCcDuration(source);
+    if (vulnDur > 0) applyStatus(ctx, u, { status: 'vulnerable', duration: vulnDur }, sourceId);
+  }
+  // Living Bastion / Oathkeeper Amulet: Taunting a foe grants Shield; gaining Guard heals HP.
+  if (app.status === 'taunt' && isFoeSource && source) {
+    const aura = wardenAuraStats(source);
+    const tauntShield = aura.shieldOnTaunt + passiveTotal(source.passives, 'shieldOnTaunt');
+    if (tauntShield > 0) shieldUnit(ctx, source, tauntShield);
+  }
+  if (app.status === 'guard' && u.alive) {
+    const aura = wardenAuraStats(u);
+    if (aura.healOnGuard > 0) healUnit(ctx, u, aura.healOnGuard);
+  }
 }
 
 /** Hazards and traps on entering a hex. Returns true if movement should stop. */
 function enterTile(ctx: Ctx, u: Unit, h: Hex): boolean {
   const s = ctx.s;
+  if (s.vault) pickUpVaultLoot(ctx, u, h);
   // Flyers glide over lava, pits and traps untouched.
   if (hasAttr(u, 'flying')) return false;
   if (isPit(s, h) && !hasAttr(u, 'big')) {
@@ -399,7 +773,7 @@ function enterTile(ctx: Ctx, u: Unit, h: Hex): boolean {
     return true;
   }
   if (isLava(s, h)) {
-    dealDamage(ctx, null, u, LAVA_DAMAGE, 'hazard');
+    dealDamage(ctx, null, u, LAVA_DAMAGE, 'hazard', 'magical');
     if (u.alive) applyStatus(ctx, u, LAVA_BURN);
   }
   if (isSpikes(s, h)) {
@@ -412,11 +786,44 @@ function enterTile(ctx: Ctx, u: Unit, h: Hex): boolean {
     s.traps = s.traps.filter((t) => t.id !== trap.id);
     emit(ctx, { type: 'TRAP_TRIGGERED', trapId: trap.id, at: h });
     log(ctx, `${u.name} springs a trap!`, 'hazard');
-    dealDamage(ctx, null, u, trap.damage, 'trap');
-    if (u.alive && trap.status) applyStatus(ctx, u, trap.status);
+    if (trap.radius) {
+      const hexes = hexesInRange(h, trap.radius).filter((x) => inBoard(s, x));
+      emit(ctx, { type: 'AOE', center: h, hexes, vfx: 'smash' });
+      for (const x of hexes) {
+        const other = unitAt(s, x);
+        if (!other || !other.alive || other.team === trap.team) continue;
+        dealDamage(ctx, null, other, trap.damage, 'trap');
+        if (other.alive && trap.status) applyStatus(ctx, other, trap.status);
+      }
+    } else {
+      dealDamage(ctx, null, u, trap.damage, 'trap');
+      if (u.alive && trap.status) applyStatus(ctx, u, trap.status);
+    }
     return true;
   }
-  return !u.alive;
+  if (!u.alive) return true;
+  if (u.team === 'hero' && isExitHex(s, h) && !isEscaped(s, u.id) && s.vault) {
+    s.vault.escapedIds.push(u.id);
+    emit(ctx, { type: 'ESCAPE', unitId: u.id, at: h });
+    log(ctx, `${u.name} reaches the exit and escapes the vault!`, 'victory');
+    return true;
+  }
+  return false;
+}
+
+function onFoePushed(ctx: Ctx, source: Unit, target: Unit): void {
+  if (!areFoes(source.team, target.team)) return;
+  source.pushesThisTurn = (source.pushesThisTurn ?? 0) + 1;
+  if (source.defId === 'guardian' && source.alive) shieldUnit(ctx, source, GUARDIAN_PUSH_SHIELD);
+  const pushDmg = damageOnPushBonus(source);
+  if (pushDmg > 0 && target.alive) dealDamage(ctx, source, target, pushDmg, 'bump', 'physical');
+  if (target.alive) {
+    for (const p of source.passives ?? []) {
+      if (p.kind === 'vulnerableOnPush' && target.alive) {
+        applyStatus(ctx, target, { status: 'vulnerable', duration: p.duration }, source.id);
+      }
+    }
+  }
 }
 
 function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: number, pull: boolean): void {
@@ -447,16 +854,22 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
       emit(ctx, { type: 'SKIP', unitId: target.id, reason: 'Into the abyss!' });
       log(ctx, `${target.name} is hurled over the edge into the chasm!`, 'hazard');
       killUnit(ctx, target);
+      onFoePushed(ctx, source, target);
       return;
     }
     checkTelegraphMoved(ctx, target);
-    if (enterTile(ctx, target, step)) return;
+    if (enterTile(ctx, target, step)) {
+      onFoePushed(ctx, source, target);
+      return;
+    }
   }
-  if (!blockedBy) return;
-  const occupant = unitAt(s, blockedBy);
-  if (pull && occupant?.id === source.id) return;
+  const occupant = blockedBy ? unitAt(s, blockedBy) : undefined;
+  const selfPullStop = pull && occupant?.id === source.id;
+  if (path.length > 0 || (!!blockedBy && !selfPullStop)) onFoePushed(ctx, source, target);
+  if (!blockedBy || selfPullStop) return;
+  const bumpDmg = BUMP_DAMAGE + bumpDamageBonus(source);
   emit(ctx, { type: 'BUMP', unitId: target.id, at: blockedBy });
-  dealDamage(ctx, null, target, BUMP_DAMAGE, 'bump');
+  dealDamage(ctx, null, target, bumpDmg, 'bump');
   // Rupture: slamming a bleeding unit tears its wounds open.
   const bleed = target.alive ? target.statuses.find((st) => st.id === 'bleed' && st.potency > 0) : undefined;
   if (bleed) {
@@ -464,16 +877,20 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
     log(ctx, `${comboName('rupture')}! ${target.name}'s wounds tear open.`, 'damage');
     dealDamage(ctx, null, target, bleed.potency, 'bump');
   }
-  if (occupant) dealDamage(ctx, null, occupant, BUMP_DAMAGE, 'bump');
+  if (occupant) dealDamage(ctx, null, occupant, bumpDmg, 'bump');
 }
 
 function tickStartOfTurn(ctx: Ctx, u: Unit): void {
-  // A shield from items (startShield) holds through the first round.
-  if (!(ctx.s.turn <= 1 && passiveTotal(u.passives, 'startShield') > 0)) u.shield = 0;
+  // A shield from items (startShield) or Guardian innate holds through the first round;
+  // Aegis of Eternity retains a share of Shield into subsequent turns.
+  if (!(ctx.s.turn <= 1 && (u.defId === 'guardian' || passiveTotal(u.passives, 'startShield') > 0))) {
+    const retainPct = Math.min(1, passiveTotal(u.passives, 'retainShieldPct'));
+    u.shield = retainPct > 0 ? Math.floor(u.shield * retainPct) : 0;
+  }
   for (const inst of [...u.statuses]) {
     if (!u.alive) return;
     const def = getStatus(inst.id);
-    if (def.damagePerTurn && inst.potency > 0) dealDamage(ctx, null, u, inst.potency, 'dot');
+    if (def.damagePerTurn && inst.potency > 0) dealDamage(ctx, null, u, inst.potency, 'dot', sourceDamageType('dot', inst.id));
     if (def.healPerTurn && inst.potency > 0) healUnit(ctx, u, inst.potency);
   }
 }
@@ -488,7 +905,64 @@ function decrementStatuses(u: Unit): void {
   u.statuses = u.statuses.map((st) => ({ ...st, duration: st.duration - 1 })).filter((st) => st.duration > 0);
 }
 
-// ------------------------------------------------------------------ ability resolution
+function applyVaultFeature(ctx: Ctx, caster: Unit, def: AbilityDef, feat: VaultFeature): void {
+  const s = ctx.s;
+  if (!s.vault || feat.state !== 'active') return;
+  if (!abilityInteractsFeature(def, feat.kind)) return;
+  const info = VAULT_FEATURE_INFO[feat.kind];
+
+  if (abilityMatchesFeature(caster, def, feat.kind)) {
+    feat.state = 'claimed';
+    emit(ctx, { type: 'VAULT_FEATURE', featureId: feat.id, pos: feat.pos, outcome: 'claimed', unitId: caster.id, item: feat.item });
+    log(ctx, `${caster.name} opens the ${info.name} cleanly.`, 'victory');
+    raiseVaultChest(ctx, feat, false);
+    return;
+  }
+
+  // Attack fallback: forces it open at the cost of recoil damage + a curse for the next fight.
+  feat.state = 'smashed';
+  emit(ctx, { type: 'VAULT_FEATURE', featureId: feat.id, pos: feat.pos, outcome: 'smashed', unitId: caster.id, item: feat.item });
+  log(ctx, `${caster.name} smashes open the ${info.name}, suffering a curse!`, 'hazard');
+  s.vault.curses[caster.id] = [...(s.vault.curses[caster.id] ?? []), ...VAULT_CURSE];
+  dealDamage(ctx, null, caster, VAULT_SMASH_DAMAGE, 'hazard', 'magical');
+  raiseVaultChest(ctx, feat, true);
+}
+
+/** A solved trigger leaves a chest behind; a hero must walk onto it to take the item. */
+function raiseVaultChest(ctx: Ctx, feat: VaultFeature, smashed: boolean): void {
+  const s = ctx.s;
+  const v = s.vault;
+  if (!v) return;
+  const pos = chestSpotFor(s, feat);
+  if (!pos) {
+    log(ctx, `The ${getItem(feat.item.defId).name} tumbles into the dark — nowhere for a chest to land.`, 'hazard');
+    return;
+  }
+  const chest = { id: `chest-${feat.id}`, featureId: feat.id, pos, item: feat.item, smashed };
+  v.chests.push(chest);
+  emit(ctx, { type: 'VAULT_CHEST', chest });
+  log(ctx, `A treasure chest appears! Walk a hero onto it to take the ${getItem(feat.item.defId).name}.`, 'victory');
+}
+
+/** A hero stepping onto a chest or gold pile picks it up. */
+function pickUpVaultLoot(ctx: Ctx, u: Unit, h: Hex): void {
+  const v = ctx.s.vault;
+  if (!v || u.team !== 'hero' || !u.alive) return;
+  const chest = v.chests.find((c) => hexEquals(c.pos, h));
+  if (chest) {
+    v.chests = v.chests.filter((c) => c.id !== chest.id);
+    v.collected.push({ heroId: u.id, item: chest.item, smashed: chest.smashed });
+    emit(ctx, { type: 'VAULT_PICKUP', lootId: chest.id, pos: h, unitId: u.id, item: chest.item });
+    log(ctx, `${u.name} loots ${getItem(chest.item.defId).name} from the chest.`, 'victory');
+  }
+  const coin = v.coins.find((c) => hexEquals(c.pos, h));
+  if (coin) {
+    v.coins = v.coins.filter((c) => c.id !== coin.id);
+    v.gold += coin.gold;
+    emit(ctx, { type: 'VAULT_PICKUP', lootId: coin.id, pos: h, unitId: u.id, gold: coin.gold });
+    log(ctx, `${u.name} scoops up ${coin.gold} gold.`, 'victory');
+  }
+}
 
 function placeSummons(ctx: Ctx, summoner: Unit, enemyId: string, at: Hex, count: number): void {
   const s = ctx.s;
@@ -509,23 +983,95 @@ function placeSummons(ctx: Ctx, summoner: Unit, enemyId: string, at: Hex, count:
   }
 }
 
-function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number, effect: Effect, u: Unit, center: Hex): void {
+/** `manaSpent` / `maliceSpent` / `zealSpent`: resource spent on the cast (Cataclysm / Eclipse / Smite / Dawn's Judgement grow with it). */
+function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number, effect: Effect, u: Unit, center: Hex, manaSpent = 0, maliceSpent = 0, zealSpent = 0): void {
   switch (effect.type) {
     case 'damage': {
-      const dealt = dealDamage(ctx, caster, u, damageBase(ctx.s, effect, level, caster, u, def), 'attack');
       const foe = u.team !== caster.team;
-      const steal = (effect.lifesteal ?? 0) + (foe ? passiveTotal(caster.passives, 'lifesteal') : 0);
-      if (steal > 0 && dealt > 0 && caster.alive) healUnit(ctx, caster, Math.round(dealt * steal));
+      const type = abilityDamageType(def, caster);
+      // Checked before the blow lands, in case it kills or changes the target.
+      const manaGain = effect.manaOnHit && foe && (!effect.manaOnHit.ifStatus || hasStatus(u, effect.manaOnHit.ifStatus)) ? effect.manaOnHit.amount : 0;
+      const maliceGain = effect.maliceOnHit && foe && (!effect.maliceOnHit.ifStatus || hasStatus(u, effect.maliceOnHit.ifStatus)) ? effect.maliceOnHit.amount : 0;
+      const zealGain = effect.zealOnHit && foe && (!effect.zealOnHit.ifStatus || hasStatus(u, effect.zealOnHit.ifStatus)) ? effect.zealOnHit.amount : 0;
+      const smiteBonus = def.id === 'c_smite' ? passiveTotal(caster.passives, 'smiteZealBonus') : 0;
+      const maliceSpendBonus = maliceSpent > 0 ? passiveTotal(caster.passives, 'maliceSpendDamageBonus') * maliceSpent : 0;
+      const base =
+        damageBase(ctx.s, effect, level, caster, u, def) +
+        (effect.perManaSpent ?? 0) * manaSpent +
+        (effect.perMaliceSpent ?? 0) * maliceSpent +
+        maliceSpendBonus +
+        ((effect.perZealSpent ?? 0) + smiteBonus) * zealSpent;
+      const crit = foe ? critChance(caster, u, def, effect) : 0;
+      const dealt = dealDamage(ctx, caster, u, base, 'attack', type, isAreaAttack(def), crit, def.elements, isMelee(def));
+      // A killing blow can hand action points back.
+      if (effect.refundApOnKill && foe && !u.alive && caster.alive) {
+        caster.ap += effect.refundApOnKill;
+        emit(ctx, { type: 'RESOURCE', unitId: caster.id, mp: 0, ap: effect.refundApOnKill });
+      }
+      const magical = type !== 'physical';
+      const steal = foe ? (effect.lifesteal ?? 0) + passiveTotal(caster.passives, 'lifesteal') + (magical ? passiveTotal(caster.passives, 'magicLifesteal') : 0) : 0;
+      if (steal > 0 && dealt > 0 && caster.alive) {
+        const heal = Math.round(dealt * steal);
+        // Hungering Dark / Bloodshield: healing past max HP becomes Shield.
+        const overflow = heal - healUnit(ctx, caster, heal);
+        if (overflow > 0) {
+          if (hasAttr(caster, 'bloodshield')) shieldUnit(ctx, caster, overflow);
+          else hungerShield(ctx, caster, overflow);
+        }
+      }
+      if (foe && magical && dealt > 0 && caster.alive) {
+        const hunger = hungeringDark(caster);
+        if (hunger) hungerShield(ctx, caster, hunger.shieldPerHit);
+      }
+      if (manaGain > 0) gainMana(ctx, caster, manaGain);
+      if (maliceGain > 0) gainMalice(ctx, caster, maliceGain);
+      if (zealGain > 0) gainZeal(ctx, caster, zealGain);
+      // Rogue innate: attacks grant +1 Malice per foe hit (+2 on a backstab).
+      if (foe && dealt > 0 && caster.alive && (caster.maxMalice ?? 0) > 0) {
+        gainMalice(ctx, caster, isBackstab(caster, u) ? ROGUE_BACKSTAB_MALICE : ROGUE_HIT_MALICE);
+      }
       // Item passive: spells set foes alight.
       const burn = def.scaling === 'intellect' && foe ? passiveTotal(caster.passives, 'spellBurn') : 0;
       if (burn > 0 && dealt > 0 && u.alive) applyStatus(ctx, u, { status: 'burn', duration: 2, potency: burn }, caster.id);
+      // Splintering Tips: area attacks apply Bleed to every foe hit.
+      if (foe && dealt > 0 && u.alive && isAreaAttack(def)) {
+        for (const a of caster.abilities) {
+          const p = getAbility(a.id).passive;
+          if (p?.kind === 'areaBleed') {
+            applyStatus(ctx, u, { status: 'bleed', duration: p.duration, potency: levelScaled(p.potency, p.potencyPerLevel, a.level) }, caster.id);
+          }
+        }
+      }
+      // Shrapnel: foes killed by area attacks burst and bleed nearby enemies.
+      if (foe && !u.alive && caster.alive && isAreaAttack(def)) {
+        for (const a of caster.abilities) {
+          const p = getAbility(a.id).passive;
+          if (p?.kind !== 'shrapnelOnKill') continue;
+          const burstDmg = levelScaled(p.damage, p.damagePerLevel, a.level);
+          const hexes = hexesInRange(u.pos, p.radius).filter((x) => inBoard(ctx.s, x) && !hexEquals(x, u.pos));
+          emit(ctx, { type: 'AOE', center: u.pos, hexes, vfx: 'slash' });
+          for (const x of hexes) {
+            const other = unitAt(ctx.s, x);
+            if (!other || !other.alive || !areFoes(caster.team, other.team)) continue;
+            dealDamage(ctx, caster, other, burstDmg, 'explosion');
+            if (other.alive) applyStatus(ctx, other, { status: 'bleed', duration: p.bleedDuration, potency: p.bleed }, caster.id);
+          }
+        }
+      }
       break;
     }
     case 'heal':
-      healUnit(ctx, u, scaledAmount(effect.amount, effect.perLevel, level));
+      healUnit(
+        ctx,
+        u,
+        scaledAmount(effect.amount, effect.perLevel, level) +
+          (effect.perZealSpent ?? 0) * zealSpent +
+          healShieldBonus(caster) +
+          passiveTotal(caster.passives, 'healBonus'),
+      );
       break;
     case 'shield':
-      shieldUnit(ctx, u, scaledAmount(effect.amount, effect.perLevel, level));
+      shieldUnit(ctx, u, scaledAmount(effect.amount, effect.perLevel, level) + healShieldBonus(caster));
       break;
     case 'push': {
       let origin = caster.pos;
@@ -533,11 +1079,13 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
         if (!hexEquals(u.pos, center)) origin = center;
         else if (effect.pull) return;
       }
-      const extra = isMelee(def) && !effect.pull ? passiveTotal(caster.passives, 'meleePush') : 0;
-      pushUnit(ctx, caster, u, origin, effect.distance + extra, !!effect.pull);
+      const itemPush = (isMelee(def) && !effect.pull ? passiveTotal(caster.passives, 'meleePush') : 0) + passiveTotal(caster.passives, 'pushDistanceBonus');
+      const stancePush = !effect.pull && caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+      pushUnit(ctx, caster, u, origin, effect.distance + itemPush + stancePush, !!effect.pull);
       break;
     }
     case 'status': {
+      if (effect.skipOnReaction && caster.reacting) break;
       const potency = effect.potency !== undefined ? scaledAmount(effect.potency, effect.perLevel, level) : 0;
       applyStatus(ctx, u, { status: effect.status, duration: effect.duration, potency }, caster.id);
       break;
@@ -549,7 +1097,11 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
     case 'resource':
       u.mp += effect.mp ?? 0;
       u.ap += effect.ap ?? 0;
-      emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: effect.mp ?? 0, ap: effect.ap ?? 0 });
+      if (effect.mp || effect.ap) emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: effect.mp ?? 0, ap: effect.ap ?? 0 });
+      if (effect.mana) gainMana(ctx, u, effect.mana);
+      if (effect.malice) gainMalice(ctx, u, effect.malice);
+      if (effect.prep) gainPrep(ctx, u, effect.prep);
+      if (effect.zeal) gainZeal(ctx, u, effect.zeal);
       break;
     default:
       break;
@@ -561,15 +1113,44 @@ function isMelee(def: AbilityDef): boolean {
   return def.target !== 'self' && def.range.max <= 1 && isAttack(def);
 }
 
-/** Roll whether an attack connects with `target`: projectiles can miss, then dodge, then block. */
+/**
+ * Roll whether an attack connects with `target`: projectiles can miss, then dodge (an Elusive target always
+ * dodges, using up a stack), then block. Area attacks always connect.
+ */
 function rollHit(ctx: Ctx, caster: Unit, def: AbilityDef, target: Unit): boolean {
-  if (ctx.assumeHit) return true;
-  const h = hitChance(def, caster.pos, target);
+  if (!ctx.assumeHit && isAttack(def) && areFoes(caster.team, target.team)) {
+    if ((caster.maxMalice ?? 0) > 0) caster.maliceEngaged = true;
+    if ((target.maxMalice ?? 0) > 0) target.maliceEngaged = true;
+  }
+  if (ctx.assumeHit || isAreaAttack(def)) return true;
+  const h = hitChance(def, caster.pos, target, caster, ctx.s);
   const s = ctx.s;
+  if (areFoes(caster.team, target.team)) useVeil(target);
+  const elusive = elusiveStacks(target) > 0;
   const reason: AvoidReason | null =
     random(s) >= h.accuracy ? 'miss' : random(s) < h.dodge ? 'dodge' : random(s) < h.block ? 'block' : null;
   if (!reason) return true;
+  if (reason === 'dodge' && elusive) useElusive(target);
   emit(ctx, { type: 'AVOID', unitId: target.id, attackerId: caster.id, reason });
+  // Brittle Aftermath: dodging or blocking its swing leaves it Vulnerable.
+  if ((reason === 'dodge' || reason === 'block') && caster.alive && hasAttr(caster, 'brittle_aftermath')) {
+    applyStatus(ctx, caster, { status: 'vulnerable', duration: 2 });
+    log(ctx, `${caster.name} overextends and becomes Vulnerable!`, 'info');
+  }
+  // Shadow Siphon / Duskmantle Cowl: a foe's whiff or a dodge feeds the target mana or Malice.
+  if (reason !== 'block' && areFoes(caster.team, target.team)) {
+    const siphon = onMissedGains(target);
+    gainMana(ctx, target, siphon.mana);
+    gainMalice(ctx, target, siphon.malice + passiveTotal(target.passives, 'maliceWhenMissed'));
+    shieldUnit(ctx, target, siphon.shield);
+  }
+  if (reason === 'block' && areFoes(caster.team, target.team)) {
+    const blockZeal = passiveTotal(target.passives, 'zealOnBlock');
+    if (blockZeal > 0) gainZeal(ctx, target, blockZeal);
+  }
+  // Mirror-Edge Cloak: every miss winds the wearer up for their next turn.
+  const bonus = passiveTotal(target.passives, 'mpWhenMissed');
+  if (bonus > 0) target.bonusMp = (target.bonusMp ?? 0) + bonus;
   const text =
     reason === 'miss'
       ? `${caster.name}'s ${def.name} misses ${target.name}.`
@@ -584,14 +1165,36 @@ function rollHit(ctx: Ctx, caster: Unit, def: AbilityDef, target: Unit): boolean
  * `free`: a reaction attack or a landing wind-up, which costs no AP, mana or cooldown.
  * `forced`: the hexes a wind-up marked (instead of working them out now).
  */
-function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free = false, forced?: Hex[]): void {
+function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free = false, forced?: Hex[], zealBoost = 0): void {
   const s = ctx.s;
   const entry = abilityAt(caster, index);
   if (!entry) return;
   const { inst, def } = entry;
+  const spendsAllAp = !!def.spendsAllAp && !hasNoSpellFocus(caster);
+  let manaSpent = 0;
+  let maliceSpent = 0;
+  let zealSpent = 0;
   if (!free) {
-    caster.ap -= def.apCost;
-    if (caster.team === 'hero') caster.mana -= def.manaCost;
+    caster.ap = spendsAllAp ? 0 : caster.ap - def.apCost;
+    if (caster.team === 'hero') {
+      manaSpent = def.spendsAllMana ? caster.mana : def.manaCost;
+      caster.mana -= manaSpent;
+      const mCost = def.maliceCost ?? 0;
+      if (def.spendsAllMalice || mCost > 0) {
+        maliceSpent = def.spendsAllMalice ? (caster.malice ?? 0) : mCost;
+        caster.malice = Math.max(0, (caster.malice ?? 0) - maliceSpent);
+      }
+      const pCost = def.prepCost ?? 0;
+      if (pCost > 0 && caster.prep !== undefined) {
+        caster.prep = Math.max(0, caster.prep - pCost);
+      }
+      const zCost = def.zealCost ?? 0;
+      const zBoost = def.variableZeal ? Math.max(0, Math.floor(zealBoost)) : 0;
+      if (def.spendsAllZeal || zCost > 0 || zBoost > 0) {
+        zealSpent = def.spendsAllZeal ? (caster.zeal ?? 0) : zCost + zBoost;
+        caster.zeal = Math.max(0, (caster.zeal ?? 0) - zealSpent);
+      }
+    }
     inst.cooldown = def.cooldown;
     caster.canTurn = false;
   }
@@ -655,6 +1258,7 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
   // Each unit rolls once per attack; a miss, dodge or block shrugs off every harmful part of it.
   const attack = isAttack(def);
   const hits = new Map<string, boolean>();
+  const zealHelpedAllies = new Set<string>();
   const connects = (effect: Effect, u: Unit): boolean => {
     if (!attack || u.id === caster.id || !isHarmful(effect)) return true;
     let hit = hits.get(u.id);
@@ -668,6 +1272,9 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
   for (const effect of def.effects) {
     if (!caster.alive) break;
     switch (effect.type) {
+      case 'stance':
+        enterStance(ctx, caster, effect.stance);
+        break;
       case 'teleport': {
         const from = caster.pos;
         caster.pos = target;
@@ -705,6 +1312,7 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
           team: caster.team,
           damage: scaledAmount(effect.damage, effect.perLevel, inst.level),
           status: effect.status,
+          ...(effect.radius ? { radius: effect.radius } : {}),
         };
         s.traps.push(trap);
         emit(ctx, { type: 'TRAP_PLACED', trap });
@@ -717,28 +1325,117 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
       default: {
         present();
         const inArea = unitIds.map((id) => getUnit(s, id)).filter((u): u is Unit => !!u && u.alive);
+        const helpfulEffect =
+          effect.type === 'heal' ||
+          effect.type === 'shield' ||
+          effect.type === 'cleanse' ||
+          (effect.type === 'status' && !getStatus(effect.status).harmful);
         for (const u of recipients(effect, caster, inArea, def)) {
-          if (connects(effect, u)) applyUnitEffect(ctx, caster, def, inst.level, effect, u, center);
+          if (connects(effect, u)) {
+            applyUnitEffect(ctx, caster, def, inst.level, effect, u, center, manaSpent, maliceSpent, zealSpent);
+            if (!free && (caster.maxZeal ?? 0) > 0 && helpfulEffect && u.id !== caster.id && u.team === caster.team) {
+              zealHelpedAllies.add(u.id);
+            }
+          }
         }
       }
     }
   }
   present();
   // Item passive: melee blows that don't already push knock the target back.
-  const shove = isMelee(def) && !def.effects.some((e) => e.type === 'push') ? passiveTotal(caster.passives, 'meleePush') : 0;
+  const shove =
+    isMelee(def) && !def.effects.some((e) => e.type === 'push')
+      ? passiveTotal(caster.passives, 'meleePush') + passiveTotal(caster.passives, 'pushDistanceBonus')
+      : 0;
   if (shove > 0 && caster.alive) {
+    const stancePush = caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
     for (const [id, hit] of hits) {
       const u = getUnit(s, id);
-      if (hit && u && u.alive && u.team !== caster.team) pushUnit(ctx, caster, u, caster.pos, shove, false);
+      if (hit && u && u.alive && u.team !== caster.team) pushUnit(ctx, caster, u, caster.pos, shove + stancePush, false);
     }
   }
   // Fire sets off any oil barrel it touches.
   if (isFireAbility(def)) for (const h of affected) if (isBarrel(s, h)) igniteBarrel(ctx, h);
+  // Collapsing vault: a hero's ability interacts with any active feature inside the affected hexes.
+  if (s.vault && caster.team === 'hero') {
+    for (const h of affected) {
+      const feat = activeFeatureAt(s, h);
+      if (feat) applyVaultFeature(ctx, caster, def, feat);
+    }
+  }
+  // Crown of Echoes / Cataclysm Rod: hitting multiple foes with an area attack restores mana.
+  if (caster.alive && isAreaAttack(def) && isAttack(def)) {
+    let foeHits = 0;
+    for (const [id, hit] of hits) {
+      const u = getUnit(s, id);
+      if (hit && u && areFoes(caster.team, u.team)) foeHits++;
+    }
+    for (const p of caster.passives ?? []) {
+      if (p.kind === 'manaOnMultiHit' && foeHits >= p.minHits) gainEnergy(ctx, caster, p.amount);
+      if (p.kind === 'maliceOnMultiHit' && foeHits >= p.minHits) gainMalice(ctx, caster, p.amount);
+      if (p.kind === 'zealOnMultiHit' && foeHits >= p.minHits) gainZeal(ctx, caster, p.amount);
+    }
+    for (const a of caster.abilities) {
+      const p = getAbility(a.id).passive;
+      if (p?.kind === 'areaPrep' && foeHits >= p.minHits) gainPrep(ctx, caster, p.amount);
+    }
+  }
+  // Cleric innate: helping an ally with a non-Zeal ability generates +1 Zeal per ally helped.
+  const spendsZeal = (def.zealCost ?? 0) > 0 || !!def.spendsAllZeal || zealSpent > 0;
+  if (!free && !spendsZeal && zealHelpedAllies.size > 0 && caster.alive) {
+    gainZeal(ctx, caster, zealHelpedAllies.size);
+  }
+  // Eternal Grace & Sunfire Chalice / Thurible of Grace: spending Zeal heals allies and/or shields caster.
+  if (!free && zealSpent > 0 && caster.alive) {
+    const spendHeal = zealSpendHealStats(caster);
+    if (spendHeal) {
+      const healAmt = spendHeal.amount * zealSpent;
+      for (const ally of livingUnits(s, caster.team)) {
+        if (hexDistance(caster.pos, ally.pos) <= spendHeal.radius) {
+          healUnit(ctx, ally, healAmt);
+        }
+      }
+    }
+    const spendShield = passiveTotal(caster.passives, 'shieldOnZealSpend');
+    if (spendShield > 0 && caster.alive) shieldUnit(ctx, caster, spendShield * zealSpent);
+  }
+  // Grim Talisman / Cloak of Endless Dusk: spending Malice grants Shield.
+  if (!free && maliceSpent > 0 && caster.alive) {
+    const spendShield = passiveTotal(caster.passives, 'shieldOnMaliceSpend');
+    if (spendShield > 0) shieldUnit(ctx, caster, spendShield * maliceSpent);
+  }
+  // Censer of Night / Censer of Vows: a 0 AP cast restores mana/malice/zeal, once per turn.
+  const censer = !free && def.apCost === 0 && !spendsAllAp ? passiveTotal(caster.passives, 'manaOnFreeCast') : 0;
+  const maliceCenser = !free && def.apCost === 0 && !spendsAllAp ? passiveTotal(caster.passives, 'maliceOnFreeCast') : 0;
+  const vowCenser = !free && def.apCost === 0 && !spendsAllAp ? passiveTotal(caster.passives, 'zealOnFreeCast') : 0;
+  if (!caster.freeCastManaUsed && (censer > 0 || maliceCenser > 0 || vowCenser > 0)) {
+    const gained =
+      (censer > 0 ? gainEnergy(ctx, caster, censer) : 0) +
+      (maliceCenser > 0 ? gainMalice(ctx, caster, maliceCenser) : 0) +
+      (vowCenser > 0 ? gainZeal(ctx, caster, vowCenser) : 0);
+    if (gained > 0) caster.freeCastManaUsed = true;
+  }
+  // Focused: consumed after resolving an attack.
+  if (attack && caster.alive) caster.statuses = caster.statuses.filter((st) => !getStatus(st.id).critBonus);
 }
 
 function checkEnd(ctx: Ctx): boolean {
   const s = ctx.s;
   if (s.phase === 'VICTORY' || s.phase === 'DEFEAT') return true;
+  if (s.vault) {
+    if (livingUnits(s, 'hero').length === 0) {
+      const escaped = s.vault.escapedIds.length;
+      s.phase = escaped > 0 ? 'VICTORY' : 'DEFEAT';
+      emit(ctx, { type: 'PHASE', phase: s.phase, turn: s.turn });
+      log(
+        ctx,
+        escaped > 0 ? 'The vault collapses behind you!' : 'No one escaped the collapsing vault.',
+        escaped > 0 ? 'victory' : 'defeat',
+      );
+      return true;
+    }
+    return false;
+  }
   if (livingUnits(s, 'enemy').length === 0 && !s.dev) {
     s.phase = 'VICTORY';
     emit(ctx, { type: 'PHASE', phase: 'VICTORY', turn: s.turn });
@@ -757,7 +1454,7 @@ function checkEnd(ctx: Ctx): boolean {
 // ------------------------------------------------------------------ outcomes & intents
 
 function blankOutcome(): Outcome {
-  return { damage: 0, absorbed: 0, heal: 0, shield: 0, statuses: [], pushPath: [], bumped: false, killed: false, backstab: false };
+  return { damage: 0, absorbed: 0, heal: 0, shield: 0, statuses: [], pushPath: [], bumped: false, killed: false, backstab: false, crit: false };
 }
 
 export function summarizeOutcomes(events: CombatEvent[]): Record<string, Outcome> {
@@ -769,6 +1466,8 @@ export function summarizeOutcomes(events: CombatEvent[]): Record<string, Outcome
         get(e.unitId).damage += e.amount;
         get(e.unitId).absorbed += e.absorbed;
         if (e.backstab) get(e.unitId).backstab = true;
+        if (e.crit) get(e.unitId).crit = true;
+        if (e.immune) get(e.unitId).immune = true;
         break;
       case 'HEAL':
         get(e.unitId).heal += e.amount;
@@ -816,16 +1515,48 @@ function skipReason(u: Unit): string {
 }
 
 function startUnitTurn(ctx: Ctx, u: Unit): void {
+  // Shade illumination: physical resistance returns at the start of the caster's next turn.
+  for (const other of ctx.s.units) {
+    if (other.immuneSuppressedBy === u.id) other.immuneSuppressedBy = undefined;
+  }
   // Guarding lasts until the unit's next turn.
   u.statuses = u.statuses.filter((st) => st.id !== 'guard');
   tickStartOfTurn(ctx, u);
   if (!u.alive) return;
   for (const a of u.abilities) a.cooldown = Math.max(0, a.cooldown - 1);
   const flags = statusFlags(u);
-  u.mp = flags.preventsMove ? 0 : u.maxMp + flags.mpBonus;
+  u.mp = flags.preventsMove ? 0 : Math.max(0, u.maxMp + flags.mpBonus - flags.mpPenalty);
   u.ap = flags.preventsAction && flags.preventsMove ? 0 : u.maxAp;
+  u.prep = u.maxPrep ?? 0;
+  if (u.defId === 'archer') {
+    u.steady = true;
+    u.steadyMoveUsed = false;
+  }
+  u.pushesThisTurn = 0;
+  u.manaToApUsed = false;
+  u.slipAwayUsed = false;
+  if ((u.maxMalice ?? 0) > 0) {
+    if (u.maliceTurnStarted && !u.maliceEngaged && (u.malice ?? 0) > 0) {
+      u.malice = (u.malice ?? 0) - 1;
+      emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, malice: -1 });
+      log(ctx, `${u.name}'s Malice fades (-1).`, 'info');
+    }
+    u.maliceTurnStarted = true;
+    u.maliceEngaged = false;
+  }
   u.mana = Math.min(u.maxMana, u.mana + 1);
   u.canTurn = false;
+  u.backstabManaUsed = false;
+  u.freeCastManaUsed = false;
+  u.critApUsed = false;
+  u.critManaUsed = false;
+  if (u.bonusMp) {
+    if (!flags.preventsMove) {
+      u.mp += u.bonusMp;
+      emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: u.bonusMp, ap: 0 });
+    }
+    u.bonusMp = 0;
+  }
 }
 
 function endUnitTurn(u: Unit): void {
@@ -911,7 +1642,14 @@ function triggerReactions(ctx: Ctx, mover: Unit, reacted: Set<string>): void {
     if (guard.potency <= 0) g.statuses = g.statuses.filter((st) => st !== guard);
     emit(ctx, { type: 'REACTION', unitId: g.id, targetId: mover.id });
     log(ctx, `${g.name} reacts to ${mover.name}'s movement!`, 'hero');
-    resolveAbility(ctx, g, index, mover.pos, true);
+    const aura = wardenAuraStats(g);
+    if (aura.healOnGuard > 0) healUnit(ctx, g, aura.healOnGuard);
+    g.reacting = true;
+    try {
+      resolveAbility(ctx, g, index, mover.pos, true);
+    } finally {
+      g.reacting = false;
+    }
     if (livingUnits(s, 'enemy').length === 0 || livingUnits(s, 'hero').length === 0) checkEnd(ctx);
   }
 }
@@ -925,7 +1663,7 @@ function extendGroup(ctx: Ctx): void {
   const s = ctx.s;
   for (let j = s.groupEnd + 1; j < s.order.length; j++) {
     const v = getUnit(s, s.order[j]);
-    if (!v || !v.alive) continue;
+    if (!v || !v.alive || isEscaped(s, v.id)) continue;
     if (v.team !== 'hero') return;
     s.groupEnd = j;
     startUnitTurn(ctx, v);
@@ -937,6 +1675,46 @@ function extendGroup(ctx: Ctx): void {
     }
     s.group.push(v.id);
   }
+}
+
+function resolveVaultRoundEnd(ctx: Ctx): void {
+  const s = ctx.s;
+  const v = s.vault;
+  if (!v) return;
+  for (const h of v.collapseNext) {
+    const tile = tileAt(s, h);
+    if (tile && tile.terrain !== 'pit') {
+      tile.terrain = 'pit';
+      emit(ctx, { type: 'TERRAIN', at: h, terrain: 'pit' });
+    }
+    const feat = activeFeatureAt(s, h);
+    if (feat) {
+      feat.state = 'collapsed';
+      emit(ctx, { type: 'VAULT_FEATURE', featureId: feat.id, pos: feat.pos, outcome: 'collapsed' });
+      log(ctx, `${VAULT_FEATURE_INFO[feat.kind].name} is swallowed by the collapse!`, 'hazard');
+    }
+    for (const loot of [...v.chests.filter((c) => hexEquals(c.pos, h)), ...v.coins.filter((c) => hexEquals(c.pos, h))]) {
+      emit(ctx, { type: 'VAULT_PICKUP', lootId: loot.id, pos: h, lost: true });
+      log(ctx, 'item' in loot ? `A chest holding ${getItem(loot.item.defId).name} falls into the abyss!` : `${loot.gold} gold slides into the abyss.`, 'hazard');
+    }
+    v.chests = v.chests.filter((c) => !hexEquals(c.pos, h));
+    v.coins = v.coins.filter((c) => !hexEquals(c.pos, h));
+    const occupant = unitAt(s, h);
+    if (occupant) {
+      emit(ctx, { type: 'SKIP', unitId: occupant.id, reason: 'Into the abyss!' });
+      log(ctx, `${occupant.name} falls as the floor gives way!`, 'death');
+      killUnit(ctx, occupant);
+    }
+  }
+  if (s.turn >= v.maxRounds) {
+    for (const u of [...livingUnits(s, 'hero')]) {
+      emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Trapped!' });
+      log(ctx, `${u.name} failed to reach the exit before the vault collapsed!`, 'death');
+      killUnit(ctx, u);
+    }
+    return;
+  }
+  v.collapseNext = collapseHexesForRound(s.tiles, s.radius, v.exitHexes, s.turn + 1, v.maxRounds);
 }
 
 /**
@@ -951,9 +1729,16 @@ function advanceTurn(ctx: Ctx): void {
     if (checkEnd(ctx)) return;
     s.activeIndex += 1;
     if (s.activeIndex >= s.order.length) {
+      if (s.vault) {
+        resolveVaultRoundEnd(ctx);
+        if (checkEnd(ctx)) return;
+      }
       s.activeIndex = 0;
       s.turn += 1;
       emit(ctx, { type: 'ROUND', round: s.turn });
+      if (s.vault && s.turn === s.vault.maxRounds) {
+        log(ctx, 'Final round! Reach the exit or be buried in the collapse!', 'hazard');
+      }
       const obj = s.objective;
       if (obj && obj.status === 'active' && s.turn > obj.deadline) {
         obj.status = 'failed';
@@ -986,9 +1771,31 @@ function finishHero(ctx: Ctx, heroId: string, guard = 0): void {
   const s = ctx.s;
   const hero = getUnit(s, heroId);
   if (hero) endUnitTurn(hero);
-  if (hero && guard > 0) {
-    hero.ap = 0;
-    applyStatus(ctx, hero, { status: 'guard', duration: 1, potency: guard });
+  if (hero && hero.alive && hero.defId === 'guardian' && !s.vault && hero.stance === 'bastion') {
+    shieldUnit(ctx, hero, BASTION_END_SHIELD);
+    const regen = bastionEndHeal(hero);
+    if (regen > 0) healUnit(ctx, hero, regen);
+  }
+  const sentinelGuard =
+    hero &&
+    hero.alive &&
+    hero.defId === 'guardian' &&
+    hero.stance === 'sentinel' &&
+    !s.vault &&
+    !statusFlags(hero).preventsAction &&
+    reactionAbilityIndex(hero) >= 0
+      ? SENTINEL_END_GUARD
+      : 0;
+  const baseGuard = guard + sentinelGuard;
+  const extraGuard =
+    hero && hero.alive && baseGuard > 0 && reactionAbilityIndex(hero) >= 0
+      ? passiveTotal(hero.passives, 'extraGuardReaction')
+      : 0;
+  const totalGuard = baseGuard + extraGuard;
+  if (hero && hero.alive && totalGuard > 0) {
+    if (guard > 0) hero.ap = 0;
+    applyStatus(ctx, hero, { status: 'guard', duration: 1, potency: totalGuard });
+    if (hero.defId === 'guardian' && guard > 0) shieldUnit(ctx, hero, GUARDIAN_GUARD_SHIELD);
     log(ctx, `${hero.name} stands guard.`, 'hero');
   }
   s.group = s.group.filter((id) => id !== heroId);
@@ -996,11 +1803,14 @@ function finishHero(ctx: Ctx, heroId: string, guard = 0): void {
   continueGroup(ctx);
 }
 
-/** Drop fallen heroes from the group, merge any newly adjacent heroes, and advance if nobody is left. */
+/** Drop fallen or escaped heroes from the group, merge any newly adjacent heroes, and advance if nobody is left. */
 function continueGroup(ctx: Ctx): void {
   const s = ctx.s;
   if (checkEnd(ctx)) return;
-  s.group = s.group.filter((id) => getUnit(s, id)?.alive);
+  s.group = s.group.filter((id) => {
+    const u = getUnit(s, id);
+    return u?.alive && !isEscaped(s, id);
+  });
   extendGroup(ctx);
   if (checkEnd(ctx)) return;
   if (s.group.length > 0) {
@@ -1011,18 +1821,18 @@ function continueGroup(ctx: Ctx): void {
   advanceTurn(ctx);
 }
 
-/** After a hero acts: end the battle, merge groups if a separating enemy died, or move on if the hero fell. */
+/** After a hero acts: end the battle, merge groups if a separating enemy died, or move on if the hero fell or escaped. */
 function afterHeroAction(ctx: Ctx, heroId: string): void {
   const s = ctx.s;
   if (checkEnd(ctx)) return;
   const hero = getUnit(s, heroId);
-  if (!hero || !hero.alive) {
+  if (!hero || !hero.alive || isEscaped(s, heroId)) {
     s.group = s.group.filter((id) => id !== heroId);
     s.undo = [];
     continueGroup(ctx);
     return;
   }
-  s.group = s.group.filter((id) => getUnit(s, id)?.alive);
+  s.group = s.group.filter((id) => getUnit(s, id)?.alive && !isEscaped(s, id));
   extendGroup(ctx);
 }
 
@@ -1057,6 +1867,7 @@ export function createCombat(party: HeroRunState[], room: number, seed: number, 
     groupEnd: -1,
     undo: [],
     rng: rng.rng,
+    seed,
     nextId: 1,
     scaling: spec.scaling,
     theme: spec.theme,
@@ -1081,6 +1892,60 @@ export function createCombat(party: HeroRunState[], room: number, seed: number, 
   // Everyone starts facing the middle of the board.
   for (const u of s.units) u.facing = facingToward(u.pos, ORIGIN, u.team === 'hero' ? 1 : 4);
   s.order = initiativeOrder(s.units);
+  return s;
+}
+
+/** Collapsing vault: starts immediately in COMBAT phase with no deployment step, guards already in place. */
+export function createVaultCombat(party: HeroRunState[], room: number, seed: number): CombatState {
+  const rng = { rng: seed };
+  const heroes = party.filter((h) => h.alive);
+  const layout = generateVaultLayout(rng, heroes.length, room, party.map((h) => h.classId));
+  const s: CombatState = {
+    room,
+    radius: layout.radius,
+    tiles: layout.tiles,
+    edges: layout.edges,
+    units: [],
+    traps: [],
+    phase: 'COMBAT',
+    turn: 1,
+    order: [],
+    activeIndex: -1,
+    group: [],
+    groupEnd: -1,
+    undo: [],
+    rng: rng.rng,
+    seed,
+    nextId: 1,
+    scaling: roomScaling(room),
+    vault: {
+      maxRounds: layout.maxRounds,
+      exitHexes: layout.exitHexes,
+      collapseNext: collapseHexesForRound(layout.tiles, layout.radius, layout.exitHexes, 1, layout.maxRounds),
+      entrantIds: heroes.map((h) => h.id),
+      escapedIds: [],
+      features: layout.features,
+      chests: [],
+      coins: layout.coins,
+      gold: 0,
+      collected: [],
+      curses: {},
+    },
+  };
+  heroes.forEach((h, i) => {
+    const u = makeHeroUnit(h, layout.heroSpawns[i], 0);
+    // Blood-pact / vault curses only apply in actual combats, not inside the vault itself.
+    u.statuses = [];
+    u.facing = facingToward(u.pos, ORIGIN, 4);
+    s.units.push(u);
+  });
+  for (const e of layout.enemies) {
+    const u = makeEnemyUnit(s, e.defId, e.pos);
+    u.facing = facingToward(u.pos, layout.heroSpawns[0] ?? ORIGIN, 1);
+    s.units.push(u);
+  }
+  s.order = initiativeOrder(s.units);
+  advanceTurn({ s, events: [] });
   return s;
 }
 
@@ -1117,11 +1982,11 @@ export interface MoveOptions {
   destinations: Set<string>;
 }
 
-/** A move costs 1 AP and reaches up to the unit's MP in hexes. */
+/** A move costs 1 AP (or 1 Prep with 0 AP for Archers) and reaches up to the unit's MP in hexes. */
 export function heroMoveOptions(state: CombatState, unitId: string): MoveOptions {
   const u = getUnit(state, unitId);
   const empty: MoveOptions = { reach: new Map(), destinations: new Set() };
-  if (!u || !u.alive || statusFlags(u).preventsMove || u.mp <= 0 || u.ap < MOVE_AP_COST) return empty;
+  if (!u || !u.alive || statusFlags(u).preventsMove || u.mp <= 0 || ((u.prep ?? 0) < 1 && u.ap < MOVE_AP_COST)) return empty;
   const reach = reachableHexes(
     u.pos,
     u.mp,
@@ -1153,7 +2018,18 @@ export function moveUnit(state: CombatState, unitId: string, dest: Hex): ActionR
   snapshot.undo = [];
   s.undo = [...state.undo, snapshot];
   const ctx: Ctx = { s, events: [] };
-  u.ap -= MOVE_AP_COST;
+  if ((u.prep ?? 0) > 0) {
+    u.prep = (u.prep ?? 0) - 1;
+  } else {
+    u.ap -= MOVE_AP_COST;
+  }
+  if (u.defId === 'archer') {
+    if (!u.steadyMoveUsed && passiveTotal(u.passives, 'steadyMove') > 0) {
+      u.steadyMoveUsed = true;
+    } else {
+      u.steady = false;
+    }
+  }
   u.canTurn = true;
   for (const step of pathFromReach(reach, key)) {
     const from = u.pos;
@@ -1202,18 +2078,18 @@ export function switchHero(state: CombatState, heroId: string): ActionResult {
   return { ok: true, state: s, events: [{ type: 'TURN', unitId: heroId }] };
 }
 
-export function useAbility(state: CombatState, unitId: string, index: number, target: Hex): ActionResult {
+export function useAbility(state: CombatState, unitId: string, index: number, target: Hex, zealBoost = 0): ActionResult {
   if (!isHeroTurn(state, unitId)) return fail(state, 'Not your turn');
   const s = cloneCombat(state);
   const u = getUnit(s, unitId);
   if (!u || u.team !== 'hero') return fail(state, 'Invalid unit');
-  const check = canCast(u, index);
+  const check = canCast(u, index, zealBoost);
   if (!check.ok) return fail(state, check.reason ?? 'Cannot cast');
   const entry = abilityAt(u, index);
   if (!entry || !isValidTarget(s, u, entry.def, target)) return fail(state, 'Invalid target');
   const ctx: Ctx = { s, events: [] };
   s.undo = [];
-  resolveAbility(ctx, u, index, target);
+  resolveAbility(ctx, u, index, target, false, undefined, zealBoost);
   // A missed attack (nothing touched, nothing placed, caster didn't move) can be taken back like a move.
   if (isWhiff(ctx.events)) {
     const snapshot = cloneCombat(state);
@@ -1264,6 +2140,108 @@ export function guardHero(state: CombatState): ActionResult {
   return { ok: true, state: s, events: ctx.events };
 }
 
+/** Why the active hero can't meditate right now, or null if they can. */
+export function meditateIssue(state: CombatState, unitId: string): string | null {
+  if (state.turn <= 1) return 'Cannot meditate on turn 1';
+  const u = getUnit(state, unitId);
+  if (!u || !isHeroTurn(state, unitId)) return 'Not your turn';
+  if (u.ap < MEDITATE_AP_COST) return `Requires ${MEDITATE_AP_COST} AP`;
+  if (statusFlags(u).preventsAction) return "Can't act";
+  if (u.maxMana <= 0) return 'Does not use Mana';
+  if (u.mana >= u.maxMana) return 'Mana is full';
+  return null;
+}
+
+/** End the controlled hero's turn by meditating: spend 2 AP for +1 mana (unavailable on turn 1). */
+export function meditateHero(state: CombatState): ActionResult {
+  const u = activeUnit(state);
+  if (!u || u.team !== 'hero') return fail(state, 'Not your turn');
+  const issue = meditateIssue(state, u.id);
+  if (issue) return fail(state, issue);
+  const s = cloneCombat(state);
+  const ctx: Ctx = { s, events: [] };
+  const hero = getUnit(s, u.id);
+  if (hero) {
+    hero.ap -= MEDITATE_AP_COST;
+    gainMana(ctx, hero, MEDITATE_MANA_GAIN);
+    log(ctx, `${hero.name} meditates (+${MEDITATE_MANA_GAIN} Mana).`, 'hero');
+  }
+  finishHero(ctx, u.id);
+  return { ok: true, state: s, events: ctx.events };
+}
+
+/** Why the active Mage can't convert Mana into +1 AP right now, or null if they can. */
+export function manaSurgeIssue(state: CombatState, unitId: string): string | null {
+  const u = getUnit(state, unitId);
+  if (!u || !isHeroTurn(state, unitId)) return 'Not your turn';
+  if (u.defId !== 'mage') return 'Mage only';
+  if (statusFlags(u).preventsAction) return "Can't act";
+  if (u.manaToApUsed) return 'Already used this turn';
+  if (u.mana < MAGE_MANA_TO_AP_COST) return `Needs ${MAGE_MANA_TO_AP_COST} Mana`;
+  return null;
+}
+
+/** Mage innate: spend 4 Mana to gain +1 AP, once per turn. */
+export function manaSurgeHero(state: CombatState): ActionResult {
+  const u = activeUnit(state);
+  if (!u || u.team !== 'hero') return fail(state, 'Not your turn');
+  const issue = manaSurgeIssue(state, u.id);
+  if (issue) return fail(state, issue);
+  const s = cloneCombat(state);
+  const ctx: Ctx = { s, events: [] };
+  const hero = getUnit(s, u.id);
+  if (hero) {
+    hero.mana -= MAGE_MANA_TO_AP_COST;
+    hero.ap += 1;
+    hero.manaToApUsed = true;
+    emit(ctx, { type: 'RESOURCE', unitId: hero.id, mp: 0, ap: 1, mana: -MAGE_MANA_TO_AP_COST });
+    log(ctx, `${hero.name} channels ${MAGE_MANA_TO_AP_COST} Mana for +1 AP!`, 'hero');
+  }
+  return { ok: true, state: s, events: ctx.events };
+}
+
+/** Why the active Rogue can't use Slip Away right now, or null if they can. */
+export function slipAwayIssue(state: CombatState, unitId: string): string | null {
+  const u = getUnit(state, unitId);
+  if (!u || !isHeroTurn(state, unitId)) return 'Not your turn';
+  if (u.defId !== 'rogue') return 'Rogue only';
+  if (statusFlags(u).preventsAction) return "Can't act";
+  if (u.slipAwayUsed) return 'Already used this turn';
+  const shadowstep = u.abilities.find((a) => a.id === 'r_shadowstep');
+  if (!shadowstep) return 'No Shadowstep';
+  if (shadowstep.cooldown <= 0) return 'Shadowstep is ready';
+  if ((u.malice ?? 0) < ROGUE_SLIP_AWAY_COST) return `Needs ${ROGUE_SLIP_AWAY_COST} Malice`;
+  return null;
+}
+
+/** Rogue innate: spend 2 Malice (0 AP, once per turn) to reset Shadowstep's cooldown. */
+export function slipAwayHero(state: CombatState): ActionResult {
+  const u = activeUnit(state);
+  if (!u || u.team !== 'hero') return fail(state, 'Not your turn');
+  const issue = slipAwayIssue(state, u.id);
+  if (issue) return fail(state, issue);
+  const s = cloneCombat(state);
+  const ctx: Ctx = { s, events: [] };
+  const hero = getUnit(s, u.id);
+  const shadowstep = hero?.abilities.find((a) => a.id === 'r_shadowstep');
+  if (hero && shadowstep) {
+    hero.malice = (hero.malice ?? 0) - ROGUE_SLIP_AWAY_COST;
+    shadowstep.cooldown = 0;
+    hero.slipAwayUsed = true;
+    emit(ctx, { type: 'RESOURCE', unitId: hero.id, mp: 0, ap: 0, malice: -ROGUE_SLIP_AWAY_COST });
+    log(ctx, `${hero.name} slips away — Shadowstep is ready!`, 'hero');
+  }
+  return { ok: true, state: s, events: ctx.events };
+}
+
+export interface VaultPreviewOutcome {
+  featureId: string;
+  pos: Hex;
+  outcome: 'claimed' | 'smashed';
+  itemName: string;
+  damage?: number;
+}
+
 export interface AbilityPreview {
   valid: boolean;
   affected: Hex[];
@@ -1271,30 +2249,52 @@ export interface AbilityPreview {
   casterTo?: Hex;
   trapAt?: Hex;
   summonAt: Hex[];
+  vaultOutcomes?: VaultPreviewOutcome[];
 }
 
 /** Dry-run an ability on a copy of the state to preview AoE, pushes and numbers. */
-export function previewAbility(state: CombatState, unitId: string, index: number, target: Hex): AbilityPreview {
+export function previewAbility(state: CombatState, unitId: string, index: number, target: Hex, zealBoost = 0): AbilityPreview {
   const none: AbilityPreview = { valid: false, affected: [], outcomes: {}, summonAt: [] };
   const sim = cloneCombat(state);
   const u = getUnit(sim, unitId);
-  if (!u || !canCast(u, index).ok) return none;
+  if (!u || !canCast(u, index, zealBoost).ok) return none;
   const entry = abilityAt(u, index);
   if (!entry || !isValidTarget(sim, u, entry.def, target)) return none;
   const start = u.pos;
   const affected = affectedHexes(sim, u, entry.def, target);
   const ctx: Ctx = { s: sim, events: [], assumeHit: true };
-  resolveAbility(ctx, u, index, target);
+  resolveAbility(ctx, u, index, target, false, undefined, zealBoost);
   const trap = ctx.events.find((e) => e.type === 'TRAP_PLACED');
   const outcomes = summarizeOutcomes(ctx.events);
+  const vaultOutcomes: VaultPreviewOutcome[] = ctx.events.flatMap((e) =>
+    e.type === 'VAULT_FEATURE' && (e.outcome === 'claimed' || e.outcome === 'smashed') && e.item
+      ? [
+          {
+            featureId: e.featureId,
+            pos: e.pos,
+            outcome: e.outcome,
+            itemName: getItem(e.item.defId).name,
+            ...(e.outcome === 'smashed' ? { damage: VAULT_SMASH_DAMAGE } : {}),
+          },
+        ]
+      : [],
+  );
   if (isAttack(entry.def)) {
+    const casterBefore = getUnit(state, unitId);
     // Odds are judged from where the caster strikes (after any dash) against each target as it stood.
     for (const [id, out] of Object.entries(outcomes)) {
       const before = getUnit(state, id);
       const harmed = out.damage + out.absorbed > 0 || out.pushPath.length > 0 || out.statuses.length > 0;
       if (!before || id === unitId || !harmed) continue;
-      const chance = hitChance(entry.def, u.pos, before).chance;
+      const chance = hitChance(entry.def, u.pos, before, u, state).chance;
       if (chance < 1) out.hitChance = chance;
+      if (casterBefore && before.team !== casterBefore.team && !out.crit) {
+        let bestCrit = 0;
+        for (const eff of entry.def.effects) {
+          if (eff.type === 'damage') bestCrit = Math.max(bestCrit, critChance({ ...casterBefore, pos: u.pos }, before, entry.def, eff));
+        }
+        if (bestCrit > 0 && bestCrit < 1) out.critChance = bestCrit;
+      }
     }
   }
   return {
@@ -1304,6 +2304,7 @@ export function previewAbility(state: CombatState, unitId: string, index: number
     casterTo: hexEquals(start, u.pos) ? undefined : u.pos,
     trapAt: trap && trap.type === 'TRAP_PLACED' ? trap.trap.pos : undefined,
     summonAt: ctx.events.flatMap((e) => (e.type === 'SUMMON' ? [e.unit.pos] : [])),
+    ...(vaultOutcomes.length > 0 ? { vaultOutcomes } : {}),
   };
 }
 

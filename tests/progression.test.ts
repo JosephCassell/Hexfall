@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getAbility } from '../src/engine/data/abilities';
-import { MAX_ITEMS, PATH_CHOICES } from '../src/engine/data/constants';
+import { BACKPACK_SIZE, FINAL_ROOM, PATH_CHOICES } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
-import { STARTING_ITEMS, TREASURE_POOL } from '../src/engine/data/items';
+import { REVIVE_ITEM, STARTING_ITEMS } from '../src/engine/data/items';
 import { isBossRoom } from '../src/engine/data/rooms';
-import { applyBoon, corruptItem, drinkSpring, equipItem, generateEncounter } from '../src/engine/encounters';
+import { applyBoon, corruptItem, drinkSpring, equipItem, generateEncounter, generateRecruit } from '../src/engine/encounters';
 import { blockChance, computeDamage, damageBase, hitChance, reactionAbilityIndex } from '../src/engine/formulas';
 import { directionBetween, HEX_DIRECTIONS, hexDistance, ORIGIN } from '../src/engine/hex';
 import { isDeployHex } from '../src/engine/state';
@@ -19,7 +19,11 @@ const party = () => createParty(['guardian', 'archer', 'mage', 'rogue', 'cleric'
 describe('starting gear', () => {
   it('equips each class with its starting items and their stats', () => {
     const [guardian, archer, mage, rogue, cleric] = party();
-    expect(guardian.items.map((i) => i.defId)).toEqual(STARTING_ITEMS.guardian);
+    // Worn starting gear; the Ember of Return rides in the backpack.
+    expect(guardian.items.map((i) => i.defId)).toEqual(STARTING_ITEMS.guardian.filter((id) => id !== REVIVE_ITEM));
+    for (const h of [guardian, archer, mage, rogue, cleric]) {
+      expect(h.backpack.filter((it) => it?.defId === REVIVE_ITEM)).toHaveLength(1);
+    }
     expect(heroStats(guardian).strength).toBeGreaterThan(0);
     expect(heroStats(guardian).armor).toBeGreaterThan(0);
     expect(heroStats(archer).dexterity).toBeGreaterThan(0);
@@ -76,7 +80,7 @@ describe('path', () => {
     const kinds = (doors: { kind: string }[]) => doors.map((d) => d.kind);
     expect(kinds(generatePath(1, { rng: 1 }))).toEqual(['combat']);
     expect(generatePath(1, { rng: 1 })[0].theme).toBe('standard');
-    for (let r = 2; r <= 10; r++) if (isBossRoom(r)) expect(kinds(generatePath(r, { rng: r }))).toEqual(['combat']);
+    for (let r = 2; r <= FINAL_ROOM; r++) if (isBossRoom(r)) expect(kinds(generatePath(r, { rng: r }))).toEqual(['combat']);
   });
 
   it('other forks always offer both a fight and an encounter', () => {
@@ -93,34 +97,49 @@ describe('encounters', () => {
   it('generates every kind over enough rolls', () => {
     const kinds = new Set<string>();
     for (let seed = 1; seed < 160; seed++) kinds.add(generateEncounter(party(), { rng: seed }).kind);
-    expect([...kinds].sort()).toEqual(['altar', 'bloodShrine', 'campfire', 'shrine', 'spring', 'training', 'treasure']);
+    expect([...kinds].sort()).toEqual(['altar', 'bloodShrine', 'shrine', 'spring', 'training', 'treasure']);
   });
 
-  it('the spring heals and revives the whole party', () => {
+  it('the spring heals the living but leaves the fallen dead', () => {
     const p = party().map((h, i) => (i === 0 ? { ...h, hp: 0, alive: false } : { ...h, hp: 1 }));
-    const healed = drinkSpring(p, 0.5);
-    for (const h of healed) {
+    const [fallen, ...rest] = drinkSpring(p, 0.5);
+    expect(fallen.alive).toBe(false);
+    expect(fallen.hp).toBe(0);
+    for (const h of rest) {
+      expect(h.hp).toBeGreaterThan(1);
+      expect(h.hp).toBeLessThanOrEqual(h.maxHp);
+    }
+  });
+
+  it('a reviving heal (campfire rest, merchant) brings the fallen back too', () => {
+    const p = party().map((h, i) => (i === 0 ? { ...h, hp: 0, alive: false } : { ...h, hp: 1 }));
+    for (const h of drinkSpring(p, 0.5, true)) {
       expect(h.alive).toBe(true);
       expect(h.hp).toBeGreaterThan(1);
       expect(h.hp).toBeLessThanOrEqual(h.maxHp);
     }
   });
 
-  it('treasure fills a free slot, or replaces one when the pack is full', () => {
+  it('treasure is worn in a free slot that fits, else stowed in the backpack, else refused', () => {
     const [g] = party();
     const amulet = makeItem('heart_amulet', 'x1');
     const withAmulet = equipItem(g, amulet);
     expect(withAmulet.items).toHaveLength(g.items.length + 1);
+    expect(withAmulet.items.find((it) => it.uid === 'x1')?.slot).toBe('neck');
     expect(withAmulet.maxHp).toBe(g.maxHp + 10);
     expect(withAmulet.hp).toBe(g.hp + 10);
 
-    let full = g;
-    while (full.items.length < MAX_ITEMS) full = equipItem(full, makeItem(TREASURE_POOL[0], `f${full.items.length}`));
-    const extra = makeItem('swift_boots', 'boots');
+    // The neck is taken: a second amulet goes into the backpack and gives nothing.
+    const second = equipItem(withAmulet, makeItem('heart_amulet', 'x2'));
+    expect(second.items).toHaveLength(withAmulet.items.length);
+    expect(second.backpack.filter(Boolean)).toHaveLength(withAmulet.backpack.filter(Boolean).length + 1);
+    expect(second.maxHp).toBe(withAmulet.maxHp);
+
+    let full = second;
+    for (let i = 0; i < BACKPACK_SIZE; i++) full = equipItem(full, makeItem('heart_amulet', `f${i}`));
+    expect(full.backpack.every(Boolean)).toBe(true);
+    const extra = makeItem('heart_amulet', 'extra');
     expect(equipItem(full, extra)).toBe(full);
-    const swapped = equipItem(full, extra, 0);
-    expect(swapped.items[0].uid).toBe('boots');
-    expect(swapped.items).toHaveLength(MAX_ITEMS);
   });
 
   it('shrine boons are permanent stat increases', () => {
@@ -260,7 +279,7 @@ describe('guard', () => {
     const a = makeUnit('a', 'archer', hex(0, 3), { facing: 2 });
     expect(reactionAbilityIndex(a)).toBe(a.abilities.findIndex((x) => x.id === 'a_quick_shot'));
     const m = makeUnit('m', 'mage', hex(0, 3));
-    expect(m.abilities[reactionAbilityIndex(m)].id).toBe('m_fireball');
+    expect(m.abilities[reactionAbilityIndex(m)].id).toBe('m_entangle');
   });
 });
 
@@ -284,5 +303,19 @@ describe('ambush', () => {
     const c = createCombat(party(), 3, 1);
     expect(c.ambush).toBeUndefined();
     expect(isDeployHex(c, ORIGIN)).toBe(false);
+  });
+
+  it('generateRecruit offers the unused classes with catch-up abilities and gear', () => {
+    const trio = createParty(['guardian', 'archer', 'mage'], { rng: 7 });
+    const enc = generateRecruit({ rng: 11 }, trio);
+    expect(enc.kind).toBe('recruit');
+    expect(enc.candidates.map((c) => c.classId).sort()).toEqual(['cleric', 'rogue']);
+    for (const c of enc.candidates) {
+      expect(c.id).toBe('hero-3');
+      expect(c.hp).toBe(c.maxHp);
+      expect(c.abilities.length).toBeGreaterThanOrEqual(4);
+      expect(c.abilities.some((a) => a.level === 2)).toBe(true);
+      expect(c.items.length + c.backpack.filter(Boolean).length).toBeGreaterThan(STARTING_ITEMS[c.classId].length);
+    }
   });
 });

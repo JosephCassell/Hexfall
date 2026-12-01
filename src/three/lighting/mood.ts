@@ -80,7 +80,7 @@ export function roomMood(room: number, bossId: string | null): Mood {
       torchIntensity: 1.4,
     };
   }
-  if (room >= 6) {
+  if (room >= 8) {
     return {
       ...BASE,
       name: 'Drowned Necropolis',

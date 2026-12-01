@@ -28,6 +28,7 @@ import { CLICK_SLOP_PX, PickLayer } from './PickLayer';
 import { retainShared } from './resources';
 import { plinthRadius, Terrain } from './terrain/Terrain';
 import { TerrainProps } from './terrain/TerrainProps';
+import { VaultProps } from './terrain/VaultProps';
 import { Units } from './units/Units';
 import { ActionPreview3D } from './overlays/ActionPreview3D';
 import { FacingPicker3D } from './overlays/FacingPicker3D';
@@ -58,6 +59,7 @@ function Scene({ combat, overlays, quality, fpsRef }: { combat: CombatState; ove
       <ShakeGroup>
         <Terrain combat={combat} />
         <TerrainProps combat={combat} />
+        <VaultProps combat={combat} />
         <Braziers plinthRadius={plinthRadius(combat.radius)} mood={mood} quality={quality} />
         <TileDecals combat={combat} o={overlays} hoverHex={hoverHex} linearBlend={quality.post} />
         <TrapMarkers traps={combat.traps} heightOf={heightOf} />

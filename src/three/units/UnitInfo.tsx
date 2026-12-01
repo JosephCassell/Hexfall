@@ -3,6 +3,7 @@
  * status icons and attribute badges. Plain DOM in a ScreenLabel, so it stays crisp at every zoom/angle.
  */
 
+import { getStance } from '../../engine/data/stances';
 import { getStatus } from '../../engine/data/statuses';
 import type { Unit } from '../../engine/types';
 import type { UnitView } from '../../store/gameStore';
@@ -12,8 +13,17 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
   const hpPct = Math.max(0, Math.min(1, view.hp / unit.maxHp));
   const afterPct = Math.max(0, (view.hp - previewDamage) / unit.maxHp);
   const hpColor = hpPct > 0.6 ? '#22c55e' : hpPct > 0.3 ? '#f59e0b' : '#ef4444';
+  const stance = unit.stance ? getStance(unit.stance) : null;
   return (
       <div className="flex select-none flex-col items-center gap-0.5">
+        {stance && (
+          <span
+            className="rounded-sm border bg-[#0b0d14]/90 px-1 text-[7px] font-black uppercase leading-[10px] tracking-wider"
+            style={{ borderColor: stance.color, color: stance.color }}
+          >
+            {stance.short}
+          </span>
+        )}
         {unit.statuses.length > 0 && (
           <div className="flex gap-0.5">
             {unit.statuses.map((st) => {
@@ -58,9 +68,10 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
             ))}
           </div>
         )}
-        {(unit.attributes.length > 0 || unit.boss) && (
+        {(unit.attributes.length > 0 || unit.boss || unit.elite) && (
           <div className="flex gap-0.5 text-[7.5px] font-bold uppercase tracking-wide text-amber-200">
             {unit.boss && <span className="rounded-sm bg-black/70 px-0.5">Boss</span>}
+            {unit.elite && <span className="rounded-sm bg-black/70 px-0.5 text-amber-300">Elite</span>}
             {unit.attributes.map((a) => (
               <span key={a} className="rounded-sm bg-black/70 px-0.5">
                 {a}

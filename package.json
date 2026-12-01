@@ -98,5 +98,8 @@
       "releaseType": "draft"
     },
     "executableName": "hexfall"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

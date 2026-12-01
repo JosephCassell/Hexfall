@@ -1,10 +1,46 @@
 // Electron main process: opens one window running the Vite-built game.
 // Dev: scripts/electron-dev.mjs sets HEXFALL_DEV_URL to the Vite dev server.
 // Packaged: loads dist/index.html from inside the app archive.
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
 const path = require('node:path');
 
 const devUrl = process.env.HEXFALL_DEV_URL;
+
+/**
+ * Auto-update from published GitHub Releases (draft releases are never seen).
+ * Runs only in installed builds: the Windows installer and the Linux AppImage. The Windows
+ * portable .exe can't replace itself, and dev runs have nothing to update.
+ */
+function setupAutoUpdate(win) {
+  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
+  if (process.platform === 'linux' && !process.env.APPIMAGE) return;
+
+  const { autoUpdater } = require('electron-updater');
+  // While Hexfall's versions are alphas/betas (0.2.0-alpha), accept pre-release versions too.
+  autoUpdater.allowPrerelease = app.getVersion().includes('-');
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  let prompted = false;
+  autoUpdater.on('update-downloaded', async (info) => {
+    if (prompted || win.isDestroyed()) return;
+    prompted = true;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'Update ready',
+      message: `Hexfall ${info.version} is ready to install.`,
+      detail: 'Restart now to update, or keep playing and it will install the next time you close the game. Your run is saved.',
+      buttons: ['Restart now', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) autoUpdater.quitAndInstall();
+  });
+  // Offline, rate-limited, etc.: just play the current version.
+  autoUpdater.on('error', (err) => console.warn('Update check failed:', err?.message ?? err));
+
+  autoUpdater.checkForUpdates().catch(() => {});
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -25,7 +61,10 @@ function createWindow() {
     },
   });
 
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    setupAutoUpdate(win);
+  });
 
   // The game is self-contained: never navigate the window away or open new windows in-app.
   win.webContents.setWindowOpenHandler(({ url }) => {

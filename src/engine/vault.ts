@@ -234,9 +234,12 @@ function pickSpread(candidates: Hex[], count: number): Hex[] {
   return chosen;
 }
 
-function rollVaultItem(rng: RngHolder, uid: string, rareChance: number, classes?: readonly HeroClassId[]): ItemInstance {
+/** Roll a vault prize, never one in `taken` (seen this run, or already rolled for this vault); adds it to `taken`. */
+function rollVaultItem(rng: RngHolder, uid: string, rareChance: number, classes: readonly HeroClassId[] | undefined, taken: Set<string>): ItemInstance {
   const pool = random(rng) < rareChance ? RARE_POOL : TREASURE_POOL;
-  return makeItem(pick(rng, poolForClasses(pool, classes)), uid);
+  const id = pick(rng, poolForClasses(pool, classes, taken));
+  taken.add(id);
+  return makeItem(id, uid);
 }
 
 function vaultIsSolvable(
@@ -257,7 +260,13 @@ function vaultIsSolvable(
   return true;
 }
 
-export function generateVaultLayout(rng: RngHolder, heroCount: number, room: number, classes?: readonly HeroClassId[]): VaultLayout {
+export function generateVaultLayout(
+  rng: RngHolder,
+  heroCount: number,
+  room: number,
+  classes?: readonly HeroClassId[],
+  seen?: ReadonlySet<string>,
+): VaultLayout {
   const enemyIds = rollVaultEnemies(rng, room, vaultEnemyCount(room, rng));
   const maxRounds = vaultRoundsFor(enemyIds.length);
   // A crowded vault gets a bigger chamber.
@@ -285,7 +294,9 @@ export function generateVaultLayout(rng: RngHolder, heroCount: number, room: num
   let tiles: Record<string, Tile> = {};
   let features: VaultFeature[] = [];
 
+  let taken: Set<string>;
   for (let attempt = 0; attempt < 60; attempt++) {
+    taken = new Set(seen ?? []);
     tiles = Object.fromEntries(all.map((h) => [hexKey(h), { hex: h, terrain: 'floor' as const }]));
     for (const n of hexNeighbors(leverPos)) tiles[hexKey(n)].terrain = 'pit';
 
@@ -321,14 +332,14 @@ export function generateVaultLayout(rng: RngHolder, heroCount: number, room: num
         kind: 'lever',
         pos: leverPos,
         state: 'active',
-        item: rollVaultItem(rng, `${baseUid}-lever`, 0.45, classes),
+        item: rollVaultItem(rng, `${baseUid}-lever`, 0.45, classes, taken),
       },
       ...chestKinds.map((kind, i) => ({
         id: `vf-${i}`,
         kind,
         pos: chestSpots[i],
         state: 'active' as const,
-        item: rollVaultItem(rng, `${baseUid}-${i}`, 0.2, classes),
+        item: rollVaultItem(rng, `${baseUid}-${i}`, 0.2, classes, taken),
       })),
     ];
 
@@ -339,18 +350,19 @@ export function generateVaultLayout(rng: RngHolder, heroCount: number, room: num
   }
 
   // Fallback: clean open floor with the lever island and 2 chests.
+  taken = new Set(seen ?? []);
   tiles = Object.fromEntries(all.map((h) => [hexKey(h), { hex: h, terrain: 'floor' as const }]));
   for (const n of hexNeighbors(leverPos)) tiles[hexKey(n)].terrain = 'pit';
   const fallbackSpots = all.filter((h) => !reserved.has(hexKey(h)) && h.r === 0).slice(0, 2);
   const baseUid = `vault-${room}-fb`;
   features = [
-    { id: 'vf-lever', kind: 'lever', pos: leverPos, state: 'active', item: rollVaultItem(rng, `${baseUid}-lever`, 0.45, classes) },
+    { id: 'vf-lever', kind: 'lever', pos: leverPos, state: 'active', item: rollVaultItem(rng, `${baseUid}-lever`, 0.45, classes, taken) },
     ...chestKinds.map((kind, i) => ({
       id: `vf-${i}`,
       kind,
       pos: fallbackSpots[i] ?? hex(i === 0 ? -1 : 1, 1),
       state: 'active' as const,
-      item: rollVaultItem(rng, `${baseUid}-${i}`, 0.2, classes),
+      item: rollVaultItem(rng, `${baseUid}-${i}`, 0.2, classes, taken),
     })),
   ];
   const extra = populateVault(rng, radius, tiles, heroSpawns, exitHexes, features, enemyIds, baseUid);

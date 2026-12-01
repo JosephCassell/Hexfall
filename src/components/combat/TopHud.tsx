@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { FINAL_ROOM } from '../../engine/data/constants';
+import { FINAL_ROOM, SPEED_BONUS_MAX, SPEED_BONUS_STEP } from '../../engine/data/constants';
 import { isBossRoom } from '../../engine/data/rooms';
-import { combatGoldEarned } from '../../engine/run';
+import { combatGoldEarned, speedBonusPct, speedPar } from '../../engine/run';
 import { Tooltip } from '../ui/Tooltip';
 import { activeUnit, livingUnits } from '../../engine/state';
 import { vaultRoundsLeft } from '../../engine/vault';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
+import { BLESSINGS } from '../../engine/blessings';
+import type { RoomRecord } from '../../engine/types';
 import { AudioControls } from '../ui/AudioControls';
 import { FollowToggle } from '../ui/FollowToggle';
 import { SpeedControl } from '../ui/SpeedControl';
@@ -20,6 +22,8 @@ export function TopHud() {
   const restartsLeft = useGame((s) => s.restartsLeft);
   const canRestartRun = useGame((s) => !s.devMode && !!s.roomStart && s.roomStart.room === s.room);
   const restartRoom = useGame((s) => s.restartRoom);
+  const roomHistory = useGame((s) => s.roomHistory);
+  const blessing = useGame((s) => s.blessing);
   const [confirmRestart, setConfirmRestart] = useState(false);
   // The "are you sure?" state lapses after a few seconds.
   useEffect(() => {
@@ -52,16 +56,16 @@ export function TopHud() {
         <span className="hidden h-6 w-px bg-white/10 sm:block" />
       </div>
 
-      <div className="flex items-center gap-1.5" title="Run progress">
+      <div className="flex items-center gap-1.5" aria-label="Run progress">
         {Array.from({ length: FINAL_ROOM }, (_, i) => {
           const n = i + 1;
           const boss = isBossRoom(n);
           const done = n < room;
           const current = n === room;
-          return (
+          const record = n <= room ? roomHistory.find((r) => r.room === n) : undefined;
+          const pip = (
             <div
-              key={n}
-              className={`flex items-center justify-center rounded-sm border text-[9px] font-bold transition-all ${
+              className={`flex items-center justify-center rounded-sm border text-[9px] font-bold transition-all ${record ? 'cursor-help hover:brightness-150' : ''} ${
                 boss ? 'h-6 w-6' : 'h-4 w-4'
               } ${
                 current
@@ -72,6 +76,15 @@ export function TopHud() {
               } rotate-45`}
             >
               <span className="-rotate-45">{boss ? <AbilityIcon icon="skull" size={12} /> : n}</span>
+            </div>
+          );
+          return record ? (
+            <Tooltip key={n} content={<RoomCard record={record} current={current} />} side="bottom" width="w-64">
+              {pip}
+            </Tooltip>
+          ) : (
+            <div key={n} title={boss ? `Room ${n}: Boss` : `Room ${n}`}>
+              {pip}
             </div>
           );
         })}
@@ -110,10 +123,13 @@ export function TopHud() {
           </div>
         </>
       ) : (
-        <div className="flex flex-col leading-tight">
-          <span className="panel-title">Foes</span>
-          <span className="font-display text-base text-rose-300">{deploying ? '?' : enemiesLeft}</span>
-        </div>
+        <>
+          <div className="flex flex-col leading-tight">
+            <span className="panel-title">Foes</span>
+            <span className="font-display text-base text-rose-300">{deploying ? '?' : enemiesLeft}</span>
+          </div>
+          <SpeedBonus par={speedPar(combat)} pct={speedBonusPct(combat, deploying ? 1 : combat.turn)} round={deploying ? 0 : combat.turn} />
+        </>
       )}
 
       {combat.objective && (
@@ -152,6 +168,8 @@ export function TopHud() {
           {gold}g{roomGold > 0 ? <span className="ml-1 text-xs text-emerald-300">+{roomGold}</span> : null}
         </span>
       </div>
+
+      {blessing && <BlessingChip id={blessing.id} summary={blessing.summary} />}
 
       <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
         {canRestartRun && (
@@ -205,5 +223,108 @@ export function TopHud() {
         </button>
       </div>
     </header>
+  );
+}
+
+const ROOM_KIND_STYLE: Record<RoomRecord['kind'], { label: string; color: string }> = {
+  combat: { label: 'Battle', color: '#94a3b8' },
+  elite: { label: 'Elite', color: '#f59e0b' },
+  boss: { label: 'Boss', color: '#f43f5e' },
+  ambush: { label: 'Ambush', color: '#fb7185' },
+  vault: { label: 'Vault', color: '#34d399' },
+  campfire: { label: 'Campfire', color: '#fb923c' },
+  merchant: { label: 'Merchant', color: '#fcd34d' },
+  encounter: { label: 'Encounter', color: '#a78bfa' },
+};
+
+/** What a past (or the current) room held and how it went. */
+function RoomCard({ record, current }: { record: RoomRecord; current: boolean }) {
+  const style = ROOM_KIND_STYLE[record.kind];
+  return (
+    <div className="space-y-1.5 text-[11px] text-slate-300">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-display text-sm text-slate-100">{record.title}</span>
+        <span className="text-[10px] uppercase tracking-wider" style={{ color: style.color }}>
+          Room {record.room} · {style.label}
+        </span>
+      </div>
+      {record.lines.length > 0 ? (
+        <ul className="space-y-0.5">
+          {record.lines.map((l, i) => (
+            <li key={i} className="flex gap-1.5 leading-snug">
+              <span className="text-violet-400">›</span>
+              <span>{l}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-slate-500">{current ? 'In progress…' : 'Nothing taken.'}</p>
+      )}
+      {current && record.lines.length > 0 && <p className="text-[10px] text-slate-500">You are here.</p>}
+    </div>
+  );
+}
+
+/** The run's starting Blessing, with its full text on hover. */
+function BlessingChip({ id, summary }: { id: keyof typeof BLESSINGS; summary: string | null }) {
+  const def = BLESSINGS[id];
+  if (!def) return null;
+  const pact = !!def.cost;
+  return (
+    <Tooltip
+      side="bottom"
+      width="w-72"
+      content={
+        <div className="space-y-1.5 text-[11px] text-slate-300">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-display text-sm text-amber-100">{def.name}</span>
+            <span className={`text-[10px] uppercase tracking-wider ${pact ? 'text-rose-300' : 'text-emerald-300'}`}>{pact ? 'Blessing · Pact' : 'Blessing'}</span>
+          </div>
+          <p className="text-emerald-200">{def.gain}</p>
+          {def.cost && <p className="text-rose-300">Cost: {def.cost}</p>}
+          {summary && <p className="border-t border-white/5 pt-1.5 text-slate-400">{summary}</p>}
+        </div>
+      }
+    >
+      <div className="flex cursor-help flex-col leading-tight">
+        <span className="panel-title">Blessing</span>
+        <span className={`flex items-center gap-1 text-[12px] font-semibold ${pact ? 'text-rose-200' : 'text-amber-200'}`}>
+          <AbilityIcon icon={def.icon} size={13} />
+          <span className="max-w-[160px] truncate">{def.name}</span>
+        </span>
+      </div>
+    </Tooltip>
+  );
+}
+
+/** Gold bonus for winning fast: shrinks each round until par, then it's gone. */
+function SpeedBonus({ par, pct, round }: { par: number; pct: number; round: number }) {
+  return (
+    <Tooltip
+      side="bottom"
+      width="w-64"
+      content={
+        <div className="space-y-1 text-[11px] text-slate-300">
+          <div className="font-display text-sm text-amber-100">Speed Bonus</div>
+          <p>
+            Clear the room fast for extra gold from every kill. Par for this room is <b>{par} rounds</b>: winning in round {par} adds +{Math.round(SPEED_BONUS_STEP * 100)}%, and
+            each round sooner adds another +{Math.round(SPEED_BONUS_STEP * 100)}% (up to +{Math.round(SPEED_BONUS_MAX * 100)}%).
+          </p>
+          <p className={pct > 0 ? 'text-emerald-300' : 'text-slate-500'}>
+            {pct > 0
+              ? `Win ${round > 0 ? 'this round' : 'in round 1'} for +${Math.round(pct * 100)}% gold.`
+              : `Past par (round ${par}) — no speed bonus this time.`}
+          </p>
+        </div>
+      }
+    >
+      <div className="flex cursor-help flex-col leading-tight">
+        <span className="panel-title">Speed</span>
+        <span className={`font-display text-base ${pct > 0 ? 'text-emerald-300' : 'text-slate-500'}`}>
+          {pct > 0 ? `+${Math.round(pct * 100)}%` : '—'}
+          <span className="ml-1 text-[10px] text-slate-500">par {par}</span>
+        </span>
+      </div>
+    </Tooltip>
   );
 }

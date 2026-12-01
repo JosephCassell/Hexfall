@@ -17,7 +17,14 @@ import {
   TRAINING_TAX_PCT,
 } from './data/constants';
 import { getHeroClass, HERO_CLASSES } from './data/heroes';
-import { BOSS_RELIC_POOL, getItem, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
+import { BOSS_RELIC_POOL, getItem, ownedItemIds, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
+
+/** Pick one id from `pool` and mark it taken so the same roll can't offer it again. */
+function takeOne(rng: RngHolder, pool: string[], taken: Set<string>): string {
+  const id = pick(rng, pool);
+  taken.add(id);
+  return id;
+}
 import { getStatus } from './data/statuses';
 import { canReceive, freeSlotFor, giveItem } from './inventory';
 import { isPassiveAbility, sortKit } from './kit';
@@ -66,7 +73,7 @@ export const ENCOUNTER_INFO: Record<EncounterKind, { title: string; text: string
   },
   training: {
     title: 'Training Grounds',
-    text: 'Battered dummies and a grindstone. One hero can hone any technique or temper a worn item — at a cost.',
+    text: 'Battered dummies and a grindstone. Each hero can hone a technique or temper a worn item — at a cost.',
   },
   campfire: {
     title: 'Campfire',
@@ -167,10 +174,12 @@ export function rollItemTraining(item: ItemInstance, rng: RngHolder): Boon | nul
   return pick(rng, tied);
 }
 
-export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude: EncounterKind[] = []): Encounter {
+export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude: EncounterKind[] = [], seen?: ReadonlySet<string>): Encounter {
   const items = party.flatMap((h) => h.items);
   const classes = party.map((h) => h.classId);
-  const rarePool = poolForClasses(RARE_POOL, classes);
+  // Items offered here can't repeat each other or anything seen earlier in the run.
+  const taken = new Set<string>([...(seen ?? []), ...ownedItemIds(party)]);
+  const rarePool = poolForClasses(RARE_POOL, classes, taken);
   const pool = ENCOUNTER_WEIGHTS.filter((w) => (w.item !== 'altar' || items.length > 0) && !exclude.includes(w.item));
   const kind = weightedPick(rng, pool);
   switch (kind) {
@@ -183,7 +192,7 @@ export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude
         const reward =
           canUpgrade && random(rng) < 0.45
             ? ({ kind: 'upgrades', count: PACT_UPGRADES } as const)
-            : ({ kind: 'item', item: makeItem(pick(rng, poolForClasses(RARE_POOL, [h.classId])), newUid(rng)) } as const);
+            : ({ kind: 'item', item: makeItem(takeOne(rng, poolForClasses(RARE_POOL, [h.classId], taken), taken), newUid(rng)) } as const);
         offers[h.id] = { cost, reward };
       }
       return { kind, offers, claimed: [] };
@@ -199,7 +208,7 @@ export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude
           if (buff) itemBuffs[it.uid] = buff;
         }
       }
-      return { kind, rares, itemBuffs, taxPct: TRAINING_TAX_PCT };
+      return { kind, rares, itemBuffs, taxPct: TRAINING_TAX_PCT, claimed: [] };
     }
     case 'spring':
       return { kind, healPct: SPRING_HEAL_PCT };
@@ -238,7 +247,7 @@ export function itemSellPrice(defId: string): number {
   return Math.floor(itemBuyPrice(defId) * MERCHANT_SELL_RATIO);
 }
 
-export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[]): Extract<Encounter, { kind: 'merchant' }> {
+export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[], seen?: ReadonlySet<string>): Extract<Encounter, { kind: 'merchant' }> {
   const regCount = randInt(rng, 4, 5);
   const rareCount = randInt(rng, 2, 3);
   const legCount = randInt(rng, 1, 2);
@@ -251,9 +260,9 @@ export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[
         tier,
       }));
   const stock: MerchantOffer[] = [
-    ...pickOffers(poolForClasses(TREASURE_POOL, classes), regCount, 'regular'),
-    ...pickOffers(poolForClasses(RARE_POOL, classes), rareCount, 'rare'),
-    ...pickOffers(poolForClasses(BOSS_RELIC_POOL, classes), legCount, 'legendary'),
+    ...pickOffers(poolForClasses(TREASURE_POOL, classes, seen), regCount, 'regular'),
+    ...pickOffers(poolForClasses(RARE_POOL, classes, seen), rareCount, 'rare'),
+    ...pickOffers(poolForClasses(BOSS_RELIC_POOL, classes, seen), legCount, 'legendary'),
   ];
   return {
     kind: 'merchant',
@@ -284,27 +293,31 @@ export function sellHeroItem(
 }
 
 /** Spoils of an elite room or a broken phylactery: a rare relic and a regular find to choose from. */
-export function bonusTreasure(rng: RngHolder, classes?: readonly HeroClassId[]): Encounter {
-  const items = [
-    makeItem(pick(rng, poolForClasses(RARE_POOL, classes)), newUid(rng)),
-    makeItem(pick(rng, poolForClasses(TREASURE_POOL, classes)), newUid(rng)),
-  ];
-  return { kind: 'treasure', items, bonus: true };
+export function bonusTreasure(rng: RngHolder, classes?: readonly HeroClassId[], picks = 1, seen?: ReadonlySet<string>): Encounter {
+  const rares = shuffle(rng, poolForClasses(RARE_POOL, classes, seen));
+  const regs = shuffle(rng, poolForClasses(TREASURE_POOL, classes, seen));
+  const items =
+    picks > 1
+      ? [...rares.slice(0, 2), ...regs.slice(0, 2)].map((id) => makeItem(id, newUid(rng)))
+      : [makeItem(rares[0] ?? pick(rng, RARE_POOL), newUid(rng)), makeItem(regs[0] ?? pick(rng, TREASURE_POOL), newUid(rng))];
+  return { kind: 'treasure', items, bonus: true, ...(picks > 1 ? { picks } : {}) };
 }
 
 export const BOSS_RELIC_CHOICES = 3;
 
-/** A boss's hoard: pick one of three boss relics. */
-export function bossRelics(rng: RngHolder, classes?: readonly HeroClassId[]): Encounter {
-  const items = shuffle(rng, poolForClasses(BOSS_RELIC_POOL, classes)).slice(0, BOSS_RELIC_CHOICES).map((id) => makeItem(id, newUid(rng)));
-  return { kind: 'treasure', items, bonus: true, boss: true };
+/** A boss's hoard: pick one of three boss relics (or more when doubleRewards is active). */
+export function bossRelics(rng: RngHolder, classes?: readonly HeroClassId[], picks = 1, seen?: ReadonlySet<string>): Encounter {
+  const count = picks > 1 ? BOSS_RELIC_CHOICES + picks - 1 : BOSS_RELIC_CHOICES;
+  const items = shuffle(rng, poolForClasses(BOSS_RELIC_POOL, classes, seen)).slice(0, count).map((id) => makeItem(id, newUid(rng)));
+  return { kind: 'treasure', items, bonus: true, boss: true, ...(picks > 1 ? { picks } : {}) };
 }
 
 /**
  * Post-boss recruitment: offer the unused hero classes with a mid-run catch-up kit
  * (level-2 starters, 2 extra actives, 1 passive, and 1 bonus piece of gear).
  */
-export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[]): Extract<Encounter, { kind: 'recruit' }> {
+export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[], seen?: ReadonlySet<string>): Extract<Encounter, { kind: 'recruit' }> {
+  const taken = new Set<string>([...(seen ?? []), ...ownedItemIds(party)]);
   const takenClasses = new Set(party.map((h) => h.classId));
   const allClasses = Object.keys(HERO_CLASSES) as HeroClassId[];
   const unused = allClasses.filter((c) => !takenClasses.has(c));
@@ -349,9 +362,10 @@ export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[]):
     hero = { ...hero, abilities: sortKit(abilities) };
 
     // Grant 1 bonus piece of gear from the treasure pool (preferring one that fits a free slot).
-    const gearPool = shuffle(rng, poolForClasses(TREASURE_POOL, [classId]));
+    const gearPool = shuffle(rng, poolForClasses(TREASURE_POOL, [classId], taken));
     const fitting = gearPool.find((id) => freeSlotFor(hero, id) !== null) ?? gearPool[0];
     if (fitting) {
+      taken.add(fitting);
       hero = giveItem(hero, makeItem(fitting, newUid(rng)));
     }
 
@@ -514,7 +528,7 @@ export function train(
 export type CampfireChoice = 'rest' | 'sharpen' | 'train';
 
 export const CAMPFIRE_INFO: Record<CampfireChoice, { title: string; text: (restPct: number, sharpen: number) => string }> = {
-  rest: { title: 'Rest', text: (pct) => `Everyone recovers ${Math.round(pct * 100)}% of their max HP. Fallen heroes are revived.` },
+  rest: { title: 'Rest', text: () => `Everyone recovers 100% of their max HP. Fallen heroes are revived.` },
   sharpen: { title: 'Sharpen', text: (_p, n) => `Whetstones and oil: the whole party is Empowered (+${n} damage per hit) for the next fight.` },
   train: { title: 'Train', text: () => 'Drill by the fire: each hero chooses one ability to upgrade by +1 level.' },
 };

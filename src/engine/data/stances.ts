@@ -4,6 +4,9 @@ import {
   BASTION_EXIT_AP,
   BASTION_EXIT_MP,
   SENTINEL_END_GUARD,
+  SENTINEL_EXIT_FREE_MOVES,
+  VANGUARD_EXIT_HEAL,
+  VANGUARD_EXIT_TAUNT_DURATION,
   VANGUARD_PUSH_BONUS,
 } from './constants';
 import type { IconId, StanceId } from '../types';
@@ -25,8 +28,8 @@ export const STANCES: Record<StanceId, StanceDef> = {
     color: '#93c5fd',
     icon: 'target',
     short: 'SEN',
-    summary: `Auto-Guard +${SENTINEL_END_GUARD} at turn end`,
-    description: `Balanced frontline stance. Ending your turn in Sentinel automatically grants +${SENTINEL_END_GUARD} Guard reaction.`,
+    summary: `Auto-Guard +${SENTINEL_END_GUARD} at turn end · Leave: +${SENTINEL_EXIT_FREE_MOVES} free move`,
+    description: `Balanced frontline stance. Ending your turn in Sentinel automatically grants +${SENTINEL_END_GUARD} Guard reaction. Shifting out of Sentinel grants +${SENTINEL_EXIT_FREE_MOVES} free move (0 AP) this turn.`,
   },
   bastion: {
     id: 'bastion',
@@ -43,8 +46,8 @@ export const STANCES: Record<StanceId, StanceDef> = {
     color: '#f97316',
     icon: 'sword',
     short: 'VAN',
-    summary: `+50% Attack dmg & +${VANGUARD_PUSH_BONUS} Push · Take +50% dmg & half Shield`,
-    description: `Aggressive wrath: attacks deal +50% damage and pushes knock foes +${VANGUARD_PUSH_BONUS} extra hex, but you take +50% damage and Shield gained is halved.`,
+    summary: `+50% Attack dmg & +${VANGUARD_PUSH_BONUS} Push · Take +50% dmg & half Shield · Leave: Heal ${VANGUARD_EXIT_HEAL} & Taunt adjacent`,
+    description: `Aggressive wrath: attacks deal +50% damage and pushes knock foes +${VANGUARD_PUSH_BONUS} extra hex, but you take +50% damage and Shield gained is halved. Shifting out of Vanguard heals ${VANGUARD_EXIT_HEAL} HP and Taunts adjacent foes (${VANGUARD_EXIT_TAUNT_DURATION} turn).`,
   },
 };
 

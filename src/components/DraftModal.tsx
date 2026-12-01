@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { getAbility } from '../engine/data/abilities';
-import { MAX_ABILITIES, MAX_PASSIVES } from '../engine/data/constants';
+import { MAX_ABILITIES, MAX_PASSIVES, POST_ROOM_HEAL_PCT } from '../engine/data/constants';
 import { isBossRoom } from '../engine/data/rooms';
 import { kitCount, isPassiveAbility } from '../engine/kit';
 import { getHeroClass } from '../engine/data/heroes';
@@ -62,7 +62,7 @@ function LegendaryUpgrade({ hero, options }: { hero: HeroRunState; options: stri
               className={`flex items-center gap-2 rounded-md border px-2 py-1 ${on ? 'border-amber-300/70 bg-amber-400/15' : 'border-white/5 bg-black/20'}`}
             >
               <Tooltip
-                content={<AbilityTooltipContent abilityId={id} level={a.level} compareLevel={a.level + 1} />}
+                content={<AbilityTooltipContent abilityId={id} level={a.level} compareLevel={a.level + 1} classId={hero.classId} />}
                 width="w-72"
                 className="flex min-w-0 flex-1 items-center gap-2"
               >
@@ -97,11 +97,13 @@ function HeroDraft({
   options,
   legendaryUpgrades,
   allowUpgrades = false,
+  maxAbilities,
 }: {
   hero: HeroRunState;
   options: string[];
   legendaryUpgrades?: string[];
   allowUpgrades?: boolean;
+  maxAbilities: number;
 }) {
   const choice = useGame((s) => s.draftChoices[hero.id]);
   const legendaryChoice = useGame((s) => s.legendaryChoices[hero.id]);
@@ -110,8 +112,8 @@ function HeroDraft({
   const set = (c: DraftChoice | undefined) => setChoice(hero.id, c);
   const learning = choice?.kind === 'learn' ? choice : null;
   // Full for the kind being learned (actives and passives have separate caps); without a pick, the actives.
-  const full = isKitFull(hero, learning?.abilityId);
-  const complete = isChoiceComplete(hero, choice);
+  const full = isKitFull(hero, learning?.abilityId, maxAbilities);
+  const complete = isChoiceComplete(hero, choice, maxAbilities);
   const promotable = promotablePrimaryIndices(hero);
   const canPromote = full && !!learning && !isPassiveAbility(learning.abilityId) && promotable.length > 0;
   const primaryName = hero.abilities[LOCKED_SLOT] ? getAbility(hero.abilities[LOCKED_SLOT].id).name : '';
@@ -131,7 +133,7 @@ function HeroDraft({
 
       <div>
         <div className="panel-title mb-1.5">
-          Current kit ({kitCount(hero.abilities, false)}/{MAX_ABILITIES} abilities · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passives)
+          Current kit ({kitCount(hero.abilities, false)}/{maxAbilities} abilities · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passives)
         </div>
         <div className="space-y-1">
           {hero.abilities.map((a, i) => {
@@ -156,7 +158,7 @@ function HeroDraft({
                 }`}
               >
                 <Tooltip
-                  content={<AbilityTooltipContent abilityId={a.id} level={a.level} compareLevel={allowUpgrades && canUpgrade(hero, i) ? a.level + 1 : undefined} />}
+                  content={<AbilityTooltipContent abilityId={a.id} level={a.level} compareLevel={allowUpgrades && canUpgrade(hero, i) ? a.level + 1 : undefined} classId={hero.classId} />}
                   width="w-72"
                   className="flex min-w-0 flex-1 items-center gap-2"
                 >
@@ -254,9 +256,12 @@ export function DraftModal() {
   const choices = useGame((s) => s.draftChoices);
   const room = useGame((s) => s.room);
   const confirm = useGame((s) => s.confirmDraft);
+  const maxAbilities = useGame((s) => s.runModifiers.maxAbilities ?? MAX_ABILITIES);
+  const healMult = useGame((s) => s.runModifiers.postRoomHealMult ?? 1);
+  const healPct = Math.round(POST_ROOM_HEAL_PCT * healMult * 100);
   const ready = offers.every((o) => {
     const hero = party.find((h) => h.id === o.heroId);
-    return hero && isChoiceComplete(hero, choices[o.heroId]);
+    return hero && isChoiceComplete(hero, choices[o.heroId], maxAbilities);
   });
   // Revived by their Ember of Return this fight, or still dead (no Ember left: a campfire or merchant must raise them).
   const recovering = party.filter((h) => h.fellLastRoom || !h.alive);
@@ -273,7 +278,7 @@ export function DraftModal() {
         <p className="mt-2 text-sm text-slate-400">
           {bossDown
             ? 'Survivors are restored to full health and fallen heroes revive at 50% HP. Each hero chooses one of three legendary techniques, may upgrade an ability — and a boss relic awaits.'
-            : 'Survivors recover 20% HP. Each surviving hero may learn one new technique.'}
+            : `Survivors recover ${healPct}% HP. Each surviving hero may learn one new technique.`}
           {isBossRoom(room + 1) ? <span className="ml-1 font-semibold text-rose-300">A boss awaits in the next room.</span> : null}
         </p>
       </div>
@@ -300,7 +305,7 @@ export function DraftModal() {
       <div className={`mt-6 flex-wrap items-start justify-center gap-4 ${tab === 'draft' ? 'flex' : 'hidden'}`}>
         {offers.map((o) => {
           const hero = party.find((h) => h.id === o.heroId);
-          return hero ? <HeroDraft key={o.heroId} hero={hero} options={o.options} legendaryUpgrades={o.legendaryUpgrades} allowUpgrades={o.allowUpgrades} /> : null;
+          return hero ? <HeroDraft key={o.heroId} hero={hero} options={o.options} legendaryUpgrades={o.legendaryUpgrades} allowUpgrades={o.allowUpgrades} maxAbilities={maxAbilities} /> : null;
         })}
         {recovering.map((h) => (
           <div key={h.id} className="panel flex w-[240px] flex-col items-center gap-2 p-4 text-center opacity-80">

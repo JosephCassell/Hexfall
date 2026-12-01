@@ -170,10 +170,12 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
     }
     case 'shield':
       return `Grant ${scaledAmount(effect.amount, effect.perLevel, level)} Shield${affectsSuffix(effect, def)}.`;
-    case 'push':
+    case 'push': {
+      const note = effect.skipOnReaction ? ' (not on Guard reactions)' : '';
       return `${effect.pull ? 'Pull' : 'Push'} ${plural(effect.distance, 'hex').replace('hexs', 'hexes')}${
         def.aoe.kind === 'radius' && def.target !== 'self' ? (effect.pull ? ' toward the center' : ' away from the center') : ''
-      }. Collisions deal ${BUMP_DAMAGE} damage.`;
+      }${note}. Collisions deal ${BUMP_DAMAGE} damage.`;
+    }
     case 'status': {
       const potency = effect.potency !== undefined ? scaledAmount(effect.potency, effect.perLevel, level) : 0;
       const note = effect.skipOnReaction ? ' (not on Guard reactions)' : '';

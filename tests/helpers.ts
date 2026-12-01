@@ -46,7 +46,7 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
     initiative: cls ? cls.initiative : enemy!.initiative,
     mana: hero && defId !== 'rogue' && defId !== 'archer' && defId !== 'guardian' && defId !== 'cleric' ? MAX_MANA : 0,
     maxMana: hero && defId !== 'rogue' && defId !== 'archer' && defId !== 'guardian' && defId !== 'cleric' ? MAX_MANA : 0,
-    ...(defId === 'guardian' ? { stance: 'sentinel' as const, pushesThisTurn: 0 } : {}),
+    ...(defId === 'guardian' ? { stance: 'sentinel' as const, pushesThisTurn: 0, freeMoves: 0 } : {}),
     malice: defId === 'rogue' ? MAX_MALICE : 0,
     maxMalice: defId === 'rogue' ? MAX_MALICE : 0,
     zeal: defId === 'cleric' ? MAX_ZEAL : 0,

@@ -7,7 +7,7 @@ import {
   shapeHexes,
   type Hex,
 } from './hex';
-import { getAbility } from './data/abilities';
+import { abilityForClass, getAbility } from './data/abilities';
 import { getStatus } from './data/statuses';
 import { activeFeatureAt, areFoes, inBoard, isBarrel, isHazard, isObstacle, isPillar, isPit, livingUnits, statusFlags, unitAt } from './state';
 import type { AbilityDef, AbilityInstance, AoEShape, CombatState, Effect, Unit } from './types';
@@ -20,7 +20,7 @@ export function scaledAmount(amount: number, perLevel: number | undefined, level
 export function abilityAt(unit: Unit, index: number): { inst: AbilityInstance; def: AbilityDef } | null {
   const inst = unit.abilities[index];
   if (!inst) return null;
-  return { inst, def: getAbility(inst.id) };
+  return { inst, def: abilityForClass(getAbility(inst.id), unit.team === 'hero' ? unit.defId : undefined) };
 }
 
 export interface CastCheck {
@@ -83,6 +83,8 @@ export function canCast(unit: Unit, index: number, zealBoost = 0): CastCheck {
   const flags = statusFlags(unit);
   if (flags.preventsAction) return { ok: false, reason: 'Cannot act' };
   if (entry.inst.cooldown > 0) return { ok: false, reason: `Cooldown ${entry.inst.cooldown}` };
+  if (entry.def.requiresStance && (unit.stance ?? 'sentinel') !== entry.def.requiresStance)
+    return { ok: false, reason: `Needs ${entry.def.requiresStance[0].toUpperCase()}${entry.def.requiresStance.slice(1)} stance` };
   const prepCost = entry.def.prepCost ?? 0;
   if (unit.team === 'hero' && prepCost > 0 && (unit.prep ?? 0) < prepCost) return { ok: false, reason: 'Not enough prep' };
   if (unit.ap < entry.def.apCost) return { ok: false, reason: 'Not enough AP' };

@@ -156,7 +156,7 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
           const chance = hitChance(def, caster.pos, u, caster, state).chance;
           if (u.team !== caster.team) {
             const effective = Math.min(dmg, u.hp + u.shield);
-            const flankBonus = isBackstab(caster, u) ? (hasAttr(caster, 'shadow_cloak') ? 10 : 3) : 0;
+            const flankBonus = !isAreaAttack(def) && isBackstab(caster, u) ? (hasAttr(caster, 'shadow_cloak') ? 10 : 3) : 0;
             value += (effective + (dmg >= u.hp + u.shield ? 10 : 0) + flankBonus) * chance + (u.hp < u.maxHp * 0.4 ? 1 : 0);
             hitsFoe = true;
           } else {

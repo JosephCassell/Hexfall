@@ -193,21 +193,22 @@ describe('mage hexbinder CC & combo setup', () => {
     const ally = makeUnit('a', 'guardian', hex(0, 2));
     const foe = makeUnit('e', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
 
-    const s1 = useAbility({ ...combatState([mage, ally, foe]), rng: 7 }, 'm', 0, hex(0, 0)).state;
+    const s1 = useAbility({ ...combatState([mage, ally, foe]), rng: 7 }, 'm', 1, hex(0, 0)).state;
     const e1 = s1.units.find((u) => u.id === 'e')!;
+    expect(e1.statuses.some((st) => st.id === 'root')).toBe(true);
     expect(e1.statuses.some((st) => st.id === 'weaken')).toBe(true);
-    expect(e1.statuses.some((st) => st.id === 'vulnerable')).toBe(true);
 
-    const s2 = useAbility(s1, 'm', 1, hex(0, 0)).state;
-    expect(s2.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'root')).toBe(true);
+    const s2 = useAbility(s1, 'm', 2, hex(0, 0)).state;
+    expect(s2.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'stun')).toBe(true);
 
-    const s3 = useAbility(s2, 'm', 2, hex(0, 0)).state;
-    expect(s3.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'stun')).toBe(true);
+    const s3 = useAbility(s2, 'm', 3, hex(0, 2)).state;
+    const a3 = s3.units.find((u) => u.id === 'a')!;
+    expect(a3.statuses.some((st) => st.id === 'empower')).toBe(true);
+    expect(a3.statuses.some((st) => st.id === 'haste')).toBe(true);
 
-    const s4 = useAbility(s3, 'm', 3, hex(0, 2)).state;
-    const a4 = s4.units.find((u) => u.id === 'a')!;
-    expect(a4.statuses.some((st) => st.id === 'empower')).toBe(true);
-    expect(a4.statuses.some((st) => st.id === 'haste')).toBe(true);
+    const s4 = useAbility(s3, 'm', 0, hex(0, 0)).state;
+    expect(s4.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'freeze')).toBe(true);
+    expect(s4.units.find((u) => u.id === 'm')!.ap).toBe(0);
   });
 
   it('Hex Convergence, Stasis Field, Absolute Zero, and Temporal Collapse control crowds and empower allies', () => {

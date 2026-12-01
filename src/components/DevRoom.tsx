@@ -87,7 +87,7 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
           const def = getAbility(a.id);
           return (
             <div key={a.id} className="flex items-center gap-1.5 rounded border border-white/5 bg-black/20 px-1.5 py-1">
-              <Tooltip content={<AbilityTooltipContent abilityId={a.id} level={a.level} />}>
+              <Tooltip content={<AbilityTooltipContent abilityId={a.id} level={a.level} classId={hero.classId} />}>
                 <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-200">
                   <AbilityIcon icon={def.icon} size={14} />
                   <span className="truncate">{def.name}</span>

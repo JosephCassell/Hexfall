@@ -17,8 +17,18 @@ import {
   undoMove,
   useAbility,
 } from '../engine/combat';
-import { FINAL_ROOM, MAX_PARTY_SIZE } from '../engine/data/constants';
+import { MAX_ABILITIES, FINAL_ROOM, MAX_PARTY_SIZE, RARE_DRAFT_CHANCE } from '../engine/data/constants';
 import { getHeroClass } from '../engine/data/heroes';
+import { isBossRoom, THEME_INFO } from '../engine/data/rooms';
+import { getEnemy } from '../engine/data/enemies';
+import {
+  applyBlessing,
+  BLESSINGS,
+  CURSED_ARSENAL_STATUSES,
+  generateBlessingOffer,
+  TRIAL_BY_FIRE_BONUS_GOLD,
+  type BlessingResolutionPick,
+} from '../engine/blessings';
 import { hexEquals, hexKey, type Hex } from '../engine/hex';
 import {
   applyBoon,
@@ -27,6 +37,7 @@ import {
   bossRelics,
   CAMPFIRE_INFO,
   corruptItem,
+  ENCOUNTER_INFO,
   drinkSpring,
   equipItem,
   generateCampfire,
@@ -50,16 +61,23 @@ import {
   generateDraftOffers,
   generatePath,
   recoverParty,
+  reviveWithEmber,
+  speedBonusGold,
+  speedPar,
   syncPartyFromCombat,
   syncPartyFromVault,
   type DraftChoice,
   type DraftOffer,
 } from '../engine/run';
-import { getItem } from '../engine/data/items';
+import { getItem, ownedItemIds } from '../engine/data/items';
 import { activeUnit, getUnit, isDeployHex, isEscaped, livingUnits, unitAt } from '../engine/state';
 import { abilityAt, canCast, isValidTarget, targetIssue } from '../engine/targeting';
 import type {
   ActionResult,
+  BlessingId,
+  BlessingState,
+  ChosenBlessing,
+  RoomRecord,
   CombatState,
   Door,
   Encounter,
@@ -69,6 +87,7 @@ import type {
   ProjectileKind,
   RoomTheme,
   RunBuffs,
+  RunModifiers,
   Telegraph,
   TrainingCost,
   VaultChest,
@@ -89,11 +108,11 @@ import {
   type DevConfig,
   type DevHeroEdit,
 } from '../engine/dev';
-import { discardItem, moveItem, type ItemLoc } from '../engine/inventory';
+import { discardItem, itemAt, moveItem, type ItemLoc } from '../engine/inventory';
 import { bumpLogId, cancelPlayback, nextLogId, playEvents } from './playback';
 import { clearRun, loadRun, saveRun, type RoomStart } from './persist';
 
-export type Screen = 'select' | 'combat' | 'draft' | 'path' | 'encounter' | 'victory' | 'defeat' | 'dev';
+export type Screen = 'select' | 'blessing' | 'combat' | 'draft' | 'path' | 'encounter' | 'victory' | 'defeat' | 'dev';
 
 /** Animation speed multiplier for combat playback. */
 export type PlaybackSpeed = 1 | 2 | 3;
@@ -226,6 +245,16 @@ export interface GameState {
   pathChoices: Door[];
   /** Campfire effects waiting for the next room / path. */
   runBuffs: RunBuffs;
+  /** Permanent run-wide modifiers from the starting Blessing. */
+  runModifiers: RunModifiers;
+  /** Starting Blessing choice / pick / summary state before Room 1. */
+  blessingState: BlessingState | null;
+  /** The starting Blessing this run took (null if skipped). */
+  blessing: ChosenBlessing | null;
+  /** Rooms visited so far, for the run-progress hover cards. */
+  roomHistory: RoomRecord[];
+  /** Every item id offered or owned this run: none of them is offered again. */
+  seenItems: string[];
   /** The non-combat room being visited. */
   encounter: Encounter | null;
   /** What happened in the encounter, once resolved (null while the player is still choosing). */
@@ -247,6 +276,16 @@ export interface GameState {
   /** Step through 1× → 2× → 3× → 1×. */
   cycleSpeed: () => void;
   startRun: (classIds: HeroClassId[]) => void;
+  /** Starting blessing: pick one of the 3 offered blessings. */
+  pickBlessing: (id: BlessingId) => void;
+  /** Interactive blessing: return to the 3 choices. */
+  cancelBlessingPick: () => void;
+  /** Interactive blessing: confirm the hero/ability/relic picks. */
+  confirmBlessingPick: (pick: BlessingResolutionPick) => void;
+  /** Proceed from the blessing summary into Room 1. */
+  finishBlessing: () => void;
+  /** Skip the starting blessing and enter Room 1 directly. */
+  declineBlessing: () => void;
   /** Resume the run saved in localStorage (no-op if there is none). */
   continueRun: () => void;
   /** Delete the saved run. */
@@ -321,6 +360,8 @@ export interface GameState {
   devEditHero: (heroId: string, edit: DevHeroEdit) => void;
   /** Gear: move an item between slots / backpacks (a filled target swaps). Outside combat only. */
   moveItem: (from: ItemLoc, to: ItemLoc) => void;
+  /** Between rooms: spend an Ember of Return to raise a fallen hero now. */
+  reviveHero: (heroId: string) => void;
   /** Gear: throw an item away. Outside combat only. */
   discardItem: (at: ItemLoc) => void;
 }
@@ -365,6 +406,10 @@ function persistRun(s: GameState, prev: GameState): void {
     s.draftOffers !== prev.draftOffers ||
     s.pathChoices !== prev.pathChoices ||
     s.runBuffs !== prev.runBuffs ||
+    s.runModifiers !== prev.runModifiers ||
+    s.blessingState !== prev.blessingState ||
+    s.roomHistory !== prev.roomHistory ||
+    s.seenItems !== prev.seenItems ||
     s.encounter !== prev.encounter ||
     s.encounterResult !== prev.encounterResult ||
     s.gold !== prev.gold ||
@@ -389,11 +434,16 @@ function persistRun(s: GameState, prev: GameState): void {
     legendaryChoices: s.legendaryChoices,
     pathChoices: s.pathChoices,
     runBuffs: s.runBuffs,
+    runModifiers: s.runModifiers,
+    blessingState: s.blessingState,
     encounter: s.encounter,
     encounterResult: s.encounterResult,
     gold: s.gold,
     restartsLeft: s.restartsLeft,
     roomStart: s.roomStart,
+    roomHistory: s.roomHistory,
+    blessing: s.blessing,
+    seenItems: s.seenItems,
   });
 }
 
@@ -441,16 +491,62 @@ export const useGame = create<GameState>((set, get) => {
   /** Remember how this room begins so Restart Level can replay it (sandbox fights never restart). */
   const snapshotRoom = (start: Pick<RoomStart, 'room' | 'kind' | 'seed' | 'ambush' | 'theme'>) => {
     if (get().devMode) return;
-    const { party, runBuffs, gold, stats } = get();
-    set({ roomStart: { ...start, party, runBuffs, gold, stats } });
+    const { party, runBuffs, runModifiers, gold, stats, seenItems } = get();
+    set({ roomStart: { ...start, party, runBuffs, runModifiers, gold, stats, seenItems } });
   };
+  /** Items that can't be offered again: everything seen this run plus everything the party carries. */
+  const seenSet = () => new Set([...get().seenItems, ...ownedItemIds(get().party)]);
+  /** Start (or, after a restart, replace) the history card for a room. */
+  const recordRoom = (rec: RoomRecord) => {
+    if (get().devMode) return;
+    set({ roomHistory: [...get().roomHistory.filter((r) => r.room !== rec.room), rec].sort((a, b) => a.room - b.room) });
+  };
+  /** Add a line to the current room's history card. */
+  const noteRoom = (line: string) => {
+    const { room, roomHistory, devMode } = get();
+    if (devMode || !roomHistory.some((r) => r.room === room)) return;
+    set({ roomHistory: roomHistory.map((r) => (r.room === room ? { ...r, lines: [...r.lines, line] } : r)) });
+  };
+  /** "2× Ghoul, Skeleton Archer" for the foes a room opened with. */
+  const roster = (combat: CombatState) => {
+    const counts = new Map<string, number>();
+    for (const u of combat.units) {
+      if (u.team !== 'enemy' || u.summonerId || u.defId === 'phylactery') continue;
+      const name = getEnemy(u.defId).name + (u.elite && !u.boss ? ' (Elite)' : '');
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return [...counts].map(([name, n]) => (n > 1 ? `${n}× ${name}` : name)).join(', ');
+  };
+  const fallenLine = (before: HeroRunState[], after: HeroRunState[]) => {
+    const fell = after.filter((h) => !h.alive && before.find((b) => b.id === h.id)?.alive).map((h) => h.name);
+    return fell.length > 0 ? `Fell: ${fell.join(', ')}` : null;
+  };
+
   const startRoom = (room: number, opts: { ambush?: boolean; seed?: number; theme?: RoomTheme } = {}) => {
     const ambush = !!opts.ambush;
     const seed = opts.seed ?? withRng(get, set, (rng) => Math.floor(random(rng) * 2 ** 31));
     snapshotRoom({ room, kind: 'room', seed, ambush, theme: opts.theme });
     const { sharpen, ...restBuffs } = get().runBuffs;
-    const combat = createCombat(get().party, room, seed, { ambush, theme: opts.theme, sharpen });
+    const mods = get().runModifiers;
+    const isEliteOrBoss = isBossRoom(room) || opts.theme === 'elite';
+    const combat = createCombat(get().party, room, seed, {
+      ambush,
+      theme: opts.theme,
+      sharpen,
+      enemyHpMult: mods.enemyHpMult,
+      goldMult: mods.doubleRewards && isEliteOrBoss ? 2 : undefined,
+      bonusGold: room === 1 && mods.trialByFire ? TRIAL_BY_FIRE_BONUS_GOLD : undefined,
+      extraCurses: mods.cursedArsenalUntilRoom && room <= mods.cursedArsenalUntilRoom ? CURSED_ARSENAL_STATUSES : undefined,
+    });
     if (sharpen) set({ runBuffs: restBuffs });
+    const bossUnit = combat.units.find((u) => u.boss);
+    const theme = combat.theme ?? opts.theme ?? 'standard';
+    recordRoom({
+      room,
+      kind: bossUnit ? 'boss' : ambush ? 'ambush' : theme === 'elite' ? 'elite' : 'combat',
+      title: bossUnit ? `Boss: ${getEnemy(bossUnit.defId).name}` : ambush ? 'Ambush' : THEME_INFO[theme].title,
+      lines: [`Foes: ${roster(combat)}`, ...(combat.objective ? ['Objective: shatter the phylactery'] : [])],
+    });
     setMusicMood('calm');
     playSfx('door');
     set({
@@ -485,7 +581,8 @@ export const useGame = create<GameState>((set, get) => {
 
   const startVault = (room: number, seed: number) => {
     snapshotRoom({ room, kind: 'vault', seed });
-    const combat = createVaultCombat(get().party, room, seed);
+    const combat = createVaultCombat(get().party, room, seed, seenSet());
+    recordRoom({ room, kind: 'vault', title: 'Collapsing Vault', lines: [`Guards: ${roster(combat) || 'none'}`, `${combat.vault?.maxRounds ?? 3} rounds to escape`] });
     setMusicMood('battle');
     playSfx('door');
     set({
@@ -499,7 +596,7 @@ export const useGame = create<GameState>((set, get) => {
       telegraphs: [],
       log: [
         { id: nextLogId(), text: `— Room ${room}: Collapsing Vault —`, tone: 'header' },
-        { id: nextLogId(), text: 'Claim what caches you can and reach the northern exit in 3 rounds!', tone: 'info' },
+        { id: nextLogId(), text: `Solve the locks, loot the chests and reach the northern exit in ${combat.vault?.maxRounds ?? 3} rounds!`, tone: 'info' },
       ],
       isAnimating: false,
       activeUnitId: activeUnit(combat)?.id ?? null,
@@ -510,7 +607,7 @@ export const useGame = create<GameState>((set, get) => {
       inspectUnitId: null,
       banner: {
         text: 'Collapsing Vault',
-        sub: 'Claim caches with your skills and reach the exit in 3 rounds',
+        sub: `Raise chests with your skills and reach the exit in ${combat.vault?.maxRounds ?? 3} rounds`,
         tone: 'room',
         tick: Date.now(),
       },
@@ -528,6 +625,7 @@ export const useGame = create<GameState>((set, get) => {
 
   /** Apply an encounter's outcome to the party; the screen then shows `result` with a Continue button. */
   const resolveEncounter = (party: HeroRunState[], result: string) => {
+    noteRoom(result);
     playSfx('levelup');
     set({ party, encounterResult: result });
   };
@@ -552,6 +650,10 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       const vaultGoldEarned = combatGoldEarned(combat);
+      noteRoom(`Escaped: ${synced.escapedIds.length}/${synced.escapedIds.length + synced.lostIds.length}${vaultGoldEarned > 0 ? ` · +${vaultGoldEarned} gold` : ''}`);
+      if (synced.collected.length > 0) noteRoom(`Looted: ${synced.collected.map((c) => getItem(c.item.defId).name).join(', ')}`);
+      const lost = synced.lostIds.map((id) => party.find((h) => h.id === id)?.name ?? 'Hero');
+      if (lost.length > 0) noteRoom(`Trapped: ${lost.join(', ')}`);
       setMusicMood('calm');
       set({
         party: synced.party,
@@ -576,6 +678,12 @@ export const useGame = create<GameState>((set, get) => {
     }
     const goldEarned = combatGoldEarned(combat);
     const synced = syncPartyFromCombat(party, combat);
+    const speed = speedBonusGold(combat);
+    noteRoom(
+      `Cleared in ${combat.turn} round${combat.turn === 1 ? '' : 's'} (par ${speedPar(combat)}) · +${goldEarned} gold${speed > 0 ? ` incl. +${speed} speed bonus` : ''}`,
+    );
+    const fell = fallenLine(party, synced);
+    if (fell) noteRoom(fell);
     const nextGold = get().gold + goldEarned;
     if (room >= FINAL_ROOM) {
       set({ party: synced, gold: nextGold, screen: 'victory' });
@@ -583,8 +691,10 @@ export const useGame = create<GameState>((set, get) => {
     }
     // A felled boss: full heal for everyone and a draft of rare techniques; its relic comes after the draft.
     const boss = combat.units.some((u) => u.boss);
-    const recovered = boss ? bossRecovery(synced) : recoverParty(synced);
-    const offers = withRng(get, set, (rng) => generateDraftOffers(recovered, rng, { rare: boss }));
+    const mods = get().runModifiers;
+    const recovered = boss ? bossRecovery(synced) : recoverParty(synced, mods.postRoomHealMult ?? 1);
+    const rareChance = RARE_DRAFT_CHANCE * (mods.rareDraftMult ?? 1);
+    const offers = withRng(get, set, (rng) => generateDraftOffers(recovered, rng, { rare: boss, rareChance }));
     setMusicMood('calm');
     // A hero with just one legendary to raise has it picked already (they can still clear it).
     const legendaryChoices: Record<string, string> = {};
@@ -680,6 +790,11 @@ export const useGame = create<GameState>((set, get) => {
     legendaryChoices: {},
     pathChoices: [],
     runBuffs: {},
+    runModifiers: {},
+    blessingState: null,
+    blessing: null,
+    roomHistory: [],
+    seenItems: [],
     encounter: null,
     encounterResult: null,
     gold: 0,
@@ -710,7 +825,11 @@ export const useGame = create<GameState>((set, get) => {
       unlockAudio();
       startMusic();
       const party = withRng(get, set, (rng) => createParty(classIds, rng));
+      const blessingState = withRng(get, set, (rng) => generateBlessingOffer(party, rng));
+      setMusicMood('calm');
       set({
+        screen: 'blessing',
+        room: 1,
         party,
         gold: 0,
         stats: { kills: 0, turns: 0, damageDealt: 0 },
@@ -718,11 +837,82 @@ export const useGame = create<GameState>((set, get) => {
         roomStart: null,
         pathChoices: [],
         runBuffs: {},
+        runModifiers: {},
+        blessingState,
+        blessing: null,
+        roomHistory: [],
+        seenItems: [],
         encounter: null,
         encounterResult: null,
         devMode: false,
         devArm: null,
       });
+    },
+
+    pickBlessing: (id) => {
+      const { blessingState, party, gold, runModifiers } = get();
+      if (!blessingState || blessingState.step !== 'choose') return;
+      const offer = blessingState.choices.find((c) => c.id === id);
+      if (!offer) return;
+      const def = BLESSINGS[id];
+      if (def.interactive) {
+        playSfx('select');
+        set({ blessingState: { ...blessingState, selectedId: id, step: 'pick' } });
+        return;
+      }
+      const res = withRng(get, set, (rng) => applyBlessing(party, gold, runModifiers, offer, rng));
+      if (!res) return;
+      playSfx('levelup');
+      set({
+        party: res.party,
+        gold: res.gold,
+        runModifiers: res.runModifiers,
+        blessingState: {
+          ...blessingState,
+          selectedId: id,
+          step: 'summary',
+          summaryText: res.summaryText,
+        },
+      });
+    },
+
+    cancelBlessingPick: () => {
+      const blessingState = get().blessingState;
+      if (!blessingState || blessingState.step !== 'pick') return;
+      set({ blessingState: { ...blessingState, selectedId: null, step: 'choose' } });
+    },
+
+    confirmBlessingPick: (pick) => {
+      const { blessingState, party, gold, runModifiers } = get();
+      if (!blessingState || blessingState.step !== 'pick' || !blessingState.selectedId) return;
+      const offer = blessingState.choices.find((c) => c.id === blessingState.selectedId);
+      if (!offer) return;
+      const res = withRng(get, set, (rng) => applyBlessing(party, gold, runModifiers, offer, rng, pick));
+      if (!res) return;
+      playSfx('levelup');
+      set({
+        party: res.party,
+        gold: res.gold,
+        runModifiers: res.runModifiers,
+        blessingState: {
+          ...blessingState,
+          step: 'summary',
+          summaryText: res.summaryText,
+        },
+      });
+    },
+
+    finishBlessing: () => {
+      if (get().screen !== 'blessing') return;
+      const trial = !!get().runModifiers.trialByFire;
+      const bs = get().blessingState;
+      set({ blessingState: null, blessing: bs?.selectedId ? { id: bs.selectedId, summary: bs.summaryText } : null });
+      startRoom(1, trial ? { theme: 'elite' } : {});
+    },
+
+    declineBlessing: () => {
+      if (get().screen !== 'blessing') return;
+      set({ blessingState: null, runModifiers: {}, blessing: null });
       startRoom(1);
     },
 
@@ -756,6 +946,7 @@ export const useGame = create<GameState>((set, get) => {
                 theme: combat.theme,
                 party: run.party,
                 runBuffs: run.runBuffs,
+                runModifiers: run.runModifiers ?? {},
                 gold: run.gold ?? 0,
                 stats: run.stats,
               }
@@ -767,6 +958,11 @@ export const useGame = create<GameState>((set, get) => {
         legendaryChoices: run.legendaryChoices ?? {},
         pathChoices: run.pathChoices,
         runBuffs: run.runBuffs,
+        runModifiers: run.runModifiers ?? {},
+        blessingState: run.blessingState ?? null,
+        blessing: run.blessing ?? null,
+        roomHistory: run.roomHistory ?? [],
+        seenItems: run.seenItems ?? [],
         encounter: run.encounter,
         encounterResult: run.encounterResult,
         view: combat ? viewFromCombat(combat) : {},
@@ -809,8 +1005,11 @@ export const useGame = create<GameState>((set, get) => {
         restartsLeft: restartsLeft - 1,
         party: roomStart.party,
         runBuffs: roomStart.runBuffs,
+        runModifiers: roomStart.runModifiers ?? get().runModifiers,
         gold: roomStart.gold,
         stats: roomStart.stats,
+        // The replay rolls the same prizes, so forget the ones the first attempt revealed.
+        seenItems: roomStart.seenItems ?? get().seenItems,
         draftOffers: [],
         draftChoices: {},
         legendaryChoices: {},
@@ -825,13 +1024,13 @@ export const useGame = create<GameState>((set, get) => {
     backToMenu: () => {
       cancelPlayback();
       setMusicMood('menu');
-      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null });
+      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     openDev: () => {
       cancelPlayback();
       setMusicMood('calm');
-      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null });
+      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     setDevConfig: (config) => {
@@ -912,7 +1111,27 @@ export const useGame = create<GameState>((set, get) => {
       if (screen === 'combat') return;
       const next = moveItem(party, from, to);
       if (!next) return;
+      // Handing an Ember of Return to a fallen hero raises them on the spot.
+      const moved = itemAt(next, to);
+      const receiver = next.find((h) => h.id === to.heroId);
+      if (moved && getItem(moved.defId).revive && receiver && !receiver.alive) {
+        const revived = reviveWithEmber(next, receiver.id);
+        if (revived) {
+          playSfx('heal');
+          set({ party: revived });
+          return;
+        }
+      }
       playSfx('select');
+      set({ party: next });
+    },
+
+    reviveHero: (heroId) => {
+      const { screen, party } = get();
+      if (screen === 'combat') return;
+      const next = reviveWithEmber(party, heroId);
+      if (!next) return;
+      playSfx('heal');
       set({ party: next });
     },
 
@@ -1172,7 +1391,8 @@ export const useGame = create<GameState>((set, get) => {
 
     confirmDraft: () => {
       playSfx('levelup');
-      const { party, draftChoices, draftOffers, legendaryChoices } = get();
+      const { party, draftChoices, draftOffers, legendaryChoices, runModifiers } = get();
+      const maxActives = runModifiers.maxAbilities ?? MAX_ABILITIES;
       const updated = party.map((h) => {
         // The legendary upgrade lands first, on a technique known before this draft (by id, so indices don't shift).
         const legendary = legendaryChoices[h.id];
@@ -1181,18 +1401,19 @@ export const useGame = create<GameState>((set, get) => {
         const choice = draftChoices[h.id];
         // Regular fights can't raise a known technique (the UI hides it; this guards old saves too).
         if (choice?.kind === 'upgrade' && !draftOffers.find((o) => o.heroId === h.id)?.allowUpgrades) return raised;
-        return choice ? applyDraftChoice(raised, choice) : raised;
+        return choice ? applyDraftChoice(raised, choice, maxActives) : raised;
       });
       set({ party: updated, draftOffers: [], draftChoices: {}, legendaryChoices: {} });
       // Elite guards and a phylactery broken in time leave something behind.
       const combat = get().combat;
+      const picks = runModifiers.doubleRewards ? 2 : 1;
       if (combat?.phase === 'VICTORY' && combat.units.some((u) => u.boss)) {
-        const encounter = withRng(get, set, (rng) => bossRelics(rng, get().party.map((h) => h.classId)));
+        const encounter = withRng(get, set, (rng) => bossRelics(rng, get().party.map((h) => h.classId), picks, seenSet()));
         set({ screen: 'encounter', encounter, encounterResult: null, combat: null, view: {}, fx: [] });
         return;
       }
       if (combat?.phase === 'VICTORY' && combat.bonusTreasure) {
-        const encounter = withRng(get, set, (rng) => bonusTreasure(rng, get().party.map((h) => h.classId)));
+        const encounter = withRng(get, set, (rng) => bonusTreasure(rng, get().party.map((h) => h.classId), picks, seenSet()));
         set({ screen: 'encounter', encounter, encounterResult: null, combat: null, view: {}, fx: [] });
         return;
       }
@@ -1211,12 +1432,14 @@ export const useGame = create<GameState>((set, get) => {
       if (door.kind === 'campfire') {
         playSfx('door');
         set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter: generateCampfire(), encounterResult: null });
+        recordRoom({ room: room + 1, kind: 'campfire', title: 'Campfire', lines: [] });
         return;
       }
       if (door.kind === 'merchant') {
-        const encounter = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId)));
+        const encounter = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), seenSet()));
         playSfx('door');
         set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter, encounterResult: null });
+        recordRoom({ room: room + 1, kind: 'merchant', title: 'Wandering Merchant', lines: [] });
         return;
       }
       // Some unknown doors hide an ambush or a Collapsing Vault (rolled with the door).
@@ -1230,9 +1453,10 @@ export const useGame = create<GameState>((set, get) => {
         startVault(room + 1, door.seed);
         return;
       }
-      const encounter = withRng(get, set, (rng) => generateEncounter(party, rng));
+      const encounter = withRng(get, set, (rng) => generateEncounter(party, rng, [], seenSet()));
       playSfx('door');
       set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter, encounterResult: null });
+      recordRoom({ room: room + 1, kind: 'encounter', title: ENCOUNTER_INFO[encounter.kind].title, lines: [] });
     },
 
     drinkSpring: () => {
@@ -1249,10 +1473,21 @@ export const useGame = create<GameState>((set, get) => {
       if (!item || !hero) return;
       const updated = equipItem(hero, item);
       if (updated === hero) return;
-      resolveEncounter(
-        party.map((h) => (h.id === heroId ? updated : h)),
-        `${hero.name} takes the ${getItemName(item.defId)}.`,
-      );
+      const nextParty = party.map((h) => (h.id === heroId ? updated : h));
+      const remaining = encounter.picks ?? 1;
+      if (remaining > 1) {
+        playSfx('levelup');
+        set({
+          party: nextParty,
+          encounter: {
+            ...encounter,
+            items: encounter.items.filter((_, i) => i !== itemIndex),
+            picks: remaining - 1,
+          },
+        });
+        return;
+      }
+      resolveEncounter(nextParty, `${hero.name} takes the ${getItemName(item.defId)}.`);
     },
 
     takeBoon: (boonIndex, heroId) => {
@@ -1298,6 +1533,7 @@ export const useGame = create<GameState>((set, get) => {
     trainHero: (heroId, choice, cost) => {
       const { encounter, party, encounterResult } = get();
       if (encounter?.kind !== 'training' || encounterResult) return;
+      if (encounter.claimed?.includes(heroId)) return;
       const hero = party.find((h) => h.id === heroId);
       if (!hero || !hero.alive) return;
       const buff = choice.kind === 'item' ? encounter.itemBuffs[choice.uid] : undefined;
@@ -1310,10 +1546,12 @@ export const useGame = create<GameState>((set, get) => {
             ? 'unlearns old habits for a rare technique'
             : `tempers an item (${buff ? boonLabel(buff) : ''})`;
       const price = cost === 'tax' ? 'drilling until they bleed' : 'skipping their next rest';
-      resolveEncounter(
-        party.map((h) => (h.id === heroId ? updated : h)),
-        `${hero.name} ${what}, ${price}.`,
-      );
+      noteRoom(`${hero.name} ${what}, ${price}.`);
+      playSfx('levelup');
+      set({
+        party: party.map((h) => (h.id === heroId ? updated : h)),
+        encounter: { ...encounter, claimed: [...(encounter.claimed ?? []), heroId] },
+      });
     },
 
     campfire: (choice, trainPicks) => {
@@ -1346,6 +1584,7 @@ export const useGame = create<GameState>((set, get) => {
       if (!offer || offer.sold || !hero || gold < offer.price) return;
       const updated = equipItem(hero, offer.item);
       if (updated === hero) return;
+      noteRoom(`Bought ${getItem(offer.item.defId).name} for ${hero.name} (${offer.price}g)`);
       playSfx('levelup');
       set({
         gold: gold - offer.price,
@@ -1374,7 +1613,7 @@ export const useGame = create<GameState>((set, get) => {
     rerollMerchant: () => {
       const { encounter, gold } = get();
       if (encounter?.kind !== 'merchant' || gold < encounter.rerollCost) return;
-      const fresh = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId)));
+      const fresh = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), seenSet()));
       playSfx('door');
       set({
         gold: gold - encounter.rerollCost,
@@ -1385,6 +1624,7 @@ export const useGame = create<GameState>((set, get) => {
     healMerchant: () => {
       const { encounter, party, gold } = get();
       if (encounter?.kind !== 'merchant' || encounter.healed || gold < encounter.healCost) return;
+      noteRoom(`Paid the healer (${encounter.healCost}g)`);
       playSfx('levelup');
       set({
         gold: gold - encounter.healCost,
@@ -1408,13 +1648,36 @@ export const useGame = create<GameState>((set, get) => {
       if (screen !== 'encounter') return;
       // Room 7 boss reward: after the boss relic, offer a 4th hero if the party has room.
       if (encounter?.kind === 'treasure' && encounter.boss && party.length < MAX_PARTY_SIZE) {
-        const recruit = withRng(get, set, (rng) => generateRecruit(rng, party));
+        const recruit = withRng(get, set, (rng) => generateRecruit(rng, party, seenSet()));
         set({ encounter: recruit, encounterResult: null });
         return;
       }
       goToPath();
     },
   };
+});
+
+/** Item ids on offer or in hand in this state (starter gear excluded). */
+function visibleItemIds(s: GameState): string[] {
+  const ids: string[] = ownedItemIds(s.party);
+  const e = s.encounter;
+  if (e?.kind === 'treasure') ids.push(...e.items.map((it) => it.defId));
+  if (e?.kind === 'merchant') ids.push(...e.stock.map((o) => o.item.defId));
+  if (e?.kind === 'bloodShrine') for (const p of Object.values(e.offers)) if (p.reward.kind === 'item') ids.push(p.reward.item.defId);
+  if (e?.kind === 'recruit') ids.push(...ownedItemIds(e.candidates));
+  if (e?.kind === 'vault') ids.push(...e.collected.map((c) => c.item.defId));
+  for (const f of s.combat?.vault?.features ?? []) ids.push(f.item.defId);
+  for (const c of s.blessingState?.choices ?? []) ids.push(...(c.relicOffers ?? []).map((it) => it.defId));
+  return ids.filter((id) => !getItem(id).starter);
+}
+
+/** Remember every item the player has been shown, so later rolls never repeat it. */
+useGame.subscribe((s, prev) => {
+  if (s.devMode || s.screen === 'dev' || s.screen === 'select') return;
+  if (s.party === prev.party && s.encounter === prev.encounter && s.combat === prev.combat && s.blessingState === prev.blessingState) return;
+  const known = new Set(s.seenItems);
+  const fresh = [...new Set(visibleItemIds(s))].filter((id) => !known.has(id));
+  if (fresh.length > 0) useGame.setState({ seenItems: [...s.seenItems, ...fresh] });
 });
 
 useGame.subscribe(persistRun);

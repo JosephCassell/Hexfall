@@ -110,11 +110,10 @@ function areaFactor(r: number): number {
 }
 
 export function roomScaling(room: number): RoomScaling {
-  const postBoss = room > 7 ? 1.15 : 1;
+  const postBoss = room > 7 ? 1.20 : 1;
   return {
-    hp: (1 + 0.1 * (room - 1)) * postBoss,
-    // Enemies bite from the first room (0.8x) and reach ~1.5x by the final boss (+10% after Act I boss).
-    dmg: (1 + 0.01 * (room - 1)) * postBoss,
+    hp: (1 + 0.25 * (room - 1)) * postBoss,
+    dmg: (1 + 0.05 * (room - 1)) * postBoss,
   };
 }
 
@@ -149,8 +148,9 @@ export function buildRoomSpec(room: number, rng: RngHolder, theme: RoomTheme = '
   const enemies: string[] = [];
   // Elite rooms always field one dedicated Elite mini-boss plus regular escorts.
   const elitePool = ELITE_TABLE.filter((e) => e.minRoom <= room);
-  if (theme === 'elite' && elitePool.length > 0) {
-    enemies.push(weightedPick(rng, elitePool.map((e) => ({ item: e.enemyId, weight: e.weight }))));
+  const eliteFallback = elitePool.length > 0 ? elitePool : ELITE_TABLE.filter((e) => e.minRoom <= 3);
+  if (theme === 'elite' && eliteFallback.length > 0) {
+    enemies.push(weightedPick(rng, eliteFallback.map((e) => ({ item: e.enemyId, weight: e.weight }))));
   }
   // Newly unlocked archetypes debut in non-elite rooms on the room they unlock.
   if (theme !== 'elite') {

@@ -1,4 +1,4 @@
-import { getAbility } from '../../engine/data/abilities';
+import { abilityForClass, getAbility } from '../../engine/data/abilities';
 import { MAGE_MANA_TO_AP_COST, MAX_ABILITIES, MAX_PASSIVES, MEDITATE_AP_COST, MEDITATE_MANA_GAIN, ROGUE_SLIP_AWAY_COST } from '../../engine/data/constants';
 import { activeIndices, isPassiveAbility } from '../../engine/kit';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
@@ -28,6 +28,7 @@ export function ActionBar() {
   const meditate = useGame((s) => s.meditate);
   const manaSurge = useGame((s) => s.manaSurge);
   const slipAway = useGame((s) => s.slipAway);
+  const maxAbilities = useGame((s) => (s.devMode ? MAX_ABILITIES : (s.runModifiers.maxAbilities ?? MAX_ABILITIES)));
   if (!combat) return null;
   const unit = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
   const turnUnit = activeUnit(combat);
@@ -48,7 +49,7 @@ export function ActionBar() {
   /** One kit slot; `hotkey` is its 1–5 key (passives have none). */
   const renderSlot = (i: number, hotkey: number | null) => {
     const inst = unit.abilities[i];
-    const def = getAbility(inst.id);
+    const def = abilityForClass(getAbility(inst.id), unit.defId);
     const check = canCast(unit, i);
     const active = selectedAbility === i;
     const passive = !!def.passive;
@@ -56,7 +57,7 @@ export function ActionBar() {
     const stanceEffect = def.effects.find((e): e is { type: 'stance'; stance: StanceId } => e.type === 'stance');
     const disabled = locked || !check.ok;
     return (
-      <Tooltip key={`${inst.id}-${i}`} content={<AbilityTooltipContent abilityId={inst.id} level={inst.level} />}>
+      <Tooltip key={`${inst.id}-${i}`} content={<AbilityTooltipContent abilityId={inst.id} level={inst.level} classId={unit.defId} />}>
         <button
           type="button"
           disabled={disabled}
@@ -79,6 +80,16 @@ export function ActionBar() {
               <ZealPips cost={def.zealCost ?? 0} variable={def.variableZeal} />
               <PrepBadge cost={def.prepCost ?? 0} />
               <ApPips cost={def.apCost} />
+            </span>
+          )}
+          {!passive && def.requiresStance && (
+            <span className="pointer-events-none absolute bottom-1 left-1 z-10 flex" title={`Only in ${def.requiresStance} stance`}>
+              <StanceBadge stance={def.requiresStance} compact />
+            </span>
+          )}
+          {!check.ok && check.reason?.startsWith('Needs ') && !locked && (
+            <span className="pointer-events-none absolute left-7 top-1 text-[7px] font-bold uppercase leading-none text-sky-200">
+              {check.reason.replace('Needs ', 'Need ').replace(' stance', '')}
             </span>
           )}
           {!passive && stanceEffect && (
@@ -191,9 +202,16 @@ export function ActionBar() {
             </span>
             <span
               className="text-cyan-300"
-              title={(unit.prep ?? 0) > 0 ? 'Moving spends 1 Prep (0 AP) and breaks Steady' : 'Each move costs 1 AP and goes up to this many hexes'}
+              title={
+                (unit.prep ?? 0) > 0
+                  ? 'Moving spends 1 Prep (0 AP) and breaks Steady'
+                  : (unit.freeMoves ?? 0) > 0
+                    ? 'Free move (0 AP) from leaving Sentinel'
+                    : 'Each move costs 1 AP and goes up to this many hexes'
+              }
             >
               Move <b>{unit.mp}</b> hex
+              {(unit.freeMoves ?? 0) > 0 && <span className="ml-1 text-sky-300">(0 AP)</span>}
             </span>
             {(unit.maxMalice ?? 0) > 0 ? (
               <span className="text-rose-300" title="Malice: +1 on hit, +2 on backstab. Powers finishers and shadow arts.">
@@ -283,7 +301,7 @@ export function ActionBar() {
 
       <div className="flex flex-1 flex-wrap items-center gap-2.5">
         {actives.map((i, n) => renderSlot(i, n + 1))}
-        {Array.from({ length: Math.max(0, MAX_ABILITIES - actives.length) }, (_, i) => (
+        {Array.from({ length: Math.max(0, maxAbilities - actives.length) }, (_, i) => (
           <div
             key={`empty-${i}`}
             className="flex h-[68px] w-[104px] items-center justify-center rounded-lg border border-dashed border-white/10 text-[10px] text-slate-600"
@@ -441,10 +459,12 @@ export function ActionBar() {
             ? 'Hover a highlighted hex to preview area, knockback and damage. Click to cast. Right-click to cancel.'
             : unit.canTurn
               ? 'Click an arrow around your hero to choose where they face. Attacking locks facing toward the target.'
-              : unit.ap > 0 || (unit.prep ?? 0) > 0
+              : unit.ap > 0 || (unit.prep ?? 0) > 0 || (unit.freeMoves ?? 0) > 0
                 ? (unit.prep ?? 0) > 0
                   ? 'Moving uses 1 Prep (0 AP) and breaks Steady (smaller range, crit & AoE) — or hold your ground to loose heavy shots.'
-                  : 'Moving costs 1 AP (cyan hexes). Leftover AP can be saved for Guard (G): reaction attacks on enemy turns.'
+                  : (unit.freeMoves ?? 0) > 0
+                    ? 'Sentinel exit ready: your next move costs 0 AP (cyan hexes).'
+                    : 'Moving costs 1 AP (cyan hexes). Leftover AP can be saved for Guard (G): reaction attacks on enemy turns.'
                 : 'Out of action points. End the turn.'}
       </div>
       </div>

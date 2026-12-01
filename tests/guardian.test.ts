@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, endHeroTurn, guardHero, previewAbility, undoMove, useAbility } from '../src/engine/combat';
+import { createCombat, endHeroTurn, guardHero, heroMoveOptions, moveUnit, previewAbility, undoMove, useAbility } from '../src/engine/combat';
 import { getAbility } from '../src/engine/data/abilities';
-import { getItem } from '../src/engine/data/items';
+import { BOSS_RELIC_POOL, getItem } from '../src/engine/data/items';
 import {
   BASTION_ARMOR,
   BASTION_END_SHIELD,
@@ -11,6 +11,7 @@ import {
   GUARDIAN_GUARD_SHIELD,
   GUARDIAN_PUSH_SHIELD,
   SENTINEL_END_GUARD,
+  VANGUARD_EXIT_HEAL,
 } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
 import { describeAbility } from '../src/engine/describe';
@@ -471,7 +472,102 @@ describe('guardian stances & subclasses', () => {
     const rReact = endHeroTurn(rGuard.state);
     const reactDmg = rReact.events.find((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv');
     expect(reactDmg && reactDmg.type === 'DAMAGE' && reactDmg.amount).toBe(7 + 3);
-    // And on ws's turn 2 start, Aegis of Eternity retained 50% of (10 + GUARDIAN_PUSH_SHIELD 3) = 6!
-    expect(rReact.state.units.find((u) => u.id === 'ws')!.shield).toBe(Math.floor((10 + GUARDIAN_PUSH_SHIELD) * 0.5));
+    // Mover isn't pushed away, so it hits ws for 4 (10 -> 6 shield); on turn 2 start Aegis retains 50% of 6 = 3
+    expect(rReact.state.units.find((u) => u.id === 'ws')!.shield).toBe(Math.floor((10 - 4) * 0.5));
+  });
+
+  it("Shield Bash shoves on Guard reactions only in Sentinel stance with Sentinel's Crest, while active casts still shove in any stance", () => {
+    const crest = getItem('sentinels_crest');
+    expect(BOSS_RELIC_POOL).toContain('sentinels_crest');
+    expect(slotsFor('sentinels_crest')).toEqual(['head']);
+    expect(passiveLabel(crest.passives![0], 'guardian')).toContain('Sentinel');
+
+    // Without Sentinel's Crest, Guard reaction Shield Bash deals damage in Sentinel stance without pushing
+    const moverNoCrest = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
+    const gNoCrest = makeUnit('g', 'guardian', hex(0, 2), { stance: 'sentinel' });
+    const rNoCrest = guardHero(combatState([gNoCrest, moverNoCrest], { controlled: 'g' }));
+    expect(rNoCrest.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
+    expect(rNoCrest.events.some((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv')).toBe(true);
+    expect(rNoCrest.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(false);
+
+    // With Sentinel's Crest, Guard reaction Shield Bash pushes in Sentinel stance
+    const moverSentinel = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
+    const gSentinel = makeUnit('g', 'guardian', hex(0, 2), { stance: 'sentinel', passives: [...(crest.passives ?? [])] });
+    const rSentinel = guardHero(combatState([gSentinel, moverSentinel], { controlled: 'g' }));
+    expect(rSentinel.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
+    expect(rSentinel.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(true);
+
+    // Sentinel's Crest still does not push on Guard reactions in Bastion stance
+    const moverBastion = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
+    const gBastion = makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion', passives: [...(crest.passives ?? [])] });
+    const rBastion = guardHero(combatState([gBastion, moverBastion], { controlled: 'g' }));
+    expect(rBastion.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
+    expect(rBastion.events.some((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv')).toBe(true);
+    expect(rBastion.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(false);
+
+    const moverActive = makeUnit('mv', 'thrall', hex(0, 1), { hp: 40, maxHp: 40 });
+    const gActive = makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion' });
+    const rActive = useAbility(combatState([gActive, moverActive], { controlled: 'g' }), 'g', 0, hex(0, 1));
+    expect(rActive.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(true);
+  });
+
+  it('leaving Sentinel grants 1 free (0 AP) move this turn, enabling Bastion -> Sentinel -> Vanguard stance combos', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion', ap: 2, mp: 3 }), 'g_shield_bash', 'g_ground_slam', 'g_charge');
+    const e = makeUnit('e', 'thrall', hex(0, -3), { hp: 50, maxHp: 50, dormant: true });
+
+    // Leave Bastion -> Sentinel (1 AP spent, +1 AP & +2 MP refunded => 2 AP, 5 MP)
+    const r1 = useAbility(combatState([g, e], { controlled: 'g' }), 'g', 1, hex(0, 2));
+    expect(r1.ok).toBe(true);
+    const g1 = r1.state.units.find((u) => u.id === 'g')!;
+    expect(g1.stance).toBe('sentinel');
+    expect(g1.ap).toBe(2);
+    expect(g1.mp).toBe(5);
+
+    // Leave Sentinel -> Vanguard via Charge on distant foe (or spend 1 AP to leave Sentinel)
+    // Use a self/tile stance shift? Charge needs range 1-3, so move 0 AP isn't active yet; let's enter Vanguard via Charge once in range or test Ground Slam <-> Bulwark -> Charge
+    // Start in Sentinel, shift to Bastion via Bulwark (1 AP -> 1 AP left, +1 freeMove)
+    const gSen = withAbilities(makeUnit('gs', 'guardian', hex(0, 2), { stance: 'sentinel', ap: 2, mp: 3 }), 'g_shield_bash', 'g_bulwark');
+    const rLeaveSen = useAbility(combatState([gSen, e], { controlled: 'gs' }), 'gs', 1, hex(0, 2));
+    expect(rLeaveSen.ok).toBe(true);
+    const gs1 = rLeaveSen.state.units.find((u) => u.id === 'gs')!;
+    expect(gs1.stance).toBe('bastion');
+    expect(gs1.ap).toBe(1);
+    expect(gs1.freeMoves).toBe(1);
+
+    // Move consumes the free move instead of AP, leaving 1 AP to still attack
+    expect(heroMoveOptions(rLeaveSen.state, 'gs').destinations.has('0,-1')).toBe(true);
+    const rMoved = moveUnit(rLeaveSen.state, 'gs', hex(0, -1));
+    expect(rMoved.ok).toBe(true);
+    const gs2 = rMoved.state.units.find((u) => u.id === 'gs')!;
+    expect(gs2.ap).toBe(1);
+    expect(gs2.freeMoves).toBe(0);
+
+    // Undo restores freeMoves
+    const rUndo = undoMove(rMoved.state);
+    expect(rUndo.state.units.find((u) => u.id === 'gs')!.freeMoves).toBe(1);
+
+    // Unused free move clears when the turn ends
+    const rEnd = endHeroTurn(rLeaveSen.state);
+    expect(rEnd.state.units.find((u) => u.id === 'gs')!.freeMoves).toBe(0);
+  });
+
+  it('leaving Vanguard heals 6 HP and Taunts adjacent enemies for 1 turn', () => {
+    const g = withAbilities(
+      makeUnit('g', 'guardian', hex(0, 2), { stance: 'vanguard', hp: 20, maxHp: 40 }),
+      'g_shield_bash',
+      'g_bulwark',
+    );
+    const adj = makeUnit('adj', 'thrall', hex(0, 1), { hp: 30, maxHp: 30, dormant: true });
+    const far = makeUnit('far', 'thrall', hex(0, -1), { hp: 30, maxHp: 30, dormant: true });
+
+    const r = useAbility(combatState([g, adj, far], { controlled: 'g' }), 'g', 1, hex(0, 2));
+    expect(r.ok).toBe(true);
+    const gAfter = r.state.units.find((u) => u.id === 'g')!;
+    const adjAfter = r.state.units.find((u) => u.id === 'adj')!;
+    const farAfter = r.state.units.find((u) => u.id === 'far')!;
+    expect(gAfter.stance).toBe('bastion');
+    expect(gAfter.hp).toBe(20 + VANGUARD_EXIT_HEAL);
+    expect(adjAfter.statuses.find((st) => st.id === 'taunt')).toMatchObject({ id: 'taunt', duration: 1, sourceId: 'g' });
+    expect(farAfter.statuses.some((st) => st.id === 'taunt')).toBe(false);
   });
 });

@@ -22,7 +22,7 @@ import {
 import { planTurn } from './ai';
 import { generateBoard } from './board';
 import { getAbility } from './data/abilities';
-import { getItem } from './data/items';
+import { getItem, ownedItemIds } from './data/items';
 import {
   ARCHER_PREP,
   BARREL_DAMAGE,
@@ -31,6 +31,7 @@ import {
   BASTION_EXIT_MP,
   BOARD_RADIUS,
   BUMP_DAMAGE,
+  UPROOT_DAMAGE,
   EXPLOSION_BURN,
   EXPLOSION_RADIUS,
   GUARDIAN_GUARD_SHIELD,
@@ -58,7 +59,10 @@ import {
   ROGUE_KILL_MALICE,
   ROGUE_SLIP_AWAY_COST,
   SENTINEL_END_GUARD,
+  SENTINEL_EXIT_FREE_MOVES,
   SPIKE_DAMAGE,
+  VANGUARD_EXIT_HEAL,
+  VANGUARD_EXIT_TAUNT_DURATION,
   VANGUARD_PUSH_BONUS,
   VAULT_SMASH_DAMAGE,
   VOLATILE_DAMAGE,
@@ -161,6 +165,7 @@ import type {
   RoomTheme,
   StanceId,
   StatusApplication,
+  StatusInstance,
   Telegraph,
   Unit,
   VaultFeature,
@@ -179,10 +184,20 @@ const log = (ctx: Ctx, text: string, tone: LogTone = 'info') => emit(ctx, { type
 
 // ------------------------------------------------------------------ unit factories
 
-export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0): Unit {
+export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0, extraCurses: StatusApplication[] = []): Unit {
   const cls = getHeroClass(hero.classId);
   const stats = heroStats(hero);
-  const statuses = (hero.curse ?? []).map((c) => ({ id: c.status, duration: c.duration, potency: c.potency ?? 0 }));
+  const statuses: StatusInstance[] = [];
+  for (const c of [...(hero.curse ?? []), ...extraCurses]) {
+    const existing = statuses.find((st) => st.id === c.status);
+    const pot = c.potency ?? 0;
+    if (existing) {
+      existing.duration = Math.max(existing.duration, c.duration);
+      existing.potency = getStatus(c.status).stacking === 'intensify' ? existing.potency + pot : Math.max(existing.potency, pot);
+    } else {
+      statuses.push({ id: c.status, duration: c.duration, potency: pot });
+    }
+  }
   // Campfire whetstones: Empowered for the whole fight.
   if (sharpen > 0) statuses.push({ id: 'empower', duration: 99, potency: sharpen });
   const passives = heroPassives(hero);
@@ -220,7 +235,7 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0): Unit {
     prep: maxPrep,
     maxPrep,
     ...(usesPrep ? { steady: true } : {}),
-    ...(usesStances ? { stance: (passiveTotal(passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel') as StanceId, pushesThisTurn: 0 } : {}),
+    ...(usesStances ? { stance: (passiveTotal(passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel') as StanceId, pushesThisTurn: 0, freeMoves: 0 } : {}),
     initiative: cls.initiative,
     mana: startMana,
     maxMana,
@@ -246,7 +261,8 @@ export function makeEnemyUnit(s: CombatState, defId: string, pos: Hex): Unit {
   const def = getEnemy(defId);
   // Every real enemy (not objects like the phylactery) gets a flat bonus on top of room scaling.
   const bonus = def.attributes?.includes('object') ? 0 : ENEMY_BONUS_HP + (def.elite ? ELITE_BONUS_HP : 0);
-  const maxHp = Math.round(def.maxHp * s.scaling.hp) + bonus;
+  const baseHp = Math.round(def.maxHp * s.scaling.hp) + bonus;
+  const maxHp = s.enemyHpMult && s.enemyHpMult !== 1 ? Math.max(1, Math.round(baseHp * s.enemyHpMult)) : baseHp;
   return {
     id: `e${s.nextId++}`,
     team: 'enemy',
@@ -475,7 +491,7 @@ function dealDamage(
   const crit = kind === 'attack' && !!source && critRate > 0 && (critRate >= 1 || (!ctx.assumeHit && random(ctx.s) < critRate));
   const amount = computeDamage(source, target, base, kind, type, area, crit, elements, melee);
   const shatter = kind === 'attack' && hasStatus(target, 'freeze') && amount > 0;
-  const backstab = kind === 'attack' && isBackstab(source, target);
+  const backstab = kind === 'attack' && !area && isBackstab(source, target);
   const absorbed = Math.min(target.shield, amount);
   target.shield -= absorbed;
   const hpLoss = amount - absorbed;
@@ -672,6 +688,17 @@ function enterStance(ctx: Ctx, u: Unit, next: StanceId): void {
     u.mp += BASTION_EXIT_MP;
     emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: BASTION_EXIT_MP, ap: BASTION_EXIT_AP });
     log(ctx, `${u.name} leaves Bastion (+${BASTION_EXIT_AP} AP, +${BASTION_EXIT_MP} MP)!`, 'hero');
+  } else if (prev === 'sentinel' && !u.reacting) {
+    u.freeMoves = (u.freeMoves ?? 0) + SENTINEL_EXIT_FREE_MOVES;
+    log(ctx, `${u.name} leaves Sentinel (+${SENTINEL_EXIT_FREE_MOVES} free move)!`, 'hero');
+  } else if (prev === 'vanguard') {
+    healUnit(ctx, u, VANGUARD_EXIT_HEAL);
+    for (const foe of livingUnits(ctx.s, u.team === 'hero' ? 'enemy' : 'hero')) {
+      if (hexDistance(u.pos, foe.pos) === 1) {
+        applyStatus(ctx, foe, { status: 'taunt', duration: VANGUARD_EXIT_TAUNT_DURATION, potency: 0 }, u.id);
+      }
+    }
+    log(ctx, `${u.name} leaves Vanguard (+${VANGUARD_EXIT_HEAL} HP, Taunt adjacent)!`, 'hero');
   }
   const flow = stanceFlowStats(u);
   const shiftShield = flow.shieldOnShift + passiveTotal(u.passives, 'stanceShiftShield');
@@ -826,6 +853,17 @@ function onFoePushed(ctx: Ctx, source: Unit, target: Unit): void {
   }
 }
 
+function isRooted(u: Unit): boolean {
+  return u.alive && u.statuses.some((st) => st.id === 'root');
+}
+
+/** A Rooted unit forced off its hex takes UPROOT_DAMAGE (it stays Rooted where it lands). */
+function uproot(ctx: Ctx, u: Unit): void {
+  combo(ctx, u, 'uproot');
+  log(ctx, `${comboName('uproot')}! ${u.name} is torn from its roots.`, 'damage');
+  dealDamage(ctx, null, u, UPROOT_DAMAGE, 'bump');
+}
+
 function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: number, pull: boolean): void {
   const s = ctx.s;
   if (!target.alive || hexEquals(origin, target.pos)) return;
@@ -845,10 +883,17 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
     (h) => (!inBoard(s, h) && !isChasmFor(s, h, target)) || isObstacle(s, h) || !!unitAt(s, h) || (big && isPit(s, h)),
   );
 
-  for (const step of path) {
+  // Rooted units are torn free by forced movement (checked before the push, which may kill or drop it).
+  const rooted = path.length > 0 && isRooted(target);
+  for (const [i, step] of path.entries()) {
     const from = target.pos;
     target.pos = step;
     emit(ctx, { type: 'PUSH', unitId: target.id, from, to: step });
+    if (i === 0 && rooted) uproot(ctx, target);
+    if (!target.alive) {
+      onFoePushed(ctx, source, target);
+      return;
+    }
     // Shoved off the edge of the board into the chasm.
     if (!inBoard(s, step)) {
       emit(ctx, { type: 'SKIP', unitId: target.id, reason: 'Into the abyss!' });
@@ -1028,7 +1073,7 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
       if (zealGain > 0) gainZeal(ctx, caster, zealGain);
       // Rogue innate: attacks grant +1 Malice per foe hit (+2 on a backstab).
       if (foe && dealt > 0 && caster.alive && (caster.maxMalice ?? 0) > 0) {
-        gainMalice(ctx, caster, isBackstab(caster, u) ? ROGUE_BACKSTAB_MALICE : ROGUE_HIT_MALICE);
+        gainMalice(ctx, caster, !isAreaAttack(def) && isBackstab(caster, u) ? ROGUE_BACKSTAB_MALICE : ROGUE_HIT_MALICE);
       }
       // Item passive: spells set foes alight.
       const burn = def.scaling === 'intellect' && foe ? passiveTotal(caster.passives, 'spellBurn') : 0;
@@ -1074,6 +1119,10 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
       shieldUnit(ctx, u, scaledAmount(effect.amount, effect.perLevel, level) + healShieldBonus(caster));
       break;
     case 'push': {
+      const keepsReactionPush = (caster.passives ?? []).some(
+        (p) => p.kind === 'reactionPush' && p.abilityId === def.id && (caster.stance ?? 'sentinel') === p.stance,
+      );
+      if (caster.reacting && effect.skipOnReaction && !keepsReactionPush) break;
       let origin = caster.pos;
       if (def.aoe.kind === 'radius') {
         if (!hexEquals(u.pos, center)) origin = center;
@@ -1300,7 +1349,9 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
         other.pos = a;
         emit(ctx, { type: 'TELEPORT', unitId: caster.id, from: a, to: caster.pos });
         emit(ctx, { type: 'TELEPORT', unitId: other.id, from: caster.pos, to: a });
-        checkTelegraphMoved(ctx, other);
+        // Swapping a Rooted foe (or ally) rips it out of place.
+        if (isRooted(other)) uproot(ctx, other);
+        if (other.alive) checkTelegraphMoved(ctx, other);
         break;
       }
       case 'trap': {
@@ -1533,6 +1584,7 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
     u.steadyMoveUsed = false;
   }
   u.pushesThisTurn = 0;
+  u.freeMoves = 0;
   u.manaToApUsed = false;
   u.slipAwayUsed = false;
   if ((u.maxMalice ?? 0) > 0) {
@@ -1561,6 +1613,7 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
 
 function endUnitTurn(u: Unit): void {
   u.canTurn = false;
+  u.freeMoves = 0;
   if (u.alive) decrementStatuses(u);
 }
 
@@ -1844,6 +1897,14 @@ export interface CombatOptions {
   theme?: RoomTheme;
   /** Campfire Sharpen: heroes start Empowered by this much. */
   sharpen?: number;
+  /** Multiplier on enemy max HP (Marked by the Lich). */
+  enemyHpMult?: number;
+  /** Multiplier on enemy gold drops (Marked by the Lich). */
+  goldMult?: number;
+  /** Flat bonus gold awarded on victory (Trial by Fire). */
+  bonusGold?: number;
+  /** Extra start-of-combat statuses applied to every hero (Cursed Arsenal). */
+  extraCurses?: StatusApplication[];
 }
 
 export function createCombat(party: HeroRunState[], room: number, seed: number, opts: CombatOptions = {}): CombatState {
@@ -1873,8 +1934,11 @@ export function createCombat(party: HeroRunState[], room: number, seed: number, 
     theme: spec.theme,
     ...(opts.ambush ? { ambush: true } : {}),
     ...(spec.bonusTreasure ? { bonusTreasure: true } : {}),
+    ...(opts.enemyHpMult && opts.enemyHpMult !== 1 ? { enemyHpMult: opts.enemyHpMult } : {}),
+    ...(opts.goldMult && opts.goldMult !== 1 ? { goldMult: opts.goldMult } : {}),
+    ...(opts.bonusGold ? { bonusGold: opts.bonusGold } : {}),
   };
-  heroes.forEach((h, i) => s.units.push(makeHeroUnit(h, layout.heroSpawns[i], opts.sharpen ?? 0)));
+  heroes.forEach((h, i) => s.units.push(makeHeroUnit(h, layout.heroSpawns[i], opts.sharpen ?? 0, opts.extraCurses ?? [])));
   if (spec.boss) s.units.push(makeEnemyUnit(s, spec.boss, layout.bossSpawn));
   const spawns = [...layout.enemySpawns];
   if (spec.phylactery) {
@@ -1896,10 +1960,12 @@ export function createCombat(party: HeroRunState[], room: number, seed: number, 
 }
 
 /** Collapsing vault: starts immediately in COMBAT phase with no deployment step, guards already in place. */
-export function createVaultCombat(party: HeroRunState[], room: number, seed: number): CombatState {
+/** `seen`: items already offered this run, kept out of the vault's chests. */
+export function createVaultCombat(party: HeroRunState[], room: number, seed: number, seen?: ReadonlySet<string>): CombatState {
   const rng = { rng: seed };
   const heroes = party.filter((h) => h.alive);
-  const layout = generateVaultLayout(rng, heroes.length, room, party.map((h) => h.classId));
+  const taken = new Set<string>([...(seen ?? []), ...ownedItemIds(party)]);
+  const layout = generateVaultLayout(rng, heroes.length, room, party.map((h) => h.classId), taken);
   const s: CombatState = {
     room,
     radius: layout.radius,
@@ -1986,7 +2052,7 @@ export interface MoveOptions {
 export function heroMoveOptions(state: CombatState, unitId: string): MoveOptions {
   const u = getUnit(state, unitId);
   const empty: MoveOptions = { reach: new Map(), destinations: new Set() };
-  if (!u || !u.alive || statusFlags(u).preventsMove || u.mp <= 0 || ((u.prep ?? 0) < 1 && u.ap < MOVE_AP_COST)) return empty;
+  if (!u || !u.alive || statusFlags(u).preventsMove || u.mp <= 0 || ((u.prep ?? 0) < 1 && (u.freeMoves ?? 0) < 1 && u.ap < MOVE_AP_COST)) return empty;
   const reach = reachableHexes(
     u.pos,
     u.mp,
@@ -2018,7 +2084,9 @@ export function moveUnit(state: CombatState, unitId: string, dest: Hex): ActionR
   snapshot.undo = [];
   s.undo = [...state.undo, snapshot];
   const ctx: Ctx = { s, events: [] };
-  if ((u.prep ?? 0) > 0) {
+  if ((u.freeMoves ?? 0) > 0) {
+    u.freeMoves = (u.freeMoves ?? 0) - 1;
+  } else if ((u.prep ?? 0) > 0) {
     u.prep = (u.prep ?? 0) - 1;
   } else {
     u.ap -= MOVE_AP_COST;

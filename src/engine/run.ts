@@ -6,6 +6,8 @@ import {
   DRAFT_CHOICES,
   BOSS_LEGENDARY_CHOICES,
   BOSS_REVIVE_HP_PCT,
+  SPEED_BONUS_MAX,
+  SPEED_BONUS_STEP,
   LEGENDARY_DRAFT_CHANCE,
   MAX_ABILITIES,
   MERCHANT_MIN_ROOM,
@@ -162,12 +164,40 @@ export function generatePath(room: number, rng: RngHolder, scouted = false, part
 export function combatGoldEarned(combat: CombatState | null): number {
   if (!combat) return 0;
   if (combat.vault) return vaultGold(combat, (id) => getEnemy(id).gold);
+  const scaled = killGold(combat);
+  if (combat.phase !== 'VICTORY') return scaled;
+  return scaled + (combat.bonusGold ?? 0) + Math.round(scaled * speedBonusPct(combat));
+}
+
+/** Gold dropped by slain (non-summoned) foes, after any room gold multiplier. */
+function killGold(combat: CombatState): number {
   let total = 0;
   for (const u of combat.units) {
     if (u.team !== 'enemy' || u.alive || u.summonerId) continue;
     total += getEnemy(u.defId).gold;
   }
-  return total;
+  return Math.round(total * (combat.goldMult ?? 1));
+}
+
+/**
+ * Par for a fight: 4 rounds, +1 per 3 foes it opened with, +2 with a boss. Vaults have their own clock (no par).
+ */
+export function speedPar(combat: CombatState): number {
+  const foes = combat.units.filter((u) => u.team === 'enemy' && !u.summonerId && u.defId !== 'phylactery');
+  return 4 + Math.floor(foes.length / 3) + (foes.some((u) => u.boss) ? 2 : 0);
+}
+
+/** Extra share of kill gold for winning by round `rounds`: one step on par, one more per round faster. */
+export function speedBonusPct(combat: CombatState, rounds = combat.turn): number {
+  if (combat.vault) return 0;
+  const steps = speedPar(combat) - Math.max(1, rounds) + 1;
+  return Math.max(0, Math.min(SPEED_BONUS_MAX, steps * SPEED_BONUS_STEP));
+}
+
+/** Speed bonus gold a won fight added (0 otherwise). */
+export function speedBonusGold(combat: CombatState): number {
+  if (combat.vault || combat.phase !== 'VICTORY') return 0;
+  return Math.round(killGold(combat) * speedBonusPct(combat));
 }
 
 export function syncPartyFromCombat(party: HeroRunState[], combat: CombatState): HeroRunState[] {
@@ -239,6 +269,33 @@ function reviveFallen(hero: HeroRunState): HeroRunState {
   return { ...hero, backpack, alive: true, hp: Math.ceil(hero.maxHp * REVIVE_HP_PCT), fellLastRoom: true, skipNextHeal: false };
 }
 
+/** Where a fallen hero's Ember would come from: their own backpack first, then a companion's. */
+export function emberSourceFor(party: HeroRunState[], heroId: string): { heroId: string; pack: number } | null {
+  const order = [...party.filter((h) => h.id === heroId), ...party.filter((h) => h.id !== heroId)];
+  for (const h of order) {
+    const idx = reviveItemIndex(h);
+    if (idx >= 0) return { heroId: h.id, pack: idx };
+  }
+  return null;
+}
+
+/**
+ * Between rooms: burn an Ember of Return (the fallen hero's own, else a companion's) to raise them
+ * right away at REVIVE_HP_PCT HP. Null if the hero isn't fallen or nobody carries an Ember.
+ */
+export function reviveWithEmber(party: HeroRunState[], heroId: string): HeroRunState[] | null {
+  const target = party.find((h) => h.id === heroId);
+  if (!target || target.alive) return null;
+  const src = emberSourceFor(party, heroId);
+  if (!src) return null;
+  return party.map((h) => {
+    let next = h;
+    if (h.id === src.heroId) next = { ...next, backpack: backpackOf(next).map((it, i) => (i === src.pack ? null : it)) };
+    if (h.id === heroId) next = { ...next, alive: true, hp: Math.max(1, Math.ceil(next.maxHp * REVIVE_HP_PCT)), skipNextHeal: false };
+    return next;
+  });
+}
+
 /** After a boss: survivors are restored to full health; the fallen auto-revive at 50% HP without spending an Ember and still join the draft. */
 export function bossRecovery(party: HeroRunState[]): HeroRunState[] {
   return party.map((h) =>
@@ -249,11 +306,11 @@ export function bossRecovery(party: HeroRunState[]): HeroRunState[] {
 }
 
 /** Survivors heal a little; the fallen burn a revive item (if they carry one) and sit out the draft. */
-export function recoverParty(party: HeroRunState[]): HeroRunState[] {
+export function recoverParty(party: HeroRunState[], healMult = 1): HeroRunState[] {
   return party.map((hero) => {
     if (hero.alive) {
       // Training without the HP tax costs this rest.
-      const heal = hero.skipNextHeal ? 0 : Math.ceil(hero.maxHp * POST_ROOM_HEAL_PCT);
+      const heal = hero.skipNextHeal ? 0 : Math.ceil(hero.maxHp * POST_ROOM_HEAL_PCT * healMult);
       return { ...hero, hp: Math.min(hero.maxHp, hero.hp + heal), fellLastRoom: false, skipNextHeal: false };
     }
     return reviveFallen(hero);
@@ -280,9 +337,9 @@ export type DraftChoice =
 /**
  * No room left for `abilityId`'s kind (active or passive). Without an id: the active abilities are full.
  */
-export function isKitFull(hero: HeroRunState, abilityId?: string): boolean {
-  if (abilityId) return !hasRoomFor(hero.abilities, abilityId);
-  return kitCount(hero.abilities, false) >= MAX_ABILITIES;
+export function isKitFull(hero: HeroRunState, abilityId?: string, maxActives = MAX_ABILITIES): boolean {
+  if (abilityId) return !hasRoomFor(hero.abilities, abilityId, maxActives);
+  return kitCount(hero.abilities, false) >= maxActives;
 }
 
 /** A hero's first slot holds their signature ability: drafts can only replace it with an ability that explicitly `replaces` it. */
@@ -366,7 +423,7 @@ function draftWeight(id: string, counts: Partial<Record<SubclassId, number>>): n
  *
  * Offers are weighted toward subclasses of non-starter abilities the hero already knows (capped by SUBCLASS_BIAS_CAP).
  */
-export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts: { rare?: boolean } = {}): DraftOffer[] {
+export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts: { rare?: boolean; rareChance?: number } = {}): DraftOffer[] {
   const offers = party
     .filter((h) => h.alive && !h.fellLastRoom)
     .map((hero) => {
@@ -432,24 +489,24 @@ export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts:
     );
     offer.options = [found, ...offer.options].slice(0, DRAFT_CHOICES);
   };
-  addLucky(RARE_DRAFT_CHANCE, unlearnedRares);
+  addLucky(opts.rareChance ?? RARE_DRAFT_CHANCE, unlearnedRares);
   addLucky(LEGENDARY_DRAFT_CHANCE, unlearnedLegendaries);
   return offers;
 }
 
-export function isChoiceComplete(hero: HeroRunState, choice: DraftChoice | undefined): boolean {
+export function isChoiceComplete(hero: HeroRunState, choice: DraftChoice | undefined, maxActives = MAX_ABILITIES): boolean {
   if (!choice) return false;
   if (choice.kind === 'learn') {
     if (choice.promoteIndex !== undefined) {
       return !isPassiveAbility(choice.abilityId) && promotablePrimaryIndices(hero).includes(choice.promoteIndex);
     }
     if (choice.replaceIndex !== undefined) return canReplaceWith(hero, choice.replaceIndex, choice.abilityId);
-    return !isKitFull(hero, choice.abilityId);
+    return !isKitFull(hero, choice.abilityId, maxActives);
   }
   return true;
 }
 
-export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice): HeroRunState {
+export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice, maxActives = MAX_ABILITIES): HeroRunState {
   switch (choice.kind) {
     case 'skip':
       return hero;
@@ -474,7 +531,7 @@ export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice): HeroR
         if (!canReplaceWith(hero, choice.replaceIndex, choice.abilityId)) return hero;
         return { ...hero, abilities: hero.abilities.map((a, i) => (i === choice.replaceIndex ? learned : a)) };
       }
-      if (!isKitFull(hero, choice.abilityId)) return { ...hero, abilities: sortKit([...hero.abilities, learned]) };
+      if (!isKitFull(hero, choice.abilityId, maxActives)) return { ...hero, abilities: sortKit([...hero.abilities, learned]) };
       return hero;
     }
   }

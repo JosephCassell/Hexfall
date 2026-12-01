@@ -1,5 +1,5 @@
 import { STAT_INFO } from '../../engine/data/items';
-import { getAbility } from '../../engine/data/abilities';
+import { abilityForClass, getAbility, universalCostNote } from '../../engine/data/abilities';
 import { MAX_ABILITY_LEVEL } from '../../engine/data/constants';
 import { getStance } from '../../engine/data/stances';
 import { cooldownLabel, DAMAGE_TYPE_INFO, describeAbility, ELEMENT_INFO } from '../../engine/describe';
@@ -105,8 +105,19 @@ const RARITY_STYLE = {
   legendary: 'text-amber-300',
 } as const;
 
-export function AbilityTooltipContent({ abilityId, level = 1, compareLevel }: { abilityId: string; level?: number; compareLevel?: number }) {
-  const def = getAbility(abilityId);
+export function AbilityTooltipContent({
+  abilityId,
+  level = 1,
+  compareLevel,
+  classId,
+}: {
+  abilityId: string;
+  level?: number;
+  compareLevel?: number;
+  /** The hero who'd cast it: universal techniques show that class's cost. */
+  classId?: string;
+}) {
+  const def = abilityForClass(getAbility(abilityId), classId);
   const d = describeAbility(abilityId, level);
   const next = compareLevel !== undefined ? describeAbility(abilityId, compareLevel) : null;
   const stanceEffect = def.effects.find((e): e is { type: 'stance'; stance: StanceId } => e.type === 'stance');
@@ -171,6 +182,14 @@ export function AbilityTooltipContent({ abilityId, level = 1, compareLevel }: { 
             <span className="text-right text-emerald-300">{def.prepCost}</span>
           </>
         )}
+        {def.requiresStance && (
+          <>
+            <span className="text-slate-500">Only in</span>
+            <span className="text-right font-semibold" style={{ color: getStance(def.requiresStance).color }}>
+              {getStance(def.requiresStance).name} stance
+            </span>
+          </>
+        )}
         {stanceEffect && (
           <>
             <span className="text-slate-500">Stance</span>
@@ -222,6 +241,12 @@ export function AbilityTooltipContent({ abilityId, level = 1, compareLevel }: { 
             </span>
           </li>
         ))}
+        {def.owner === 'universal' && (
+          <li className="flex gap-1.5 leading-snug text-sky-200/90">
+            <span className="text-violet-400">›</span>
+            <span>{universalCostNote(classId)}</span>
+          </li>
+        )}
       </ul>
       {d.flavor && <p className="border-t border-white/5 pt-1.5 italic text-slate-500">{d.flavor}</p>}
     </div>

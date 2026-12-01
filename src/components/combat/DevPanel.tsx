@@ -42,7 +42,7 @@ function HeroLoadout({ heroId }: { heroId: string }) {
       </div>
       {hero.abilities.map((a, i) => (
         <div key={a.id} className="flex items-center gap-1">
-          <Tooltip content={<AbilityTooltipContent abilityId={a.id} level={a.level} />} className="min-w-0 flex-1">
+          <Tooltip content={<AbilityTooltipContent abilityId={a.id} level={a.level} classId={hero.classId} />} className="min-w-0 flex-1">
             <span className="block truncate text-[11px] text-slate-200">{getAbility(a.id).name}</span>
           </Tooltip>
           <select

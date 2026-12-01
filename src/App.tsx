@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { playSfx, startMusic, toggleMusic, unlockAudio } from './audio/audio';
 import { ArtDefs } from './components/art/HeroArt';
 import { AudioControls } from './components/ui/AudioControls';
+import { BlessingScreen } from './components/BlessingScreen';
 import { CombatScreen } from './components/combat/CombatScreen';
 import { DevRoom } from './components/DevRoom';
 import { DraftModal } from './components/DraftModal';
@@ -44,6 +45,7 @@ export default function App() {
       </svg>
       {screen !== 'combat' && <AudioControls className="fixed right-4 top-4 z-50" />}
       {screen === 'select' && <PartySelect />}
+      {screen === 'blessing' && <BlessingScreen />}
       {screen === 'dev' && <DevRoom />}
       {screen === 'combat' && <CombatScreen />}
       {screen === 'draft' && <DraftModal />}

@@ -96,7 +96,7 @@ function ReceiveNote({ hero, item }: { hero: HeroRunState; item: ItemInstance })
   return <p className="text-[10px] text-rose-300/80">No free slot and the backpack is full.</p>;
 }
 
-function Treasure({ items }: { items: ItemInstance[] }) {
+function Treasure({ items, picks = 1 }: { items: ItemInstance[]; picks?: number }) {
   const party = useGame((s) => s.party);
   const take = useGame((s) => s.takeTreasure);
   const [itemIndex, setItemIndex] = useState<number | null>(null);
@@ -107,6 +107,11 @@ function Treasure({ items }: { items: ItemInstance[] }) {
 
   return (
     <>
+      {picks > 1 && (
+        <div className="mt-4 rounded-full border border-amber-300/40 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200">
+          Double Spoils: {picks} picks remaining
+        </div>
+      )}
       <div className="mt-6 flex flex-wrap justify-center gap-4">
         {items.map((it, i) => {
           const def = getItem(it.defId);
@@ -125,7 +130,7 @@ function Treasure({ items }: { items: ItemInstance[] }) {
           );
         })}
       </div>
-      <Hint>{item ? 'Now choose who carries it.' : 'Choose one item to take.'}</Hint>
+      <Hint>{item ? 'Now choose who carries it.' : `Choose ${picks > 1 ? `an item (${picks} remaining)` : 'one item to take'}.`}</Hint>
       <div className="mt-3 flex flex-wrap justify-center gap-3">
         {party.map((h) => {
           const chosen = h.id === hp.heroId;
@@ -146,7 +151,12 @@ function Treasure({ items }: { items: ItemInstance[] }) {
       <button
         type="button"
         disabled={!ready}
-        onClick={() => itemIndex !== null && hero && take(itemIndex, hero.id)}
+        onClick={() => {
+          if (itemIndex !== null && hero) {
+            take(itemIndex, hero.id);
+            setItemIndex(null);
+          }
+        }}
         className="btn-arcane mt-6 px-10 py-3 text-white"
       >
         {item && hero ? `Give ${itemName(item)} to ${hero.name}` : 'Take item'}
@@ -429,26 +439,27 @@ function Training({
   rares,
   itemBuffs,
   taxPct,
+  claimed = [],
+  onLeave,
 }: {
   rares: Record<string, string>;
   itemBuffs: Record<string, Boon>;
   taxPct: number;
+  claimed?: string[];
+  onLeave: () => void;
 }) {
   const party = useGame((s) => s.party);
   const trainHero = useGame((s) => s.trainHero);
-  const [heroId, setHeroId] = useState<string | null>(null);
-  const [choice, setChoice] = useState<TrainingChoice | null>(null);
+  const [choicesByHero, setChoicesByHero] = useState<Record<string, TrainingChoice | undefined>>({});
   const [cost, setCost] = useState<TrainingCost>('noHeal');
-  const hero = party.find((h) => h.id === heroId) ?? null;
-  const buff = choice?.kind === 'item' ? itemBuffs[choice.uid] : undefined;
-  const preview = hero && choice ? train(hero, choice, rares[hero.id], cost, taxPct, buff) : null;
-  const same = (a: TrainingChoice | null, b: TrainingChoice) => {
-    if (!a || !b || a.kind !== b.kind) return false;
+  const same = (a: TrainingChoice | undefined, b: TrainingChoice) => {
+    if (!a || a.kind !== b.kind) return false;
     if (a.kind === 'item' && b.kind === 'item') return a.uid === b.uid;
     if (a.kind !== 'item' && b.kind !== 'item') return a.index === b.index;
     return false;
   };
-  const toggle = (c: TrainingChoice) => setChoice(same(choice, c) ? null : c);
+  const toggle = (heroId: string, c: TrainingChoice) =>
+    setChoicesByHero((prev) => ({ ...prev, [heroId]: same(prev[heroId], c) ? undefined : c }));
 
   return (
     <>
@@ -460,111 +471,112 @@ function Training({
           </Card>
         ))}
       </div>
-      <Hint>One hero trains: upgrade any technique (including legendaries), swap a starter for a rare, or temper an item’s highest stat.</Hint>
+      <Hint>Each hero can train once: upgrade any technique (including legendaries), swap a starter for a rare, or temper an item’s highest stat.</Hint>
       <div className="mt-3 flex flex-wrap justify-center gap-3">
         {party.map((h) => {
           if (!h.alive) return null;
-          const chosen = h.id === heroId;
+          const isClaimed = claimed.includes(h.id);
+          const choice = choicesByHero[h.id];
+          const buff = choice?.kind === 'item' ? itemBuffs[choice.uid] : undefined;
+          const preview = !isClaimed && choice ? train(h, choice, rares[h.id], cost, taxPct, buff) : null;
           const rare = rares[h.id];
           return (
-            <HeroSheet
-              key={h.id}
-              hero={h}
-              active={chosen}
-              preview={chosen && preview ? preview : undefined}
-              onClick={() => {
-                if (!chosen) setChoice(null);
-                setHeroId(h.id);
-              }}
-            >
-              <div className="space-y-1">
-                <div className="panel-title">Techniques</div>
-                {h.abilities.map((a, i) => (
-                  <div key={a.id} className="space-y-0.5">
-                    <AbilityRow
-                      id={a.id}
-                      level={a.level}
-                      compareLevel={chosen && same(choice, { kind: 'upgrade', index: i }) ? a.level + 1 : undefined}
-                      action={a.level >= maxLevelOf(a.id) ? 'Max' : 'Upgrade'}
-                      disabled={a.level >= maxLevelOf(a.id)}
-                      selected={chosen && same(choice, { kind: 'upgrade', index: i })}
-                      onAction={() => {
-                        setHeroId(h.id);
-                        toggle({ kind: 'upgrade', index: i });
-                      }}
-                    />
-                    {rare && isStarterAbility(a.id) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setHeroId(h.id);
-                          toggle({ kind: 'swap', index: i });
-                        }}
-                        className={`w-full rounded px-1.5 py-0.5 text-left text-[10px] font-semibold ${
-                          chosen && same(choice, { kind: 'swap', index: i })
-                            ? 'bg-violet-500 text-white'
-                            : 'bg-violet-500/10 text-violet-200 hover:bg-violet-500/25'
-                        }`}
-                      >
-                        ⇄ Swap for rare: {getAbility(rare).name}
-                      </button>
+            <HeroSheet key={h.id} hero={h} active={!isClaimed && !!preview} preview={preview ?? undefined}>
+              {isClaimed ? (
+                <div className="rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-1.5 text-center text-[11px] font-semibold text-emerald-300">
+                  Trained ✓
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <div className="panel-title">Techniques</div>
+                    {h.abilities.map((a, i) => (
+                      <div key={a.id} className="space-y-0.5">
+                        <AbilityRow
+                          id={a.id}
+                          level={a.level}
+                          compareLevel={same(choice, { kind: 'upgrade', index: i }) ? a.level + 1 : undefined}
+                          action={a.level >= maxLevelOf(a.id) ? 'Max' : 'Upgrade'}
+                          disabled={a.level >= maxLevelOf(a.id)}
+                          selected={same(choice, { kind: 'upgrade', index: i })}
+                          onAction={() => toggle(h.id, { kind: 'upgrade', index: i })}
+                        />
+                        {rare && isStarterAbility(a.id) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggle(h.id, { kind: 'swap', index: i });
+                            }}
+                            className={`w-full rounded px-1.5 py-0.5 text-left text-[10px] font-semibold ${
+                              same(choice, { kind: 'swap', index: i })
+                                ? 'bg-violet-500 text-white'
+                                : 'bg-violet-500/10 text-violet-200 hover:bg-violet-500/25'
+                            }`}
+                          >
+                            ⇄ Swap for rare: {getAbility(rare).name}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {rare && (
+                      <Tooltip content={<AbilityTooltipContent abilityId={rare} />}>
+                        <span className="text-[10px] text-violet-300/80 underline decoration-dotted">Rare on offer: {getAbility(rare).name}</span>
+                      </Tooltip>
                     )}
                   </div>
-                ))}
-                {rare && (
-                  <Tooltip content={<AbilityTooltipContent abilityId={rare} />}>
-                    <span className="text-[10px] text-violet-300/80 underline decoration-dotted">Rare on offer: {getAbility(rare).name}</span>
-                  </Tooltip>
-                )}
-              </div>
 
-              <div className="mt-2 space-y-1 border-t border-white/10 pt-2">
-                <div className="panel-title">Temper Gear</div>
-                {h.items.map((it) => {
-                  const itBuff = itemBuffs[it.uid];
-                  const selected = chosen && same(choice, { kind: 'item', uid: it.uid });
-                  return (
-                    <div
-                      key={it.uid}
-                      className={`flex items-center gap-1.5 rounded-md border p-1 ${selected ? 'border-amber-300/70 bg-amber-400/10' : 'border-white/5'}`}
-                    >
-                      <ItemChip item={it} compact classId={h.classId} />
-                      <div className="min-w-0 flex-1 text-[10px] leading-tight">
-                        <div className="truncate text-slate-200">{itemName(it)}</div>
-                        <div className="font-semibold text-emerald-300">{itBuff ? boonLabel(itBuff) : 'No positive stats'}</div>
-                      </div>
-                      {itBuff && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setHeroId(h.id);
-                            toggle({ kind: 'item', uid: it.uid });
-                          }}
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            selected ? 'bg-amber-500 text-white' : 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/30'
-                          }`}
+                  <div className="mt-2 space-y-1 border-t border-white/10 pt-2">
+                    <div className="panel-title">Temper Gear</div>
+                    {h.items.map((it) => {
+                      const itBuff = itemBuffs[it.uid];
+                      const selected = same(choice, { kind: 'item', uid: it.uid });
+                      return (
+                        <div
+                          key={it.uid}
+                          className={`flex items-center gap-1.5 rounded-md border p-1 ${selected ? 'border-amber-300/70 bg-amber-400/10' : 'border-white/5'}`}
                         >
-                          {selected ? 'Chosen' : 'Hone'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {h.items.length === 0 && <span className="text-[10px] text-slate-500">No worn gear</span>}
-              </div>
+                          <ItemChip item={it} compact classId={h.classId} />
+                          <div className="min-w-0 flex-1 text-[10px] leading-tight">
+                            <div className="truncate text-slate-200">{itemName(it)}</div>
+                            <div className="font-semibold text-emerald-300">{itBuff ? boonLabel(itBuff) : 'No positive stats'}</div>
+                          </div>
+                          {itBuff && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggle(h.id, { kind: 'item', uid: it.uid });
+                              }}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                selected ? 'bg-amber-500 text-white' : 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/30'
+                              }`}
+                            >
+                              {selected ? 'Chosen' : 'Hone'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {h.items.length === 0 && <span className="text-[10px] text-slate-500">No worn gear</span>}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!preview || !choice}
+                    onClick={() => choice && trainHero(h.id, choice, cost)}
+                    className="mt-2 w-full rounded border border-orange-400/50 bg-orange-500/20 px-2 py-1.5 text-[11px] font-semibold text-orange-100 transition hover:bg-orange-500/35 disabled:opacity-35"
+                  >
+                    {choice ? `Train (${cost === 'tax' ? `-${Math.round(taxPct * 100)}% max HP` : 'no next-fight heal'})` : 'Choose training'}
+                  </button>
+                </>
+              )}
             </HeroSheet>
           );
         })}
       </div>
-      <button
-        type="button"
-        disabled={!preview || !hero || !choice}
-        onClick={() => hero && choice && trainHero(hero.id, choice, cost)}
-        className="btn-arcane mt-6 px-10 py-3 text-white"
-      >
-        {hero && choice ? `${hero.name} trains (${trainingCostLabel(cost, taxPct).toLowerCase()})` : 'Train'}
+      <button type="button" onClick={onLeave} className="btn-arcane mt-6 px-10 py-3 text-white">
+        Leave Training Grounds
       </button>
     </>
   );
@@ -855,7 +867,7 @@ function Campfire({ restPct, sharpen }: { restPct: number; sharpen: number }) {
                       return (
                         <Tooltip
                           key={a.id}
-                          content={<AbilityTooltipContent abilityId={a.id} level={a.level} compareLevel={upgradable ? a.level + 1 : undefined} />}
+                          content={<AbilityTooltipContent abilityId={a.id} level={a.level} compareLevel={upgradable ? a.level + 1 : undefined} classId={h.classId} />}
                           width="w-72"
                           className="block w-full"
                         >
@@ -1002,7 +1014,7 @@ function Recruit({ candidates }: { candidates: HeroRunState[] }) {
                 {c.abilities.map((a) => {
                   const def = getAbility(a.id);
                   return (
-                    <Tooltip key={a.id} content={<AbilityTooltipContent abilityId={a.id} level={a.level} />}>
+                    <Tooltip key={a.id} content={<AbilityTooltipContent abilityId={a.id} level={a.level} classId={c.classId} />}>
                       <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-200">
                         <AbilityIcon icon={def.icon} size={11} />
                         <span>{def.name}</span>
@@ -1074,11 +1086,19 @@ export function EncounterScreen() {
       ) : (
         <>
           {encounter.kind === 'spring' && <Spring healPct={encounter.healPct} />}
-          {encounter.kind === 'treasure' && <Treasure items={encounter.items} />}
+          {encounter.kind === 'treasure' && <Treasure items={encounter.items} picks={encounter.picks} />}
           {encounter.kind === 'shrine' && <Shrine boons={encounter.boons} />}
           {encounter.kind === 'altar' && <Altar offers={encounter.offers} />}
           {encounter.kind === 'bloodShrine' && <BloodShrine offers={encounter.offers} claimed={encounter.claimed} onLeave={leave} />}
-          {encounter.kind === 'training' && <Training rares={encounter.rares} itemBuffs={encounter.itemBuffs} taxPct={encounter.taxPct} />}
+          {encounter.kind === 'training' && (
+            <Training
+              rares={encounter.rares}
+              itemBuffs={encounter.itemBuffs}
+              taxPct={encounter.taxPct}
+              claimed={encounter.claimed}
+              onLeave={leave}
+            />
+          )}
           {encounter.kind === 'campfire' && <Campfire restPct={encounter.restPct} sharpen={encounter.sharpen} />}
           {encounter.kind === 'recruit' && <Recruit candidates={encounter.candidates} />}
           {encounter.kind === 'merchant' && (
@@ -1091,7 +1111,7 @@ export function EncounterScreen() {
               onLeave={leave}
             />
           )}
-          {encounter.kind !== 'bloodShrine' && encounter.kind !== 'merchant' && (
+          {encounter.kind !== 'bloodShrine' && encounter.kind !== 'training' && encounter.kind !== 'merchant' && (
             <button type="button" onClick={leave} className="mt-3 text-[11px] text-slate-500 hover:text-slate-300">
               Walk away
             </button>

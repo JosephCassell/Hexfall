@@ -46,6 +46,20 @@ describe('run persistence', () => {
     expect(loaded!.version).toBe(4);
   });
 
+  it('keeps room history and the chosen blessing, defaulting them for older saves', () => {
+    const store = memoryStore();
+    const roomHistory = [{ room: 1, kind: 'combat' as const, title: 'Battle', lines: ['Foes: 3× Ghoul', 'Cleared in 4 rounds · +12 gold'] }];
+    saveRun({ ...sampleRun(), roomHistory, blessing: { id: 'merchants_purse', summary: '+100 Gold.' } }, store);
+    const loaded = loadRun(store)!;
+    expect(loaded.roomHistory).toEqual(roomHistory);
+    expect(loaded.blessing).toEqual({ id: 'merchants_purse', summary: '+100 Gold.' });
+
+    const old = memoryStore();
+    saveRun(sampleRun(), old);
+    expect(loadRun(old)!.roomHistory).toEqual([]);
+    expect(loadRun(old)!.blessing).toBeNull();
+  });
+
   it('returns null when nothing is saved', () => {
     expect(loadRun(memoryStore())).toBeNull();
   });

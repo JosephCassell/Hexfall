@@ -10,7 +10,7 @@ import { getEnemy } from '../engine/data/enemies';
 import { isHeroClassId } from '../engine/data/heroes';
 import { getItem } from '../engine/data/items';
 import { orderStartingKit, type DraftChoice, type DraftOffer } from '../engine/run';
-import type { CombatState, Door, Encounter, HeroRunState, RoomTheme, RunBuffs } from '../engine/types';
+import type { BlessingState, ChosenBlessing, CombatState, Door, Encounter, HeroRunState, RoomRecord, RoomTheme, RunBuffs, RunModifiers } from '../engine/types';
 
 export const RUN_KEY = 'hexfall.run.v4';
 const VERSION = 4;
@@ -31,6 +31,8 @@ export interface SavedRun {
   legendaryChoices?: Record<string, string>;
   pathChoices: Door[];
   runBuffs: RunBuffs;
+  runModifiers?: RunModifiers;
+  blessingState?: BlessingState | null;
   encounter: Encounter | null;
   encounterResult: string | null;
   gold?: number;
@@ -38,6 +40,12 @@ export interface SavedRun {
   restartsLeft?: number;
   /** How the current room began, for Restart Level. */
   roomStart?: RoomStart | null;
+  /** Rooms visited so far (missing in older saves). */
+  roomHistory?: RoomRecord[];
+  /** The starting Blessing taken, if any (missing in older saves). */
+  blessing?: ChosenBlessing | null;
+  /** Item ids offered or owned this run, never offered again (missing in older saves). */
+  seenItems?: string[];
 }
 
 /** Everything needed to replay the current room from its first moment (same layout, same party). */
@@ -49,12 +57,15 @@ export interface RoomStart {
   theme?: RoomTheme;
   party: HeroRunState[];
   runBuffs: RunBuffs;
+  runModifiers?: RunModifiers;
   gold: number;
   stats: { kills: number; turns: number; damageDealt: number };
+  /** Items seen before the room began (a restart re-rolls the same prizes). */
+  seenItems?: string[];
 }
 
-export type SavedScreen = 'combat' | 'draft' | 'path' | 'encounter';
-const SCREENS: SavedScreen[] = ['combat', 'draft', 'path', 'encounter'];
+export type SavedScreen = 'blessing' | 'combat' | 'draft' | 'path' | 'encounter';
+const SCREENS: SavedScreen[] = ['blessing', 'combat', 'draft', 'path', 'encounter'];
 
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -94,6 +105,13 @@ function validate(run: SavedRun): void {
     h.abilities.forEach((a) => getAbility(a.id));
     if (!h.baseStats || !Array.isArray(h.items)) throw new Error('stats');
     h.items.forEach((it) => getItem(it.defId));
+  }
+  if (run.screen === 'blessing' && !run.blessingState) throw new Error('blessing');
+  if (run.blessingState) {
+    for (const c of run.blessingState.choices ?? []) {
+      if (c.abilityOffers) Object.values(c.abilityOffers).forEach((ids) => ids.forEach((id) => getAbility(id)));
+      if (c.relicOffers) c.relicOffers.forEach((it) => getItem(it.defId));
+    }
   }
   if (run.screen === 'encounter' && !run.encounter) throw new Error('encounter');
   if (run.encounter?.kind === 'treasure') run.encounter.items.forEach((it) => getItem(it.defId));
@@ -141,9 +159,14 @@ export function loadRun(store: KV | null = storage()): SavedRun | null {
     run.legendaryChoices ??= {};
     run.pathChoices ??= [];
     run.runBuffs ??= {};
+    run.runModifiers ??= {};
+    run.blessingState ??= null;
     run.encounter ??= null;
     run.encounterResult ??= null;
     run.gold ??= 0;
+    run.roomHistory ??= [];
+    run.seenItems = (run.seenItems ?? []).filter((id) => typeof id === 'string');
+    run.blessing ??= null;
     if (run.combat?.vault) {
       // Saves from before vault chests and gold piles.
       run.combat.vault.chests ??= [];

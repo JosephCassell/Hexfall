@@ -9,6 +9,8 @@ import { getHeroClass } from '../engine/data/heroes';
 import { backpackOf, EQUIP_SLOTS, itemAt, itemInSlot, moveIssue, SLOT_INFO, slotsFor, type ItemLoc } from '../engine/inventory';
 import { itemName } from '../engine/encounters';
 import { heroStats } from '../engine/stats';
+import { emberSourceFor } from '../engine/run';
+import { REVIVE_HP_PCT } from '../engine/data/constants';
 import type { HeroRunState, ItemInstance } from '../engine/types';
 import { useGame } from '../store/gameStore';
 import { AbilityIcon } from './art/AbilityIcon';
@@ -110,7 +112,10 @@ function HeroGear({
   onDrop: (loc: ItemLoc) => void;
 }) {
   const cls = getHeroClass(hero.classId);
+  const revive = useGame((s) => s.reviveHero);
   const valid = (loc: ItemLoc) => !!held && moveIssue(party, held, loc) === null;
+  const ember = hero.alive ? null : emberSourceFor(party, hero.id);
+  const emberOwner = ember ? party.find((h) => h.id === ember.heroId) : undefined;
   const pack = backpackOf(hero);
   return (
     <div className="panel flex w-[300px] flex-col gap-2 p-3" style={{ boxShadow: `inset 3px 0 0 ${cls.color}` }}>
@@ -121,9 +126,29 @@ function HeroGear({
           <div className="text-[10px] uppercase tracking-wider" style={{ color: cls.color }}>
             {cls.name}
           </div>
-          <HpBar hp={hero.hp} maxHp={hero.maxHp} className="mt-1" />
+          {hero.alive ? (
+            <HpBar hp={hero.hp} maxHp={hero.maxHp} className="mt-1" />
+          ) : (
+            <div className="mt-1 font-display text-xs tracking-widest text-rose-400">FALLEN</div>
+          )}
         </div>
       </div>
+      {!hero.alive && (
+        <div className="rounded-md border border-amber-300/30 bg-amber-400/5 p-2 text-[11px] text-slate-300">
+          {ember ? (
+            <button
+              type="button"
+              onClick={() => revive(hero.id)}
+              className="w-full rounded border border-amber-300/60 bg-amber-400/15 px-2 py-1 font-semibold text-amber-100 transition-colors hover:bg-amber-400/30"
+            >
+              Revive with {emberOwner && emberOwner.id !== hero.id ? `${emberOwner.name}'s` : 'their'} Ember of Return ({Math.round(REVIVE_HP_PCT * 100)}% HP)
+            </button>
+          ) : (
+            <span>No Ember of Return in the party. Rest at a campfire or visit the merchant's healer to revive {hero.name}.</span>
+          )}
+          {ember && <p className="mt-1 text-[10px] text-slate-500">Or drag an Ember of Return into {hero.name}'s backpack.</p>}
+        </div>
+      )}
       <StatGrid stats={heroStats(hero)} />
       <div>
         <div className="panel-title mb-1">Equipped</div>
@@ -200,6 +225,9 @@ export function PartyGear() {
                 .map((sl) => SLOT_INFO[sl].name.toLowerCase())
                 .join(' or ')}
               , or any backpack space. Click a highlighted spot (Esc to cancel).
+              {getItem(heldItem.defId).revive && party.some((h) => !h.alive) && (
+                <b className="text-amber-200"> Drop it in a fallen hero's backpack to revive them now.</b>
+              )}
             </span>
             <button
               type="button"

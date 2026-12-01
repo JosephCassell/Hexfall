@@ -1,6 +1,6 @@
 /** Elemental reactions between statuses, hazards and attacks — data the engine, logs and tooltips share. */
 
-import { BARREL_DAMAGE, SHATTER_MULT, VOLATILE_DAMAGE } from './data/constants';
+import { BARREL_DAMAGE, SHATTER_MULT, UPROOT_DAMAGE, VOLATILE_DAMAGE } from './data/constants';
 import type { AbilityDef, ComboId, StatusId } from './types';
 
 export interface ComboInfo {
@@ -23,6 +23,12 @@ export const COMBOS: Record<ComboId, ComboInfo> = {
     name: 'Rupture',
     color: '#fb7185',
     text: 'Knocking a Bleeding unit into a wall, pillar or unit tears its wounds: extra damage equal to its Bleed.',
+    helpful: true,
+  },
+  uproot: {
+    name: 'Uproot',
+    color: '#a3e635',
+    text: `Forcibly moving a Rooted unit (push, pull or swap) tears it free: ${UPROOT_DAMAGE} damage.`,
     helpful: true,
   },
   detonate: {
@@ -62,4 +68,5 @@ export const STATUS_COMBOS: Partial<Record<StatusId, ComboId[]>> = {
   freeze: ['shatter', 'extinguish', 'thaw'],
   burn: ['detonate', 'thaw', 'extinguish'],
   bleed: ['rupture'],
+  root: ['uproot'],
 };

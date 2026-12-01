@@ -1,5 +1,5 @@
 import { MAX_ABILITY_LEVEL } from './constants';
-import type { AbilityDef, DamageElement, DamageStat, DamageType, SubclassId, VfxKind } from '../types';
+import type { AbilityDef, DamageElement, DamageStat, DamageType, HeroClassId, StanceId, SubclassId, VfxKind } from '../types';
 
 type AbilitySpec = Omit<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'> &
   Partial<Pick<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'>>;
@@ -237,7 +237,7 @@ const GUARDIAN: AbilityDef[] = [
     aoe: SINGLE,
     effects: [
       { type: 'damage', amount: 7, perLevel: 4 },
-      { type: 'push', distance: 1 },
+      { type: 'push', distance: 1, skipOnReaction: true },
     ],
     vfx: 'smash',
   }),
@@ -705,7 +705,7 @@ const GUARDIAN: AbilityDef[] = [
     rarity: 'legendary',
     icon: 'wall',
     flavor: 'Raise an unbroken wall of steel and vow around your entire party.',
-    apCost: 2,
+    apCost: 1,
     cooldown: 3,
     range: SELF,
     target: 'self',
@@ -948,15 +948,14 @@ const ARCHER: AbilityDef[] = [
     owner: 'archer',
     icon: 'blood',
     flavor: 'Jagged iron that twists on the way out.',
+    replaces: ['a_quick_shot'],
     apCost: 1,
-    cooldown: 1,
     range: { min: 2, max: 5 },
     los: true,
     target: 'enemy',
     aoe: SINGLE,
     effects: [
-      { type: 'damage', amount: 6, perLevel: 4, critBonus: 25 },
-      { type: 'status', status: 'bleed', duration: 2, potency: 2, perLevel: 1 },
+      { type: 'damage', amount: 5, perLevel: 4, critBonus: 25 },
     ],
     projectile: 'arrow',
     vfx: 'slash',
@@ -1407,7 +1406,8 @@ const MAGE: AbilityDef[] = [
     owner: 'mage',
     icon: 'blink',
     flavor: 'Fold space and step through.',
-    apCost: 1,
+    apCost: 0,
+    manaCost: 2, 
     cooldown: 2,
     range: { min: 1, max: 5 },
     target: 'emptyTile',
@@ -1498,12 +1498,12 @@ const MAGE: AbilityDef[] = [
     icon: 'vortex',
     flavor: 'Rip open a pocket of raw ley-energy. Every foe caught inside feeds the caster.',
     apCost: 1,
-    cooldown: 1,
+    cooldown: 2,
     range: { min: 1, max: 4 },
     los: true,
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
-    effects: [{ type: 'damage', amount: 5, perLevel: 3, affects: 'enemies', manaOnHit: { amount: 1 } }],
+    effects: [{ type: 'damage', amount: 4, perLevel: 3, affects: 'enemies', manaOnHit: { amount: 1 } }],
     vfx: 'arcane',
   }),
   ability({
@@ -1675,18 +1675,18 @@ const MAGE: AbilityDef[] = [
     name: 'Chilling Ray',
     owner: 'mage',
     icon: 'frost',
+    replaces: ['m_entangle'],
     flavor: 'Numbs the limbs and leaves the target open to a follow-up.',
     apCost: 1,
-    manaCost: 1,
+    spendsAllAp: true,
     cooldown: 1,
     range: { min: 1, max: 4 },
     los: true,
     target: 'enemy',
     aoe: SINGLE,
     effects: [
-      { type: 'damage', amount: 5, perLevel: 4 },
-      { type: 'status', status: 'weaken', duration: 2 },
-      { type: 'status', status: 'vulnerable', duration: 1 },
+      { type: 'damage', amount: 7, perLevel: 4 },
+      { type: 'status', status: 'freeze', duration: 1 },
     ],
     projectile: 'frost',
     vfx: 'frost',
@@ -1705,7 +1705,7 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 4, perLevel: 3, affects: 'enemies' },
+      { type: 'damage', amount: 3, perLevel: 3, affects: 'enemies' },
       { type: 'status', status: 'root', duration: 2, affects: 'enemies' },
       { type: 'status', status: 'weaken', duration: 1, affects: 'enemies' },
     ],
@@ -2433,7 +2433,7 @@ const CLERIC: AbilityDef[] = [
     effects: [
       { type: 'cleanse' },
       { type: 'heal', amount: 6, perLevel: 4 },
-      { type: 'status', status: 'regen', duration: 3, potency: 2, perLevel: 1 },
+      { type: 'status', status: 'regen', duration: 3, potency: 4, perLevel: 3 },
     ],
     vfx: 'heal',
   }),
@@ -3177,7 +3177,7 @@ const ENEMY: AbilityDef[] = [
     owner: 'enemy',
     icon: 'summon',
     apCost: 1,
-    cooldown: 3,
+    cooldown: 2,
     range: { min: 1, max: 2 },
     target: 'emptyTile',
     aoe: SINGLE,
@@ -3292,7 +3292,7 @@ const ENEMY: AbilityDef[] = [
     owner: 'enemy',
     icon: 'summon',
     apCost: 1,
-    cooldown: 2,
+    cooldown: 1,
     range: { min: 1, max: 2 },
     target: 'emptyTile',
     aoe: SINGLE,
@@ -3712,4 +3712,50 @@ export function getAbility(id: string): AbilityDef {
   const def = ABILITIES[id];
   if (!def) throw new Error(`Unknown ability: ${id}`);
   return def;
+}
+
+/** Guardians have no spendable resource: they cast universal techniques for free, but only from this stance. */
+export const UNIVERSAL_GUARDIAN_STANCE: StanceId = 'sentinel';
+
+const HERO_CLASSES: readonly string[] = ['guardian', 'archer', 'mage', 'rogue', 'cleric'] satisfies HeroClassId[];
+
+/**
+ * Universal techniques are written with a Mana cost; each class pays it in its own resource instead.
+ * Mage: Mana · Rogue: Malice · Cleric: Zeal · Archer: Prep (at most 1, since Prep refills by 1 a turn)
+ * · Guardian: free, but only in Sentinel stance. Class techniques (and enemies) are returned unchanged.
+ */
+export function abilityForClass(def: AbilityDef, classId: string | undefined): AbilityDef {
+  if (def.owner !== 'universal' || !classId || !HERO_CLASSES.includes(classId)) return def;
+  const cost = def.manaCost;
+  const base: AbilityDef = { ...def, manaCost: 0 };
+  switch (classId as HeroClassId) {
+    case 'mage':
+      return def;
+    case 'rogue':
+      return cost > 0 ? { ...base, maliceCost: cost } : base;
+    case 'cleric':
+      return cost > 0 ? { ...base, zealCost: cost } : base;
+    case 'archer':
+      return cost > 0 ? { ...base, prepCost: Math.min(1, cost) } : base;
+    case 'guardian':
+      return { ...base, requiresStance: UNIVERSAL_GUARDIAN_STANCE };
+  }
+}
+
+/** One-line rule shown on universal techniques. */
+export function universalCostNote(classId?: string): string {
+  switch (classId) {
+    case 'mage':
+      return 'Universal: Mages pay in Mana.';
+    case 'rogue':
+      return 'Universal: Rogues pay in Malice instead of Mana.';
+    case 'cleric':
+      return 'Universal: Clerics pay in Zeal instead of Mana.';
+    case 'archer':
+      return 'Universal: Archers pay 1 Prep instead of Mana.';
+    case 'guardian':
+      return 'Universal: Guardians pay nothing, but can only cast it in Sentinel stance.';
+    default:
+      return 'Universal: paid in your class resource — Mana (Mage), Malice (Rogue), Zeal (Cleric), 1 Prep (Archer). Guardians cast it free, but only in Sentinel stance.';
+  }
 }

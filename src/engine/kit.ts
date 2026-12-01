@@ -11,8 +11,8 @@ export function isPassiveAbility(id: string): boolean {
 }
 
 /** How many of this kind (active or passive) a kit can hold. */
-export function kitCap(passive: boolean): number {
-  return passive ? MAX_PASSIVES : MAX_ABILITIES;
+export function kitCap(passive: boolean, maxActives = MAX_ABILITIES): number {
+  return passive ? MAX_PASSIVES : maxActives;
 }
 
 export function kitCount(abilities: { id: string }[], passive: boolean): number {
@@ -20,9 +20,9 @@ export function kitCount(abilities: { id: string }[], passive: boolean): number 
 }
 
 /** There's a free spot for `id` (actives and passives each have their own cap). */
-export function hasRoomFor(abilities: { id: string }[], id: string): boolean {
+export function hasRoomFor(abilities: { id: string }[], id: string, maxActives = MAX_ABILITIES): boolean {
   const passive = isPassiveAbility(id);
-  return kitCount(abilities, passive) < kitCap(passive);
+  return kitCount(abilities, passive) < kitCap(passive, maxActives);
 }
 
 /** Actives first, then passives; order within each group kept. */

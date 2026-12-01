@@ -887,6 +887,16 @@ const ITEM_LIST: ItemDef[] = [
     passives: [{ kind: 'stanceShiftShield', amount: 4 }, { kind: 'mpOnStanceShift', amount: 1 }],
   },
   {
+    id: 'sentinels_crest',
+    name: 'Sentinel\u2019s Crest',
+    kind: 'helm',
+    icon: 'helm',
+    boss: true,
+    flavor: 'A towering crest of gilded iron. None step within reach without tasting the rim.',
+    stats: { armor: 1, maxHp: 8 },
+    passives: [{ kind: 'reactionPush', abilityId: 'g_shield_bash', stance: 'sentinel' }],
+  },
+  {
     id: 'crown_of_first_dawn',
     name: 'Crown of the First Dawn',
     kind: 'helm',
@@ -985,7 +995,7 @@ export const ITEM_CLASSES: Record<string, HeroClassId[]> = {
   censer_of_vows: [C], vowkeeper_shield: [C], sunfire_chalice: [C],
   // boss relics
   colossus_heart: [], gravethirst_ring: [],
-  titans_knuckle: [G], bonewrought_bulwark: [G], battering_maul: [G], aegis_of_eternity: [G], stancebreaker_signet: [G],
+  titans_knuckle: [G], bonewrought_bulwark: [G], battering_maul: [G], aegis_of_eternity: [G], stancebreaker_signet: [G], sentinels_crest: [G],
   reapers_fang: [R], heart_of_malice: [R], cloak_of_endless_dusk: [R],
   soulfire_brand: [M], abyssal_heart: [M], cataclysm_rod: [M], winterheart_staff: [M],
   windrunner_bow: [A], deadeye_monocle: [A], stormbow: [A],
@@ -1003,11 +1013,30 @@ export function itemSuitsClasses(id: string, classes: readonly HeroClassId[]): b
   return tags.length === 0 || tags.some((c) => classes.includes(c));
 }
 
-/** `pool` narrowed to items for these classes. Without classes (or if nothing fits), the whole pool. */
-export function poolForClasses(pool: string[], classes?: readonly HeroClassId[]): string[] {
-  if (!classes || classes.length === 0) return pool;
-  const fit = pool.filter((id) => itemSuitsClasses(id, classes));
-  return fit.length > 0 ? fit : pool;
+/**
+ * `pool` narrowed to items for these classes, minus any in `seen` (items already offered or owned this run,
+ * so nothing shows up twice). Falls back to unseen items for any class, and only repeats an item once
+ * every one in the pool has been seen. Without classes, the whole (unseen) pool.
+ */
+export function poolForClasses(pool: string[], classes?: readonly HeroClassId[], seen?: ReadonlySet<string>): string[] {
+  const fresh = seen && seen.size > 0 ? pool.filter((id) => !seen.has(id)) : pool;
+  const base = fresh.length > 0 ? fresh : pool;
+  if (!classes || classes.length === 0) return base;
+  const fit = base.filter((id) => itemSuitsClasses(id, classes));
+  if (fit.length > 0) return fit;
+  if (base !== pool) return base;
+  const anyFit = pool.filter((id) => itemSuitsClasses(id, classes));
+  return anyFit.length > 0 ? anyFit : pool;
+}
+
+/** Item ids (never starter gear) a party owns, worn or in backpacks. */
+export function ownedItemIds(party: readonly { items: { defId: string }[]; backpack?: ({ defId: string } | null)[] }[]): string[] {
+  const out: string[] = [];
+  for (const h of party) {
+    for (const it of h.items) out.push(it.defId);
+    for (const it of h.backpack ?? []) if (it) out.push(it.defId);
+  }
+  return out.filter((id) => !ITEMS[id]?.starter);
 }
 
 /** One-use revive every hero starts with (and recruits join with), carried in the backpack. */

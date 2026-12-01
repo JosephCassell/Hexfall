@@ -47,7 +47,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     innate: {
       name: 'Bulwark Born',
       description:
-        'Start every combat with 5 Shield. Gain +4 Shield when you Guard, and +3 Shield when you push an enemy. Shifts between Sentinel (auto-Guard 1 on turn end), Bastion (+2 Armor, +4 Shield on turn end; leaving grants +1 AP & +2 MP), and Vanguard (+50% attack damage & +1 Push; take +50% damage & half Shield gained).',
+        'Start every combat with 5 Shield. Gain +4 Shield when you Guard, and +3 Shield when you push an enemy. Shifts between Sentinel (auto-Guard 1 on turn end; leaving grants +1 free move), Bastion (+2 Armor, +4 Shield on turn end; leaving grants +1 AP & +2 MP), and Vanguard (+50% attack damage & +1 Push; take +50% damage & half Shield gained; leaving heals 6 HP and Taunts adjacent foes).',
     },
     names: ['Brann', 'Helga', 'Torvald', 'Ysolde'],
   },
@@ -112,7 +112,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     color: '#c084fc',
     accent: '#e9d5ff',
     maxHp: 22,
-    mp: 7,
+    mp: 4,
     ap: 2,
     initiative: 4,
     starting: ['m_entangle', 'm_fireball'],

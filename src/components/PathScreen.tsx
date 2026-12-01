@@ -25,7 +25,22 @@ function tagTone(tag: string): string {
   return 'border-white/10 bg-white/5 text-slate-300';
 }
 
-function Door({ door, boss, onPick }: { door: DoorSpec; boss: boolean; onPick: () => void }) {
+function Door({ door, boss, blind, onPick }: { door: DoorSpec; boss: boolean; blind: boolean; onPick: () => void }) {
+  if (blind) {
+    return (
+      <button
+        type="button"
+        onClick={onPick}
+        className="panel anim-fade-up group flex w-60 flex-col items-center gap-3 border-violet-400/30 p-5 text-center transition-all hover:border-violet-300 hover:shadow-[0_0_28px_-8px_rgba(167,139,250,0.8)]"
+      >
+        <div className="flex h-24 w-20 items-center justify-center rounded-t-full border-2 border-violet-300/50 bg-black/40 text-violet-200">
+          <span className="font-display text-4xl">?</span>
+        </div>
+        <div className="font-display text-lg tracking-wider text-slate-100">Shrouded Door</div>
+        <p className="text-[11px] leading-snug text-slate-400">Blind Descent: room type, tags, and warnings are hidden.</p>
+      </button>
+    );
+  }
   const combat = door.kind === 'combat';
   const campfire = door.kind === 'campfire';
   const merchant = door.kind === 'merchant';
@@ -49,7 +64,7 @@ function Door({ door, boss, onPick }: { door: DoorSpec; boss: boolean; onPick: (
     : combat
       ? theme.text
       : campfire
-        ? 'Rest to heal the party, sharpen weapons for +2 damage, or scout the next doors.'
+        ? 'Rest to heal the party, sharpen weapons for +2 damage, or upgrade an ability.'
         : merchant
           ? 'Buy regular, rare, or legendary gear, sell spare loot for 50% gold, reroll stock, or heal.'
           : scoutedVault
@@ -117,6 +132,7 @@ export function PathScreen() {
   const gold = useGame((s) => s.gold);
   const doors = useGame((s) => s.pathChoices);
   const choose = useGame((s) => s.choosePath);
+  const blindDoors = useGame((s) => !!s.runModifiers.blindDoors);
   const next = room + 1;
   const boss = isBossRoom(next);
   const [gear, setGear] = useState(false);
@@ -137,7 +153,7 @@ export function PathScreen() {
 
       <div className="mt-6 flex flex-wrap justify-center gap-4">
         {doors.map((door, i) => (
-          <Door key={i} door={door} boss={boss && door.kind === 'combat'} onPick={() => choose(i)} />
+          <Door key={i} door={door} boss={boss && door.kind === 'combat'} blind={blindDoors && !(boss && door.kind === 'combat')} onPick={() => choose(i)} />
         ))}
       </div>
 

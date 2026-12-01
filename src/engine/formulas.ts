@@ -380,9 +380,10 @@ export function computeDamage(
         ? 1 + source.malice! * ROGUE_MALICE_EXECUTE_PCT * Math.max(0, 1 - target.hp / target.maxHp)
         : 1;
     amount = (amount + f.damageDealtFlat) * f.damageDealtMult * source.damageMult * stanceMult * executeMult;
-    if (isBackstab(source, target)) amount *= backstabMult(source, target);
+    const backstab = !area && isBackstab(source, target);
+    if (backstab) amount *= backstabMult(source, target);
     if (crit) amount *= critMult(source);
-    if (hasAttr(target, 'exposed_core') && (crit || isBackstab(source, target))) amount *= EXPOSED_CORE_MULT;
+    if (hasAttr(target, 'exposed_core') && (crit || backstab)) amount *= EXPOSED_CORE_MULT;
     if (melee && hasAttr(target, 'frail')) amount *= FRAIL_MELEE_MULT;
   }
   if (kind === 'dot' && type === 'physical' && hasAttr(target, 'frail')) amount *= FRAIL_BLEED_MULT;
@@ -399,7 +400,7 @@ export function computeDamage(
   // Misericorde / Bodkin Bow: backstabs or crits slip between the plates.
   const pierce =
     kind === 'attack' &&
-    ((passiveTotal(source?.passives, 'backstabPierce') > 0 && isBackstab(source, target)) ||
+    ((passiveTotal(source?.passives, 'backstabPierce') > 0 && !area && isBackstab(source, target)) ||
       (passiveTotal(source?.passives, 'critPierce') > 0 && crit));
   if (kind === 'attack' && amount > 0 && !pierce) amount = Math.max(1, amount - effectiveArmor(target));
   // Resistant (formerly immune) units shrug off most of this kind of damage, but a hit still stings for at least 1.
@@ -421,7 +422,7 @@ export function damageBase(
   if (effect.bonusInStance && caster.stance === effect.bonusInStance.stance) base += effect.bonusInStance.amount;
   if (effect.perPushThisTurn) base += effect.perPushThisTurn * (caster.pushesThisTurn ?? 0);
   if (effect.shieldRatio) base += Math.round(caster.shield * effect.shieldRatio);
-  if (effect.backstabBonus && isBackstab(caster, target)) base += effect.backstabBonus;
+  if (effect.backstabBonus && !(def && isAreaAttack(def)) && isBackstab(caster, target)) base += effect.backstabBonus;
   if (effect.bonusVsShield && target.shield > 0) base += effect.bonusVsShield;
   if (effect.bonusVsMage && isMagicUser(target)) base += effect.bonusVsMage;
   const dist = hexDistance(caster.pos, target.pos);

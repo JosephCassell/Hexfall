@@ -200,7 +200,7 @@ export type Effect =
     }
   | { type: 'heal'; amount: number; perLevel?: number; perZealSpent?: number; affects?: Affects }
   | { type: 'shield'; amount: number; perLevel?: number; affects?: Affects }
-  | { type: 'push'; distance: number; pull?: boolean; affects?: Affects }
+  | { type: 'push'; distance: number; pull?: boolean; affects?: Affects; skipOnReaction?: boolean }
   | ({ type: 'status'; perLevel?: number; affects?: Affects; skipOnReaction?: boolean } & StatusApplication)
   | { type: 'cleanse'; affects?: Affects }
   | { type: 'resource'; mp?: number; ap?: number; mana?: number; malice?: number; prep?: number; zeal?: number; affects?: Affects }
@@ -339,6 +339,8 @@ export interface AbilityDef {
   spendsAllAp?: boolean;
   /** Archer only: Prep spent on cast (replaces Mana for Archer setup & heavy shots). */
   prepCost?: number;
+  /** Guardian only: castable only while in this stance (how Guardians use universal techniques). */
+  requiresStance?: StanceId;
   /** Casting spends all the caster's mana (`manaCost` is the minimum needed); see `perManaSpent`. */
   spendsAllMana?: boolean;
   /** Casting spends all the caster's Malice (`maliceCost` is the minimum needed); see `perMaliceSpent`. */
@@ -460,6 +462,8 @@ export type Passive =
   | { kind: 'vulnerableOnPush'; duration: number }
   /** Guardian: extra Guard reactions when ending turn in Sentinel or Guarding. */
   | { kind: 'extraGuardReaction'; amount: number }
+  /** Guardian: `abilityId` keeps its push on Guard reactions while in `stance` stance. */
+  | { kind: 'reactionPush'; abilityId: string; stance: StanceId }
   /** Guardian: Guard reaction attacks deal extra damage. */
   | { kind: 'guardDamageBonus'; amount: number }
   /** Guardian: gain Shield whenever you Taunt a foe. */
@@ -722,6 +726,8 @@ export interface Unit {
   stance?: StanceId;
   /** Guardian only: enemies pushed or pulled by this unit during the current turn. */
   pushesThisTurn?: number;
+  /** Guardian only: free (0 AP) moves remaining this turn (from leaving Sentinel stance). */
+  freeMoves?: number;
   /** True while resolving a Guard reaction attack. */
   reacting?: boolean;
 }
@@ -892,6 +898,12 @@ export interface CombatState {
   dev?: boolean;
   /** Collapsing vault room: race to the exit past a few guards. */
   vault?: VaultState;
+  /** Run modifier: multiplier on enemy max HP (default 1). */
+  enemyHpMult?: number;
+  /** Run modifier: multiplier on gold dropped by enemies (default 1). */
+  goldMult?: number;
+  /** Flat bonus gold awarded on victory (e.g. Trial by Fire). */
+  bonusGold?: number;
 }
 
 export type EdgeKind = 'wall' | 'chasm';
@@ -949,6 +961,78 @@ export interface RunBuffs {
   /** The next set of doors is scouted. */
   scout?: boolean;
 }
+
+/** Permanent run-wide modifiers applied by starting Blessings. */
+export interface RunModifiers {
+  /** Chosen starting blessing id (for display/tracking). */
+  blessingId?: BlessingId;
+  /** Multiplier on post-room healing (default 1). */
+  postRoomHealMult?: number;
+  /** Override max active abilities per hero (default MAX_ABILITIES). */
+  maxAbilities?: number;
+  /** Hide door hints, themes and tags on the Path screen. */
+  blindDoors?: boolean;
+  /** Multiplier on enemy max HP across the run (default 1). */
+  enemyHpMult?: number;
+  /** Multiplier on rare draft chance (default 1). */
+  rareDraftMult?: number;
+  /** Elites and Bosses drop double gold and double relic picks. */
+  doubleRewards?: boolean;
+  /** Heroes start combats in rooms 1..N with Weakened (3) and Burn 2 (2). */
+  cursedArsenalUntilRoom?: number;
+  /** Room 1 becomes an Elite Guard fight with bonus treasure + extra gold. */
+  trialByFire?: boolean;
+}
+
+export type BlessingId =
+  | 'merchants_purse'
+  | 'quartermasters_pack'
+  | 'forged_starters'
+  | 'stout_hearts'
+  | 'foresight'
+  | 'burn_the_bridges'
+  | 'blood_bought_fortune'
+  | 'relic_of_the_fallen'
+  | 'glass_cannon_covenant'
+  | 'mastery_through_scars'
+  | 'blind_descent'
+  | 'cramped_pack'
+  | 'marked_by_the_lich'
+  | 'cursed_arsenal'
+  | 'trial_by_fire';
+
+export type BlessingTier = 'boon' | 'pact';
+
+export interface BlessingChoiceOffer {
+  id: BlessingId;
+  /** Pre-rolled per-hero ability choices (foresight, burn_the_bridges, cramped_pack). */
+  abilityOffers?: Record<string, string[]>;
+  /** Pre-rolled items (relic_of_the_fallen: 3 boss relics; cursed_arsenal: 2 boss relics). */
+  relicOffers?: ItemInstance[];
+}
+
+/** One room the party has been through, for the run-progress hover cards. */
+export interface RoomRecord {
+  room: number;
+  kind: 'combat' | 'elite' | 'boss' | 'ambush' | 'vault' | 'campfire' | 'merchant' | 'encounter';
+  title: string;
+  /** What was there and what happened, one short line each. */
+  lines: string[];
+}
+
+/** The starting Blessing the run took (kept so the top bar can remind the player). */
+export interface ChosenBlessing {
+  id: BlessingId;
+  /** What applying it actually did (e.g. which hero gained what). */
+  summary: string | null;
+}
+
+export interface BlessingState {
+  choices: BlessingChoiceOffer[];
+  selectedId: BlessingId | null;
+  step: 'choose' | 'pick' | 'summary';
+  summaryText: string | null;
+}
 export type Boon = { stat: StatId; amount: number };
 
 /** A pre-rolled corruption: one stat goes up, another goes down. */
@@ -981,12 +1065,12 @@ export interface MerchantOffer {
 export type Encounter =
   | { kind: 'spring'; healPct: number }
   /** `bonus`: spoils after a fight (elite guard / objective), not a room of its own. */
-  | { kind: 'treasure'; items: ItemInstance[]; bonus?: boolean; boss?: boolean }
+  | { kind: 'treasure'; items: ItemInstance[]; bonus?: boolean; boss?: boolean; picks?: number }
   | { kind: 'shrine'; boons: Boon[] }
   | { kind: 'altar'; offers: Record<string, Corruption> }
   | { kind: 'bloodShrine'; offers: Record<string, BloodPact>; claimed?: string[] }
   /** `rares`: per hero, a rare technique they could swap a starter for. `itemBuffs`: pre-rolled stat buff per worn item uid. */
-  | { kind: 'training'; rares: Record<string, string>; itemBuffs: Record<string, Boon>; taxPct: number }
+  | { kind: 'training'; rares: Record<string, string>; itemBuffs: Record<string, Boon>; taxPct: number; claimed?: string[] }
   | { kind: 'campfire'; restPct: number; sharpen: number }
   | {
       kind: 'merchant';
@@ -1061,7 +1145,7 @@ export type CombatEvent =
   | { type: 'VAULT_PICKUP'; lootId: string; pos: Hex; unitId?: string; gold?: number; item?: ItemInstance; lost?: boolean }
   | { type: 'LOG'; text: string; tone?: LogTone };
 
-export type ComboId = 'shatter' | 'extinguish' | 'thaw' | 'rupture' | 'detonate';
+export type ComboId = 'shatter' | 'extinguish' | 'thaw' | 'rupture' | 'detonate' | 'uproot';
 
 /** Colour category for a Chronicle line. */
 export type LogTone =

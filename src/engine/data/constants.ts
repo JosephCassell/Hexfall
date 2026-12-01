@@ -37,6 +37,9 @@ export const VANGUARD_DAMAGE_MULT = 1.5;
 export const VANGUARD_TAKEN_MULT = 1.5;
 export const VANGUARD_PUSH_BONUS = 1;
 export const SENTINEL_END_GUARD = 1;
+export const SENTINEL_EXIT_FREE_MOVES = 1;
+export const VANGUARD_EXIT_HEAL = 6;
+export const VANGUARD_EXIT_TAUNT_DURATION = 1;
 /** Cleric Zeal: starts at 0, +1 when helping an ally with a non-Zeal skill, persists across turns. */
 export const MAX_ZEAL = 6;
 export const ZEAL_CEILING = 8;
@@ -53,6 +56,11 @@ export const FINAL_ROOM = 15;
 
 /** Damage when a pushed unit slams into a wall, pillar or another unit. */
 export const BUMP_DAMAGE = 4;
+/** Damage when a Rooted unit is forcibly moved (pushed, pulled or swapped) — ripped out of its roots. */
+export const UPROOT_DAMAGE = 5;
+/** Speed bonus: extra share of a room's gold for each round under par (winning on par earns one step). */
+export const SPEED_BONUS_STEP = 0.2;
+export const SPEED_BONUS_MAX = 1;
 export const LAVA_DAMAGE = 10;
 export const LAVA_BURN = { status: 'burn', duration: 2, potency: 2 } as const;
 /** Damage for stepping (or being pushed) onto spikes. */
@@ -115,8 +123,8 @@ export const BACKPACK_SIZE = 10;
 export const SPRING_HEAL_PCT = 0.5;
 /** Doors offered at each fork in the path. */
 export const PATH_CHOICES = 3;
-/** Campfire: Rest heals this share of max HP; Sharpen empowers the next fight by this much. */
-export const CAMPFIRE_REST_PCT = 0.35;
+/** Campfire: Rest heals all of max HP; Sharpen empowers the next fight by this much. */
+export const CAMPFIRE_REST_PCT = 1;
 export const CAMPFIRE_SHARPEN = 2;
 /** Blood shrine: share of max HP a blood pact costs. */
 export const BLOOD_PACT_PCT = 0.4;
@@ -137,7 +145,7 @@ export const VAULT_CHANCE = 0.25;
 
 /** Merchant: earliest room, reroll cost, heal cost/pct, and sellback share. */
 export const MERCHANT_MIN_ROOM = 4;
-export const MERCHANT_REROLL_COST = 70;
-export const MERCHANT_HEAL_COST = 40;
+export const MERCHANT_REROLL_COST = 40;
+export const MERCHANT_HEAL_COST = 50;
 export const MERCHANT_HEAL_PCT = 0.35;
 export const MERCHANT_SELL_RATIO = 0.5;

@@ -3,6 +3,7 @@
 import { getAbility } from './data/abilities';
 import { getHeroClass } from './data/heroes';
 import { getItem, STAT_ORDER } from './data/items';
+import { getStance } from './data/stances';
 import type { BlockArc, DamageStat, HeroClassId, HeroRunState, ItemInstance, Passive, StatMods, Stats, UnitStats } from './types';
 
 export const ZERO_STATS: Stats = { strength: 0, dexterity: 0, intellect: 0, mobility: 0, armor: 0, dodge: 0, maxHp: 0 };
@@ -190,6 +191,8 @@ export function passiveLabel(p: Passive, classId?: HeroClassId): string {
       return `Foes you push or pull become Vulnerable (${p.duration} turn${p.duration === 1 ? '' : 's'})`;
     case 'extraGuardReaction':
       return `+${p.amount} extra Guard reaction when guarding`;
+    case 'reactionPush':
+      return `${getAbility(p.abilityId).name} keeps its push on Guard reactions while in ${getStance(p.stance).name} stance`;
     case 'guardDamageBonus':
       return `Guard reaction attacks deal +${p.amount} damage`;
     case 'shieldOnTaunt':

@@ -8,6 +8,7 @@ import { COMBOS } from '../engine/combos';
 import { hexDistance, hexKey, type Hex } from '../engine/hex';
 import { getUnit } from '../engine/state';
 import { getEnemy } from '../engine/data/enemies';
+import { speedBonusGold } from '../engine/run';
 import type { ComboId, CombatEvent, DamageSource, StatusId, VfxKind } from '../engine/types';
 import { hexToWorld } from '../ui/layout';
 import type { Fx, GameState, LogEntry, UnitView } from './gameStore';
@@ -181,6 +182,7 @@ const STATUS_SFX: Record<StatusId, Sfx> = {
 const COMBO_SFX: Record<ComboId, Sfx> = {
   shatter: 'heavy',
   rupture: 'bleed',
+  uproot: 'heavy',
   detonate: 'fire',
   extinguish: 'sizzle',
   thaw: 'sizzle',
@@ -351,7 +353,8 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
             : e.phase === 'VICTORY'
               ? 'Room Cleared'
               : 'Defeat';
-      const sub = e.phase === 'COMBAT' ? 'Round 1' : undefined;
+      const speed = e.phase === 'VICTORY' && combat && !combat.vault ? speedBonusGold(combat) : 0;
+      const sub = e.phase === 'COMBAT' ? 'Round 1' : speed > 0 ? `Speed bonus: +${speed} gold` : undefined;
       set({ banner: { text, sub, tone, tick: Date.now() }, activeUnitId: null });
       break;
     }

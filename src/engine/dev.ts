@@ -220,6 +220,7 @@ export function devRefill(state: CombatState): CombatState {
     if (u.defId === 'guardian') {
       u.stance = passiveTotal(u.passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel';
       u.pushesThisTurn = 0;
+      u.freeMoves = 0;
     }
     u.statuses = u.statuses.filter((st) => !['burn', 'bleed', 'freeze', 'stun', 'root', 'weaken', 'vulnerable', 'taunt'].includes(st.id));
     for (const a of u.abilities) a.cooldown = 0;

@@ -347,11 +347,12 @@ describe('new encounters', () => {
     expect(recoverParty(recoverParty([hurt]))[0].hp).toBeGreaterThan(5);
   });
 
-  it('training grounds offer each hero a rare technique', () => {
+  it('training grounds offer each hero a rare technique and start unclaimed', () => {
     for (let seed = 1; seed < 400; seed++) {
       const e = generateEncounter(party(), { rng: seed });
       if (e.kind !== 'training') continue;
       expect(Object.keys(e.rares)).toHaveLength(2);
+      expect(e.claimed).toEqual([]);
       return;
     }
     throw new Error('no training grounds rolled');

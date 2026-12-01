@@ -124,7 +124,7 @@ function ContinueRun({ run, onContinue, onDiscard }: { run: SavedRun; onContinue
         <div className="panel-title">Run in progress</div>
         <div className="text-sm text-slate-200">
           Room {run.room} / {FINAL_ROOM}
-          {run.screen === 'draft' ? ' · drafting' : run.screen === 'path' ? ' · choosing a path' : run.screen === 'encounter' ? ' · encounter' : ''} · {alive}/{run.party.length} standing
+          {run.screen === 'blessing' ? ' · blessing' : run.screen === 'draft' ? ' · drafting' : run.screen === 'path' ? ' · choosing a path' : run.screen === 'encounter' ? ' · encounter' : ''} · {alive}/{run.party.length} standing
         </div>
         <div className="text-[10px] text-slate-500">Saved {when}</div>
       </div>
@@ -237,7 +237,7 @@ export function PartySelect() {
         </div>
         <div className="panel p-3">
           <div className="panel-title mb-1 text-violet-300">Grow Stronger</div>
-          After each room every surviving hero drafts a new ability. Full kits can upgrade (up to level 3) or replace. Bosses wait in
+          After each room every surviving hero drafts a new ability. Bosses wait in
           rooms {BOSS_ROOMS.join(' and ')}.
         </div>
       </div>

@@ -177,7 +177,7 @@ function UnitDetails({ unit }: { unit: Unit }) {
       )}
       <div className="flex flex-wrap gap-1.5">
         {unit.abilities.map((a, i) => (
-          <Tooltip key={i} content={<AbilityTooltipContent abilityId={a.id} level={a.level} />} side="top" width="w-64">
+          <Tooltip key={i} content={<AbilityTooltipContent abilityId={a.id} level={a.level} classId={unit.team === 'hero' ? unit.defId : undefined} />} side="top" width="w-64">
             <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-300">
               <AbilityIcon icon={getAbility(a.id).icon} size={12} />
               {getAbility(a.id).name}

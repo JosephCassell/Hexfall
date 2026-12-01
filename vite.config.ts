@@ -4,6 +4,8 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Relative asset URLs so the packaged Electron app can load dist/index.html over file://.
+  base: './',
   server: {
     port: 5180,
     strictPort: true,

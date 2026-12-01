@@ -44,7 +44,7 @@ function VolumeRow({
 }
 
 /** Audio button that opens a small panel with music / SFX toggles and volume sliders. */
-export function AudioControls({ className = '' }: { className?: string }) {
+export function AudioControls() {
   const settings = useSyncExternalStore(subscribeAudio, getAudioSettings);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -60,7 +60,7 @@ export function AudioControls({ className = '' }: { className?: string }) {
 
   const muted = !settings.music && !settings.sfx;
   return (
-    <div ref={ref} className={`relative ${className}`}>
+    <div ref={ref} className="relative">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}

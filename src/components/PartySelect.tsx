@@ -15,6 +15,7 @@ import { BOSSES } from '../engine/data/rooms';
 
 const BOSS_ROOMS = [...new Set([...Object.keys(BOSSES).map(Number), FINAL_ROOM])].sort((a, b) => a - b);
 import { loadRun, type SavedRun } from '../store/persist';
+import { DEV_TOOLS } from '../devTools';
 
 const PARTY_SIZE = 3;
 
@@ -216,9 +217,11 @@ export function PartySelect() {
         {saved && picked.length === PARTY_SIZE && (
           <p className="text-[11px] text-amber-300/80">Descending starts a new run and replaces your saved one.</p>
         )}
-        <button type="button" onClick={openDev} className="text-[11px] text-emerald-300/70 underline decoration-dotted hover:text-emerald-200">
-          Dev Room (sandbox)
-        </button>
+        {DEV_TOOLS && (
+          <button type="button" onClick={openDev} className="text-[11px] text-emerald-300/70 underline decoration-dotted hover:text-emerald-200">
+            Dev Room (sandbox)
+          </button>
+        )}
         <p className="text-[11px] text-slate-500">
           {picked.length < PARTY_SIZE ? `Choose ${PARTY_SIZE - picked.length} more hero${PARTY_SIZE - picked.length === 1 ? '' : 'es'}.` : 'Your party is ready.'}
         </p>

@@ -5,6 +5,7 @@ import { AudioControls } from './components/ui/AudioControls';
 import { BlessingScreen } from './components/BlessingScreen';
 import { CombatScreen } from './components/combat/CombatScreen';
 import { DevRoom } from './components/DevRoom';
+import { DEV_TOOLS } from './devTools';
 import { DraftModal } from './components/DraftModal';
 import { EncounterScreen } from './components/EncounterScreen';
 import { EndScreen } from './components/EndScreen';
@@ -43,10 +44,14 @@ export default function App() {
       <svg width="0" height="0" className="absolute" aria-hidden>
         <ArtDefs />
       </svg>
-      {screen !== 'combat' && <AudioControls className="fixed right-4 top-4 z-50" />}
+      {screen !== 'combat' && (
+        <div className="fixed right-4 top-4 z-50">
+          <AudioControls />
+        </div>
+      )}
       {screen === 'select' && <PartySelect />}
       {screen === 'blessing' && <BlessingScreen />}
-      {screen === 'dev' && <DevRoom />}
+      {DEV_TOOLS && screen === 'dev' && <DevRoom />}
       {screen === 'combat' && <CombatScreen />}
       {screen === 'draft' && <DraftModal />}
       {screen === 'path' && <PathScreen />}

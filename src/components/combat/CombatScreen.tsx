@@ -8,6 +8,7 @@ import { isTypingTarget } from '../../ui/keys';
 import { useCamera } from '../../three/camera/cameraStore';
 import { ActionBar } from './ActionBar';
 import { DevPanel } from './DevPanel';
+import { DEV_TOOLS } from '../../devTools';
 import { ControlsCard } from './ControlsCard';
 import { IntelPanel } from './IntelPanel';
 import { PartyPanel } from './PartyPanel';
@@ -148,7 +149,7 @@ export function CombatScreen() {
           <PhaseBanner />
           {enemyActing && <div className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-rose-500/30" />}
           {layout.showLegend && <Legend />}
-          {devMode && <DevPanel />}
+          {DEV_TOOLS && devMode && <DevPanel />}
           <ControlsCard />
         </main>
         {fit.intel !== null ? (

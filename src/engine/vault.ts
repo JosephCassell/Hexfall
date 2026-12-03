@@ -4,7 +4,7 @@
  */
 
 import { isFireAbility } from './combos';
-import { BOARD_RADIUS, VAULT_COIN_GOLD, VAULT_COIN_PILES, VAULT_MAX_ROUNDS, VAULT_ROUNDS, VAULT_SMASH_DAMAGE } from './data/constants';
+import { actOfRoom, BOARD_RADIUS, VAULT_COIN_GOLD, VAULT_COIN_PILES, VAULT_MAX_ROUNDS, VAULT_ROUNDS, VAULT_SMASH_DAMAGE } from './data/constants';
 import { SPAWN_TABLE } from './data/rooms';
 import { poolForClasses, RARE_POOL, TREASURE_POOL } from './data/items';
 import { abilityDamageType } from './formulas';
@@ -90,7 +90,7 @@ export const VAULT_FEATURE_INFO: Record<VaultFeatureKind, VaultFeatureMeta> = {
 };
 
 const CHEST_KINDS: VaultFeatureKind[] = ['reliquary', 'frozenChest', 'pushLock', 'wardedChest'];
-const WALKABLE = new Set<Tile['terrain']>(['floor', 'rubble', 'spikes']);
+const WALKABLE = new Set<Tile['terrain']>(['floor', 'rubble', 'spikes', 'ley_conduit']);
 
 export function vaultRoundsLeft(state: CombatState): number {
   if (!state.vault) return 0;
@@ -161,11 +161,12 @@ export interface VaultLayout {
   maxRounds: number;
 }
 
-/** How many guards a vault holds: 1–3 through room 5, 3–6 through room 10, 5–7 after. */
+/** How many guards a vault holds by Act: 2–3 in Act I, 3–4 in Act II, 3–5 in Act III. */
 export function vaultEnemyCount(room: number, rng: RngHolder): number {
-  if (room <= 5) return randInt(rng, 1, 3);
-  if (room <= 10) return randInt(rng, 3, 6);
-  return randInt(rng, 5, 7);
+  const act = actOfRoom(room);
+  if (act === 1) return randInt(rng, 2, 3);
+  if (act === 2) return randInt(rng, 3, 4);
+  return randInt(rng, 3, 5);
 }
 
 /** More guards buy more time: 1–2 foes → 3 rounds, 3–4 → 4, 5+ → 5. */
@@ -174,7 +175,12 @@ export function vaultRoundsFor(enemyCount: number): number {
 }
 
 function rollVaultEnemies(rng: RngHolder, room: number, count: number): string[] {
-  const pool = SPAWN_TABLE.filter((e) => e.minRoom <= room).map((e) => ({ item: e.enemyId, weight: e.weight }));
+  const act = actOfRoom(room);
+  const actPool = SPAWN_TABLE.filter((e) => actOfRoom(e.minRoom) === act && e.minRoom <= room);
+  const pool = (actPool.length > 0 ? actPool : SPAWN_TABLE.filter((e) => actOfRoom(e.minRoom) === act)).map((e) => ({
+    item: e.enemyId,
+    weight: e.weight,
+  }));
   return Array.from({ length: count }, () => weightedPick(rng, pool));
 }
 

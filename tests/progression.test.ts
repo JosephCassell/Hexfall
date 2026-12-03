@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { getAbility } from '../src/engine/data/abilities';
-import { BACKPACK_SIZE, FINAL_ROOM, PATH_CHOICES } from '../src/engine/data/constants';
+import { ACT2_BUMP_DAMAGE, ACT3_BUMP_DAMAGE, BACKPACK_SIZE, BUMP_DAMAGE, bumpDamageForRoom, FINAL_ROOM, PATH_CHOICES } from '../src/engine/data/constants';
+import { ENEMIES, getEnemy } from '../src/engine/data/enemies';
 import { getHeroClass } from '../src/engine/data/heroes';
 import { REVIVE_ITEM, STARTING_ITEMS } from '../src/engine/data/items';
-import { isBossRoom } from '../src/engine/data/rooms';
+import { isBossRoom, roomScaling } from '../src/engine/data/rooms';
 import { applyBoon, corruptItem, drinkSpring, equipItem, generateEncounter, generateRecruit } from '../src/engine/encounters';
 import { blockChance, computeDamage, damageBase, hitChance, reactionAbilityIndex } from '../src/engine/formulas';
 import { directionBetween, HEX_DIRECTIONS, hexDistance, ORIGIN } from '../src/engine/hex';
 import { isDeployHex } from '../src/engine/state';
 import { createCombat, guardHero, guardIssue, previewAbility, useAbility } from '../src/engine/combat';
-import { createParty, generatePath } from '../src/engine/run';
+import { applyDraftChoice, createParty, generateDraftOffers, generatePath } from '../src/engine/run';
 import { heroStats, makeItem } from '../src/engine/stats';
 import type { Effect } from '../src/engine/types';
 import { combatState, hex, makeUnit, withAbilities } from './helpers';
@@ -76,11 +77,30 @@ describe('stat scaling', () => {
 });
 
 describe('path', () => {
-  it('the first room and boss rooms are forced fights', () => {
+  it('spans 30 floors with forced fights on Floor 1 and Boss Floors 10, 20, and 30', () => {
+    expect(FINAL_ROOM).toBe(30);
+    expect([10, 20, 30].every(isBossRoom)).toBe(true);
+    expect(isBossRoom(7)).toBe(false);
+    expect(isBossRoom(15)).toBe(false);
     const kinds = (doors: { kind: string }[]) => doors.map((d) => d.kind);
     expect(kinds(generatePath(1, { rng: 1 }))).toEqual(['combat']);
     expect(generatePath(1, { rng: 1 })[0].theme).toBe('standard');
     for (let r = 2; r <= FINAL_ROOM; r++) if (isBossRoom(r)) expect(kinds(generatePath(r, { rng: r }))).toEqual(['combat']);
+    // Floors 11 and 21 stay normal 3-door forks.
+    expect(generatePath(11, { rng: 5 })).toHaveLength(PATH_CHOICES);
+    expect(generatePath(21, { rng: 5 })).toHaveLength(PATH_CHOICES);
+  });
+
+  it('guarantees both a campfire and a merchant on pre-boss floors (9, 19, 29)', () => {
+    for (const floor of [9, 19, 29]) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const doors = generatePath(floor, { rng: seed }).map((d) => d.kind);
+        expect(doors).toHaveLength(PATH_CHOICES);
+        expect(doors).toContain('campfire');
+        expect(doors).toContain('merchant');
+        expect(doors).toContain('combat');
+      }
+    }
   });
 
   it('other forks always offer both a fight and an encounter', () => {
@@ -90,6 +110,45 @@ describe('path', () => {
       expect(doors).toContain('combat');
       expect(doors).toContain('encounter');
     }
+  });
+
+  it('uses zero per-floor stat scaling and steps collision damage across Acts I, II, and III', () => {
+    for (let r = 1; r <= FINAL_ROOM; r++) {
+      expect(roomScaling(r)).toEqual({ hp: 1, dmg: 1 });
+    }
+    expect(bumpDamageForRoom(1)).toBe(BUMP_DAMAGE);
+    expect(bumpDamageForRoom(10)).toBe(BUMP_DAMAGE);
+    expect(bumpDamageForRoom(11)).toBe(ACT2_BUMP_DAMAGE);
+    expect(bumpDamageForRoom(20)).toBe(ACT2_BUMP_DAMAGE);
+    expect(bumpDamageForRoom(21)).toBe(ACT3_BUMP_DAMAGE);
+    expect(bumpDamageForRoom(30)).toBe(ACT3_BUMP_DAMAGE);
+
+    // Act III push into a wall deals ACT3_BUMP_DAMAGE.
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+    const foe = makeUnit('e', 'ghoul', hex(0, 0), { hp: 40, maxHp: 40 });
+    const s = { ...combatState([g, foe], { terrain: [[hex(0, -1), 'pillar']] }), room: 25, sureHits: true };
+    const r = useAbility(s, 'g', 0, hex(0, 0));
+    expect(r.ok).toBe(true);
+    expect(40 - r.state.units.find((u) => u.id === 'e')!.hp).toBe(7 + ACT3_BUMP_DAMAGE);
+  });
+
+  it('rolls pre-upgraded Level 2 draft options in Acts II and III and teaches them at Level 2', () => {
+    const trio = createParty(['guardian', 'archer', 'mage'], { rng: 9 });
+    let sawUpgraded = false;
+    for (let seed = 1; seed <= 30; seed++) {
+      const offers = generateDraftOffers(trio, { rng: seed * 97 }, { room: 24 });
+      for (const o of offers) {
+        for (const [id, lvl] of Object.entries(o.optionLevels ?? {})) {
+          if (lvl === 2) {
+            sawUpgraded = true;
+            const hero = trio.find((h) => h.id === o.heroId)!;
+            const learned = applyDraftChoice(hero, { kind: 'learn', abilityId: id, level: lvl });
+            expect(learned.abilities.find((a) => a.id === id)?.level).toBe(2);
+          }
+        }
+      }
+    }
+    expect(sawUpgraded).toBe(true);
   });
 });
 
@@ -317,5 +376,52 @@ describe('ambush', () => {
       expect(c.abilities.some((a) => a.level === 2)).toBe(true);
       expect(c.items.length + c.backpack.filter(Boolean).length).toBeGreaterThan(STARTING_ITEMS[c.classId].length);
     }
+  });
+});
+
+describe('boss and elite balance', () => {
+  it('gives all 9 Bosses and 3 Solo Elites 3 AP while keeping Act III Final Bosses at 1.5x HP', () => {
+    const bosses = Object.values(ENEMIES).filter((e) => e.boss);
+    expect(bosses).toHaveLength(9);
+    for (const b of bosses) {
+      expect(b.ap).toBe(3);
+    }
+    for (const soloId of ['ossuary_butcher', 'obsidian_sentinel', 'void_dreadnought']) {
+      expect(getEnemy(soloId).ap).toBe(3);
+    }
+    // Spawned Boss units in combat receive 3 AP / 3 maxAp.
+    const bossCombat = createCombat(party(), 30, 17);
+    const spawnedBoss = bossCombat.units.find((u) => u.boss)!;
+    expect(spawnedBoss.ap).toBe(3);
+    expect(spawnedBoss.maxAp).toBe(3);
+
+    // Act III Final Bosses stay at 1.5x HP (not 3x damage sponges).
+    expect(getEnemy('lich').maxHp).toBe(420);
+    expect(getEnemy('architect_of_ruin').maxHp).toBe(465);
+    expect(getEnemy('abyssal_maw').maxHp).toBe(495);
+  });
+
+  it('converts Freeze into Chill on Bosses and Elites while resisting Root and Stun', () => {
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 0)), 'm_frost_nova', 'm_entangle');
+    const boss = makeUnit('b', 'colossus', hex(1, 0));
+    const elite = makeUnit('el', 'dread_centurion', hex(0, 1));
+    const regular = makeUnit('z', 'zombie', hex(-1, 0), { hp: 30, maxHp: 30 });
+    const s = { ...combatState([mage, boss, elite, regular]), sureHits: true };
+
+    const nova = useAbility(s, 'm', 0, hex(0, 0));
+    expect(nova.ok).toBe(true);
+    const afterBoss = nova.state.units.find((u) => u.id === 'b')!;
+    const afterElite = nova.state.units.find((u) => u.id === 'el')!;
+    const afterRegular = nova.state.units.find((u) => u.id === 'z')!;
+    expect(afterBoss.statuses.some((st) => st.id === 'freeze')).toBe(false);
+    expect(afterBoss.statuses.some((st) => st.id === 'chill')).toBe(true);
+    expect(afterElite.statuses.some((st) => st.id === 'freeze')).toBe(false);
+    expect(afterElite.statuses.some((st) => st.id === 'chill')).toBe(true);
+    expect(afterRegular.statuses.some((st) => st.id === 'freeze')).toBe(true);
+
+    // Root is still resisted outright on Bosses/Elites.
+    const rootRes = useAbility(s, 'm', 1, hex(1, 0));
+    expect(rootRes.ok).toBe(true);
+    expect(rootRes.state.units.find((u) => u.id === 'b')!.statuses.some((st) => st.id === 'root')).toBe(false);
   });
 });

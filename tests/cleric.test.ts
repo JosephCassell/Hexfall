@@ -5,9 +5,9 @@ import { MAX_ZEAL, ZEAL_CEILING } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
 import { BOSS_RELIC_POOL, getItem, RARE_POOL, TREASURE_POOL } from '../src/engine/data/items';
 import { describeAbility } from '../src/engine/describe';
-import { effectiveArmor } from '../src/engine/formulas';
+import { effectiveArmor, reactionAbilityIndex } from '../src/engine/formulas';
 import { hex } from '../src/engine/hex';
-import { createParty, generateDraftOffers } from '../src/engine/run';
+import { applyDraftChoice, createParty, generateDraftOffers, orderStartingKit } from '../src/engine/run';
 import { facingToward } from '../src/engine/state';
 import { makeItem, passiveLabel } from '../src/engine/stats';
 import { canCast } from '../src/engine/targeting';
@@ -311,5 +311,41 @@ describe('cleric zeal & subclasses', () => {
     const blocks = atk.events.filter((ev) => ev.type === 'AVOID' && ev.reason === 'block').length;
     expect(blocks).toBeGreaterThanOrEqual(1);
     expect(atk.state.units.find((u) => u.id === 'c')!.zeal).toBe(blocks);
+  });
+
+  it('c_zealous_strike can replace c_smite, deals both physical and magical damage, and supports Zeal infusion', () => {
+    const def = getAbility('c_zealous_strike');
+    expect(def.replaces).toContain('c_smite');
+    expect(def.damageType).toBe('both');
+    expect(def.variableZeal).toBe(true);
+
+    const [cleric] = createParty(['cleric'], { rng: 1 });
+    expect(cleric.abilities[1].id).toBe('c_smite');
+    const replaced = applyDraftChoice(cleric, { kind: 'learn', abilityId: 'c_zealous_strike', replaceIndex: 1 });
+    expect(replaced.abilities[1].id).toBe('c_zealous_strike');
+    expect(replaced.abilities).toHaveLength(2);
+    expect(orderStartingKit(replaced).abilities[1].id).toBe('c_zealous_strike');
+    expect(reactionAbilityIndex({ abilities: replaced.abilities } as Parameters<typeof reactionAbilityIndex>[0])).toBe(1);
+
+    const c = withAbilities(makeUnit('c', 'cleric', hex(0, 1), { zeal: 3 }), 'c_zealous_strike');
+    const foeFacing = facingToward(hex(0, 0), hex(0, 1), 0);
+    const physImmune = makeUnit('p', 'ghoul', hex(0, 0), { hp: 40, maxHp: 40, immune: ['physical'], facing: foeFacing });
+    const magImmune = makeUnit('m', 'ghoul', hex(0, 0), { hp: 40, maxHp: 40, immune: ['magical'], facing: foeFacing });
+
+    const p0 = previewAbility(combatState([c, physImmune]), 'c', 0, hex(0, 0), 0);
+    const p2 = previewAbility(combatState([c, physImmune]), 'c', 0, hex(0, 0), 2);
+    expect(p0.outcomes.p.damage).toBe(6);
+    expect(p2.outcomes.p.damage).toBe(6 + 2 * 2);
+
+    const m2 = previewAbility(combatState([c, magImmune]), 'c', 0, hex(0, 0), 2);
+    expect(m2.outcomes.m.damage).toBe(6 + 2 * 2);
+
+    // Casting with 2 Zeal infused: spends 2 Zeal, deals 10 dmg, heals caster 4, and gains +1 Zeal on hit -> 2 Zeal left
+    const damaged = withAbilities(makeUnit('c', 'cleric', hex(0, 1), { zeal: 3, hp: 20, maxHp: 32 }), 'c_zealous_strike');
+    const res = useAbility({ ...combatState([damaged, physImmune]), rng: 7 }, 'c', 0, hex(0, 0), 2);
+    expect(res.ok).toBe(true);
+    expect(res.state.units.find((u) => u.id === 'p')!.hp).toBe(30);
+    expect(res.state.units.find((u) => u.id === 'c')!.hp).toBe(24);
+    expect(res.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
   });
 });

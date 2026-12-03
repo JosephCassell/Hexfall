@@ -121,6 +121,7 @@ function ItemTooltip({
   passives?: Passive[];
   classId?: HeroClassId;
 }) {
+  const def = getItem(defId);
   const blockText = blockLabel(block);
   return (
     <div className="space-y-1">
@@ -129,7 +130,11 @@ function ItemTooltip({
         <RarityTag defId={defId} />
       </div>
       <SlotTag defId={defId} />
-      <ModList mods={mods} />
+      {def.consumableAbility ? (
+        <p className="text-[10px] font-semibold text-amber-300">✦ Tactical Consumable (1 AP · 1 Prep for Archer)</p>
+      ) : (
+        <ModList mods={mods} />
+      )}
       {blockText && <p className="text-[10px] font-semibold text-sky-300">{blockText}</p>}
       <PassiveList passives={passives} classId={classId} />
       <p className="text-[11px] italic leading-snug text-slate-400">{flavor}</p>

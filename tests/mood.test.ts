@@ -4,15 +4,24 @@ import { roomMood } from '../src/three/lighting/mood';
 import { QUALITY, QUALITIES } from '../src/three/quality';
 
 describe('room moods', () => {
-  it('changes as the party descends and for each boss', () => {
-    const names = [roomMood(1, null), roomMood(3, null), roomMood(7, 'colossus'), roomMood(9, null), roomMood(15, 'lich')].map((m) => m.name);
-    expect(new Set(names).size).toBe(5);
+  it('changes as the party descends across all 3 Acts and for each boss', () => {
+    const names = [
+      roomMood(1, null),
+      roomMood(6, null),
+      roomMood(10, 'colossus'),
+      roomMood(14, null),
+      roomMood(20, 'drowned_leviathan'),
+      roomMood(24, null),
+      roomMood(30, 'lich'),
+    ].map((m) => m.name);
+    expect(new Set(names).size).toBe(7);
     expect(roomMood(2, null)).toEqual(roomMood(1, null));
   });
 
-  it('keeps fog behind the board and lights positive', () => {
+  it('keeps fog behind the board and lights positive across all 30 rooms', () => {
     for (let room = 1; room <= FINAL_ROOM; room++) {
-      const m = roomMood(room, room === 7 ? 'colossus' : room === 15 ? 'lich' : null);
+      const boss = room === 10 ? 'colossus' : room === 20 ? 'bone_monarch' : room === 30 ? 'lich' : null;
+      const m = roomMood(room, boss);
       expect(m.fogFar).toBeGreaterThan(m.fogNear);
       expect(m.fogNear).toBeGreaterThan(15);
       expect(m.keyIntensity).toBeGreaterThan(1);

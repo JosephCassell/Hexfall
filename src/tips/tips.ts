@@ -15,6 +15,10 @@ export interface TipDef {
 }
 
 const BOSS_ROOMS = [...new Set([...Object.keys(BOSSES).map(Number), FINAL_ROOM])].sort((a, b) => a - b);
+const BOSS_ROOMS_TEXT =
+  BOSS_ROOMS.length <= 2
+    ? BOSS_ROOMS.join(' and ')
+    : `${BOSS_ROOMS.slice(0, -1).join(', ')} and ${BOSS_ROOMS[BOSS_ROOMS.length - 1]}`;
 
 export const TIPS: Record<TipId, TipDef> = {
   blessing: {
@@ -43,7 +47,7 @@ export const TIPS: Record<TipId, TipDef> = {
     title: 'Choose your path',
     body: [
       'Each door shows what lies behind it: a fight (its theme hints at the foes) or an encounter like a campfire, merchant or shrine. Elite rooms are tougher but leave treasure behind.',
-      `Bosses wait in rooms ${BOSS_ROOMS.join(' and ')}. **Manage gear** lets you move items between heroes before you go on.`,
+      `Bosses wait in rooms ${BOSS_ROOMS_TEXT}. **Manage gear** lets you move items between heroes before you go on.`,
     ],
   },
   encounter: {

@@ -53,10 +53,25 @@ export const BACKSTAB_MULT = 1.5;
 export const CRIT_MULT = 1.5;
 /** Most Elusive stacks (auto-dodges) a unit can hold at once. */
 export const MAX_ELUSIVE = 3;
-export const FINAL_ROOM = 15;
+export const ACT_FLOORS = 10;
+export const FINAL_ROOM = 30;
+export type ActNumber = 1 | 2 | 3;
 
-/** Damage when a pushed unit slams into a wall, pillar or another unit. */
+export function actOfRoom(room: number): ActNumber {
+  if (room <= ACT_FLOORS) return 1;
+  if (room <= ACT_FLOORS * 2) return 2;
+  return 3;
+}
+
+/** Damage when a pushed unit slams into a wall, pillar or another unit (steps up in Acts II & III). */
 export const BUMP_DAMAGE = 4;
+export const ACT2_BUMP_DAMAGE = 6;
+export const ACT3_BUMP_DAMAGE = 8;
+
+export function bumpDamageForRoom(room: number): number {
+  const act = actOfRoom(room);
+  return act === 1 ? BUMP_DAMAGE : act === 2 ? ACT2_BUMP_DAMAGE : ACT3_BUMP_DAMAGE;
+}
 /** Damage when a Rooted unit is forcibly moved (pushed, pulled or swapped) — ripped out of its roots. */
 export const UPROOT_DAMAGE = 5;
 /** Speed bonus: extra share of a room's gold for each round under par (winning on par earns one step). */
@@ -73,6 +88,22 @@ export const EXPLOSION_RADIUS = 1;
 export const BARREL_DAMAGE = 6;
 export const VOLATILE_DAMAGE = 7;
 export const EXPLOSION_BURN = { status: 'burn', duration: 2, potency: 3 } as const;
+/** Storm Pylons: lightning blast radius and magical lightning damage when hit by lightning. */
+export const STORM_PYLON_RADIUS = 1;
+export const STORM_PYLON_DAMAGE = 7;
+/** Toppleable Braziers: forward spill length, fire damage, Burn, and temporary lava duration in rounds. */
+export const BRAZIER_SPILL_LENGTH = 3;
+export const BRAZIER_DAMAGE = 6;
+export const BRAZIER_BURN = { status: 'burn', duration: 2, potency: 3 } as const;
+export const BRAZIER_LAVA_ROUNDS = 2;
+/** Ley Conduits: bonus granted at the end of a unit's turn while standing on a Ley Conduit hex. */
+export const LEY_CONDUIT_SHIELD = 4;
+export const LEY_CONDUIT_RESOURCE = 1;
+/** Loot Carrier: chance to appear in a regular combat room, and turns before it slips into a rift. */
+export const LOOT_CARRIER_CHANCE = 0.22;
+export const LOOT_CARRIER_TURNS = 3;
+/** Conduit combo: share of lightning damage arced to adjacent foes when hitting a Chilled or Frozen target. */
+export const CONDUIT_MULT = 0.5;
 /** Shatter: attacks on a Frozen unit deal this much more damage and break the ice. */
 export const SHATTER_MULT = 1.5;
 /** Share of a damage kind that physically/magically resistant enemies shrug off (formerly a full immunity). */
@@ -92,25 +123,24 @@ export const DRAFT_CHOICES = 3;
 export const SUBCLASS_WEIGHT_BONUS = 1;
 /** Maximum matching abilities counted toward subclass draft bias. */
 export const SUBCLASS_BIAS_CAP = 3;
-/** Chance that a regular post-fight draft includes a rare technique (one hero, one rare). */
+/** Chance that a regular post-fight draft includes a rare technique (base / Act I). */
 export const RARE_DRAFT_CHANCE = 0.25;
-/** Chance that a regular post-fight draft includes a legendary technique (one hero, one legendary). */
-export const LEGENDARY_DRAFT_CHANCE = 0.07;
+/** Chance that a regular post-fight draft includes a legendary technique (base / Act I). */
+export const LEGENDARY_DRAFT_CHANCE = 0.05;
+/** Act-scaled post-fight draft chances: rares, legendaries, and pre-upgraded (Lv 2) non-legendary offers. */
+export const ACT_RARE_DRAFT_CHANCE: Record<ActNumber, number> = { 1: 0.25, 2: 0.5, 3: 0.75 };
+export const ACT_LEGENDARY_DRAFT_CHANCE: Record<ActNumber, number> = { 1: 0.05, 2: 0.12, 3: 0.2 };
+export const ACT_UPGRADED_DRAFT_CHANCE: Record<ActNumber, number> = { 1: 0, 2: 0.3, 3: 0.55 };
 /** Legendary techniques offered to each hero after a boss (as many as their class has left, up to this). */
 export const BOSS_LEGENDARY_CHOICES = 3;
 export const MAX_ENEMIES_ON_BOARD = 13;
-/** Flat max HP every enemy gets on top of room scaling (difficulty knob). */
-export const ENEMY_BONUS_HP = 5;
-/** Extra regular enemies in every combat room (difficulty knob). */
-export const EXTRA_ENEMIES_PER_ROOM = 1;
-/** Further extra enemies in elite rooms (on top of EXTRA_ENEMIES_PER_ROOM). */
-export const ELITE_ROOM_EXTRA_ENEMIES = 3;
-/** Extra enemies in the first boss's (Colossus) room. */
-export const FIRST_BOSS_EXTRA_ENEMIES = 3;
-/** Extra enemies in the final boss's (Lich) room. */
-export const FINAL_BOSS_EXTRA_ENEMIES = 3;
-/** Further max HP for Elite mini-bosses (on top of ENEMY_BONUS_HP). */
-export const ELITE_BONUS_HP = 10;
+/** Legacy flat HP/count knobs (zeroed: enemy toughness and encounter rosters are authored directly per Act). */
+export const ENEMY_BONUS_HP = 0;
+export const EXTRA_ENEMIES_PER_ROOM = 0;
+export const ELITE_ROOM_EXTRA_ENEMIES = 0;
+export const FIRST_BOSS_EXTRA_ENEMIES = 0;
+export const FINAL_BOSS_EXTRA_ENEMIES = 0;
+export const ELITE_BONUS_HP = 0;
 
 /** Hit chance of abilities that fire a projectile (everything else starts at 100%; area attacks never miss). */
 export const PROJECTILE_HIT_CHANCE = 0.8;
@@ -144,9 +174,10 @@ export const VAULT_SMASH_DAMAGE = 6;
 /** Share of non-ambush '?' doors that lead to a Collapsing Vault. */
 export const VAULT_CHANCE = 0.25;
 
-/** Merchant: earliest room, reroll cost, heal cost/pct, and sellback share. */
+/** Merchant: earliest room, reroll cost (+step per repeat reroll), heal cost/pct, and sellback share. */
 export const MERCHANT_MIN_ROOM = 4;
 export const MERCHANT_REROLL_COST = 40;
+export const MERCHANT_REROLL_STEP = 20;
 export const MERCHANT_HEAL_COST = 50;
 export const MERCHANT_HEAL_PCT = 0.35;
 export const MERCHANT_SELL_RATIO = 0.5;

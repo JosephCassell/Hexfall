@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { PartyGear } from './PartyGear';
 import { FINAL_ROOM } from '../engine/data/constants';
-import { isBossRoom, THEME_INFO } from '../engine/data/rooms';
+import { getEnemy } from '../engine/data/enemies';
+import { BOSSES, isBossRoom, THEME_INFO } from '../engine/data/rooms';
 import { enemySummary } from '../engine/run';
 import type { Door as DoorSpec, IconId, RoomTheme } from '../engine/types';
 import { useGame } from '../store/gameStore';
@@ -21,12 +22,13 @@ const THEME_ICON: Record<RoomTheme, IconId> = {
 function tagTone(tag: string): string {
   if (/resist/i.test(tag)) return 'border-violet-400/50 bg-violet-500/15 text-violet-200';
   if (/treasure|bonus|safe|buy|sell/i.test(tag)) return 'border-amber-300/40 bg-amber-400/10 text-amber-200';
-  if (/hazard|pit|volatile|barrel|boss|chasm|edges/i.test(tag)) return 'border-rose-400/40 bg-rose-500/10 text-rose-200';
+  if (/hazard|pit|volatile|barrel|boss|chasm|edges|totem/i.test(tag)) return 'border-rose-400/40 bg-rose-500/10 text-rose-200';
+  if (/pylon/i.test(tag)) return 'border-sky-300/40 bg-sky-400/10 text-sky-200';
   if (/objective|collapsing vault|rest|heal/i.test(tag)) return 'border-emerald-300/40 bg-emerald-400/10 text-emerald-200';
   return 'border-white/10 bg-white/5 text-slate-300';
 }
 
-function Door({ door, boss, blind, onPick }: { door: DoorSpec; boss: boolean; blind: boolean; onPick: () => void }) {
+function Door({ door, boss, bossId, blind, onPick }: { door: DoorSpec; boss: boolean; bossId?: string; blind: boolean; onPick: () => void }) {
   if (blind) {
     return (
       <button
@@ -47,8 +49,11 @@ function Door({ door, boss, blind, onPick }: { door: DoorSpec; boss: boolean; bl
   const merchant = door.kind === 'merchant';
   const scoutedVault = door.kind === 'encounter' && !!door.scouted && !!door.vault;
   const theme = THEME_INFO[door.theme ?? 'standard'];
+  const bossDef = boss && bossId ? getEnemy(bossId) : null;
   const title = boss
-    ? 'Boss Chamber'
+    ? bossDef
+      ? `Boss: ${bossDef.name}`
+      : 'Boss Chamber'
     : combat
       ? theme.title
       : campfire
@@ -61,13 +66,15 @@ function Door({ door, boss, blind, onPick }: { door: DoorSpec; boss: boolean; bl
               ? 'Encounter'
               : 'Unknown';
   const text = boss
-    ? 'Something enormous stirs beyond this door. There is no way around it.'
+    ? bossDef
+      ? bossDef.description
+      : 'Something enormous stirs beyond this door. There is no way around it.'
     : combat
       ? theme.text
       : campfire
         ? 'Rest to heal the party, sharpen weapons for +2 damage, or upgrade an ability.'
         : merchant
-          ? 'Buy regular, rare, or legendary gear, sell spare loot for 50% gold, reroll stock, or heal.'
+          ? 'Buy regular, rare, legendary, or consumable gear, sell spare loot for 50% gold, reroll stock, or heal.'
           : scoutedVault
             ? 'Your scouts spotted a collapsing vault: race past its guards to the exit in 3–5 rounds. Solve its locks with your skills to raise treasure chests, and grab the gold on the way.'
             : door.scouted
@@ -133,10 +140,12 @@ export function PathScreen() {
   const room = useGame((s) => s.room);
   const gold = useGame((s) => s.gold);
   const doors = useGame((s) => s.pathChoices);
+  const runBosses = useGame((s) => s.runBosses);
   const choose = useGame((s) => s.choosePath);
   const blindDoors = useGame((s) => !!s.runModifiers.blindDoors);
   const next = room + 1;
   const boss = isBossRoom(next);
+  const nextBossId = boss ? (runBosses[next] ?? BOSSES[next]) : undefined;
   const [gear, setGear] = useState(false);
 
   return (
@@ -155,7 +164,14 @@ export function PathScreen() {
 
       <div className="mt-6 flex flex-wrap justify-center gap-4">
         {doors.map((door, i) => (
-          <Door key={i} door={door} boss={boss && door.kind === 'combat'} blind={blindDoors && !(boss && door.kind === 'combat')} onPick={() => choose(i)} />
+          <Door
+            key={i}
+            door={door}
+            boss={boss && door.kind === 'combat'}
+            bossId={nextBossId}
+            blind={blindDoors && !(boss && door.kind === 'combat')}
+            onPick={() => choose(i)}
+          />
         ))}
       </div>
 

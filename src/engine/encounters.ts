@@ -17,7 +17,7 @@ import {
   TRAINING_TAX_PCT,
 } from './data/constants';
 import { getHeroClass, HERO_CLASSES } from './data/heroes';
-import { BOSS_RELIC_POOL, getItem, ownedItemIds, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
+import { BOSS_RELIC_POOL, CONSUMABLE_POOL, getItem, ownedItemIds, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
 
 /** Pick one id from `pool` and mark it taken so the same roll can't offer it again. */
 function takeOne(rng: RngHolder, pool: string[], taken: Set<string>): string {
@@ -232,6 +232,7 @@ export function generateCampfire(): Extract<Encounter, { kind: 'campfire' }> {
 
 export function itemBuyPrice(defId: string): number {
   const def = getItem(defId);
+  if (def.price !== undefined) return def.price;
   if (def.boss) return 160;
   if (def.rare) return 85;
   if (def.starter) return 20;
@@ -251,6 +252,7 @@ export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[
   const regCount = randInt(rng, 4, 5);
   const rareCount = randInt(rng, 2, 3);
   const legCount = randInt(rng, 1, 2);
+  const consCount = 2;
   const pickOffers = (pool: string[], count: number, tier: MerchantTier): MerchantOffer[] =>
     shuffle(rng, pool)
       .slice(0, count)
@@ -263,6 +265,7 @@ export function generateMerchant(rng: RngHolder, classes?: readonly HeroClassId[
     ...pickOffers(poolForClasses(TREASURE_POOL, classes, seen), regCount, 'regular'),
     ...pickOffers(poolForClasses(RARE_POOL, classes, seen), rareCount, 'rare'),
     ...pickOffers(poolForClasses(BOSS_RELIC_POOL, classes, seen), legCount, 'legendary'),
+    ...pickOffers(poolForClasses(CONSUMABLE_POOL, classes, seen), consCount, 'consumable'),
   ];
   return {
     kind: 'merchant',
@@ -305,7 +308,13 @@ export function bonusTreasure(rng: RngHolder, classes?: readonly HeroClassId[], 
 
 export const BOSS_RELIC_CHOICES = 3;
 
-/** A boss's hoard: pick one of three boss relics (or more when doubleRewards is active). */
+/** Number of boss relics a player may claim after defeating the boss on `room`. */
+export function bossRelicPicks(room: number, doubleRewards = false): number {
+  const base = room >= 20 ? 2 : 1;
+  return doubleRewards ? base + 1 : base;
+}
+
+/** A boss's hoard: pick `picks` from `BOSS_RELIC_CHOICES + picks - 1` boss relics (1 of 3 in Act I, 2 of 4 in Act II). */
 export function bossRelics(rng: RngHolder, classes?: readonly HeroClassId[], picks = 1, seen?: ReadonlySet<string>): Encounter {
   const count = picks > 1 ? BOSS_RELIC_CHOICES + picks - 1 : BOSS_RELIC_CHOICES;
   const items = shuffle(rng, poolForClasses(BOSS_RELIC_POOL, classes, seen)).slice(0, count).map((id) => makeItem(id, newUid(rng)));
@@ -314,9 +323,14 @@ export function bossRelics(rng: RngHolder, classes?: readonly HeroClassId[], pic
 
 /**
  * Post-boss recruitment: offer the unused hero classes with a mid-run catch-up kit
- * (level-2 starters, 2 extra actives, 1 passive, and 1 bonus piece of gear).
+ * (scaled for Act II after Floor 10, or Act III if replacing a fallen hero after Floor 20).
  */
-export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[], seen?: ReadonlySet<string>): Extract<Encounter, { kind: 'recruit' }> {
+export function generateRecruit(
+  rng: RngHolder,
+  party: readonly HeroRunState[],
+  seen?: ReadonlySet<string>,
+  targetAct: 2 | 3 = 2,
+): Extract<Encounter, { kind: 'recruit' }> {
   const taken = new Set<string>([...(seen ?? []), ...ownedItemIds(party)]);
   const takenClasses = new Set(party.map((h) => h.classId));
   const allClasses = Object.keys(HERO_CLASSES) as HeroClassId[];
@@ -328,14 +342,20 @@ export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[], 
   while (usedIds.has(`hero-${idx}`)) idx++;
   const newId = `hero-${idx}`;
 
+  const starterTargetLevel = targetAct >= 3 ? 3 : 2;
+  const extraActiveCount = targetAct >= 3 ? 3 : 2;
+  const extraRareCount = targetAct >= 3 ? 2 : 1;
+  const extraPassiveCount = targetAct >= 3 ? 2 : 1;
+  const extraSkillLevel = targetAct >= 3 ? 2 : 1;
+
   const candidates = classChoices.map((classId) => {
     const cls = getHeroClass(classId);
     let hero = createHeroRunState(classId, newId, rng);
 
-    // Upgrade starting abilities to level 2 for Act II readiness.
-    const abilities = hero.abilities.map((a) => ({ ...a, level: Math.min(2, maxLevelOf(a.id)) }));
+    // Upgrade starting abilities for Act II / Act III readiness.
+    const abilities = hero.abilities.map((a) => ({ ...a, level: Math.min(starterTargetLevel, maxLevelOf(a.id)) }));
 
-    // Add 2 extra active abilities (preferring 1 rare) and 1 passive ability from the class pool.
+    // Add extra active and passive abilities from the class pool.
     const known = new Set(abilities.map((a) => a.id));
     const poolActives = cls.pool.filter((id) => !known.has(id) && !isPassiveAbility(id));
     const rareActives = shuffle(
@@ -346,9 +366,9 @@ export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[], 
       rng,
       poolActives.filter((id) => getAbility(id).rarity !== 'rare'),
     );
-    const pickedActives = [...rareActives.slice(0, 1), ...otherActives].slice(0, 2);
+    const pickedActives = [...rareActives.slice(0, extraRareCount), ...otherActives].slice(0, extraActiveCount);
     for (const id of pickedActives) {
-      abilities.push({ id, level: 1, cooldown: 0 });
+      abilities.push({ id, level: Math.min(extraSkillLevel, maxLevelOf(id)), cooldown: 0 });
       known.add(id);
     }
 
@@ -356,12 +376,20 @@ export function generateRecruit(rng: RngHolder, party: readonly HeroRunState[], 
       rng,
       cls.pool.filter((id) => !known.has(id) && isPassiveAbility(id)),
     );
-    if (poolPassives.length > 0) {
-      abilities.push({ id: poolPassives[0], level: 1, cooldown: 0 });
+    for (const id of poolPassives.slice(0, extraPassiveCount)) {
+      abilities.push({ id, level: Math.min(extraSkillLevel, maxLevelOf(id)), cooldown: 0 });
     }
     hero = { ...hero, abilities: sortKit(abilities) };
 
-    // Grant 1 bonus piece of gear from the treasure pool (preferring one that fits a free slot).
+    // Grant bonus gear (1 Treasure in Act II; 1 Rare + 1 Treasure in Act III).
+    if (targetAct >= 3) {
+      const rareGear = shuffle(rng, poolForClasses(RARE_POOL, [classId], taken));
+      const rareFit = rareGear.find((id) => freeSlotFor(hero, id) !== null) ?? rareGear[0];
+      if (rareFit) {
+        taken.add(rareFit);
+        hero = giveItem(hero, makeItem(rareFit, newUid(rng)));
+      }
+    }
     const gearPool = shuffle(rng, poolForClasses(TREASURE_POOL, [classId], taken));
     const fitting = gearPool.find((id) => freeSlotFor(hero, id) !== null) ?? gearPool[0];
     if (fitting) {

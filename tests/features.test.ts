@@ -5,7 +5,7 @@ import { createCombat, endHeroTurn, heroMoveOptions, moveUnit, previewAbility, u
 import { planTurn } from '../src/engine/ai';
 import { BARREL_DAMAGE, LAVA_DAMAGE, SPIKE_DAMAGE } from '../src/engine/data/constants';
 import { ENEMIES, getEnemy } from '../src/engine/data/enemies';
-import { bossRelics, makePact, train, generateEncounter, payPactCost } from '../src/engine/encounters';
+import { bossRelicPicks, bossRelics, makePact, train, generateEncounter, payPactCost } from '../src/engine/encounters';
 import { getAbility } from '../src/engine/data/abilities';
 import { getItem } from '../src/engine/data/items';
 import { buildRoomSpec, roomRadius, SPAWN_TABLE } from '../src/engine/data/rooms';
@@ -312,7 +312,10 @@ describe('doors', () => {
         }
         if (door.kind !== 'combat') continue; // campfires and merchants have no roster
         const c = createCombat(party, 4, door.seed, { theme: door.theme });
-        const spawned = c.units.filter((u) => u.team === 'enemy').map((u) => u.defId).sort();
+        const spawned = c.units
+          .filter((u) => u.team === 'enemy' && u.defId !== 'loot_carrier')
+          .map((u) => u.defId)
+          .sort();
         expect([...(door.enemies ?? [])].sort()).toEqual(spawned);
         expect(door.tags.length).toBeGreaterThan(0);
       }
@@ -457,6 +460,13 @@ describe('boss rewards', () => {
     }
     const hoard = bossRelics({ rng: 3 });
     expect(hoard.kind === 'treasure' && hoard.items.every((it) => getItem(it.defId).boss)).toBe(true);
+    // Act II (room 20) boss offers 2 of 4 boss relics (3 of 5 with doubleRewards).
+    expect(bossRelicPicks(10)).toBe(1);
+    expect(bossRelicPicks(20)).toBe(2);
+    expect(bossRelicPicks(20, true)).toBe(3);
+    const act2Hoard = bossRelics({ rng: 3 }, ['guardian', 'mage'], bossRelicPicks(20));
+    expect(act2Hoard.kind === 'treasure' && act2Hoard.picks).toBe(2);
+    expect(act2Hoard.kind === 'treasure' && act2Hoard.items).toHaveLength(4);
     // Survivors are fully healed; the fallen auto-revive at 50% HP without spending their Ember and still get the boss draft.
     const healed = bossRecovery([{ ...party[0], hp: 1 }, { ...party[1], hp: 0, alive: false }]);
     expect(healed[0].hp).toBe(healed[0].maxHp);

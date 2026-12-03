@@ -1,6 +1,6 @@
 # Hexfall
 
-A tactical hex roguelike. Draft a party of three, deploy them with care, and fight through fifteen chambers to the Void Lich.
+A tactical hex roguelike. Draft a party of three, deploy them with care, and fight through thirty chambers across three Acts into the Void Abyss.
 
 ## Play
 

@@ -4,20 +4,31 @@
  * terrain and edges. Nothing here touches the saved run.
  */
 
-import { ABILITIES, getAbility } from '../engine/data/abilities';
+import { useState } from 'react';
+import { getAbility } from '../engine/data/abilities';
 import { MAX_ABILITIES, MAX_ABILITY_LEVEL, MAX_PASSIVES } from '../engine/data/constants';
-import { hasRoomFor, kitCount } from '../engine/kit';
-import { EQUIP_SLOTS } from '../engine/inventory';
+import { kitCount } from '../engine/kit';
+import { backpackOf, EQUIP_SLOTS } from '../engine/inventory';
 import { ENEMIES, getEnemy } from '../engine/data/enemies';
 import { HERO_CLASS_IDS, HERO_CLASSES } from '../engine/data/heroes';
-import { getItem, ITEMS } from '../engine/data/items';
 import type { EdgeStyle } from '../engine/data/rooms';
-import { DEV_MAX_ENEMIES, DEV_MAX_HEROES, type DevConfig, type DevHeroConfig, type DevTerrain } from '../engine/dev';
-import type { AbilityOwner, HeroClassId } from '../engine/types';
+import {
+  DEV_MAX_ENEMIES,
+  DEV_MAX_HEROES,
+  devEditHero,
+  devHeroToRunState,
+  type DevConfig,
+  type DevHeroConfig,
+  type DevHeroEdit,
+  type DevTerrain,
+} from '../engine/dev';
+import { createParty } from '../engine/run';
+import type { AbilityOwner, EquipSlot, HeroClassId, HeroRunState } from '../engine/types';
 import { useGame } from '../store/gameStore';
 import { AbilityIcon } from './art/AbilityIcon';
+import { DevLoadoutModal } from './DevLoadoutModal';
 import { AbilityTooltipContent } from './ui/AbilityTooltip';
-import { ItemDefChip } from './ui/ItemChip';
+import { ItemChip } from './ui/ItemChip';
 import { Portrait } from './ui/Portrait';
 import { Tooltip } from './ui/Tooltip';
 
@@ -28,18 +39,33 @@ const OWNER_LABEL: Record<AbilityOwner, string> = {
   rogue: 'Rogue',
   cleric: 'Cleric',
   universal: 'Universal',
+  consumable: 'Consumable',
   enemy: 'Enemy',
 };
-const OWNERS: AbilityOwner[] = ['guardian', 'archer', 'mage', 'rogue', 'cleric', 'universal', 'enemy'];
-
-const ITEM_GROUPS: { label: string; ids: string[] }[] = [
-  { label: 'Starter', ids: Object.values(ITEMS).filter((i) => i.starter).map((i) => i.id) },
-  { label: 'Treasure', ids: Object.values(ITEMS).filter((i) => !i.starter && !i.rare && !i.boss).map((i) => i.id) },
-  { label: 'Rare', ids: Object.values(ITEMS).filter((i) => i.rare).map((i) => i.id) },
-  { label: 'Boss relic', ids: Object.values(ITEMS).filter((i) => i.boss).map((i) => i.id) },
-];
 
 const selectCls = 'rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 focus:border-violet-400 focus:outline-none';
+
+function previewRunHero(heroConfig: DevHeroConfig, index: number): HeroRunState {
+  const base = createParty([heroConfig.classId], { rng: 1 })[0];
+  return devHeroToRunState(heroConfig, { ...base, id: `dev-setup-${index}`, name: HERO_CLASSES[heroConfig.classId].name });
+}
+
+function applyConfigEdit(heroConfig: DevHeroConfig, edit: DevHeroEdit, index: number): DevHeroConfig {
+  const current = previewRunHero(heroConfig, index);
+  const updated = devEditHero(current, edit, `dev-setup-${index}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const equipped: Partial<Record<EquipSlot, string>> = {};
+  for (const it of updated.items) {
+    if (it.slot) equipped[it.slot] = it.defId;
+  }
+  const backpack = (updated.backpack ?? []).filter((it): it is NonNullable<typeof it> => !!it).map((it) => it.defId);
+  return {
+    classId: heroConfig.classId,
+    abilities: updated.abilities.map((a) => ({ id: a.id, level: a.level })),
+    items: [...Object.values(equipped), ...backpack],
+    equipped,
+    backpack,
+  };
+}
 
 function Segmented<T extends string | number>({ value, options, onChange, label }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
@@ -61,29 +87,58 @@ function Segmented<T extends string | number>({ value, options, onChange, label 
   );
 }
 
-function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChange: (h: DevHeroConfig) => void; onRemove: () => void }) {
+function HeroEditor({
+  hero,
+  index,
+  onEdit,
+  onOpenModal,
+  onRemove,
+}: {
+  hero: DevHeroConfig;
+  index: number;
+  onEdit: (edit: DevHeroEdit) => void;
+  onOpenModal: (tab: 'abilities' | 'items') => void;
+  onRemove: () => void;
+}) {
   const cls = HERO_CLASSES[hero.classId];
-  const owned = new Set(hero.abilities.map((a) => a.id));
+  const runHero = previewRunHero(hero, index);
+  const packItems = backpackOf(runHero).filter((it): it is NonNullable<typeof it> => !!it);
   return (
-    <div className="panel flex w-[300px] flex-col gap-2 p-3" style={{ boxShadow: `inset 3px 0 0 ${cls.color}` }}>
+    <div className="panel flex w-[310px] flex-col gap-2 p-3" style={{ boxShadow: `inset 3px 0 0 ${cls.color}` }}>
       <div className="flex items-center gap-2">
         <Portrait defId={hero.classId} size={36} />
         <div className="flex-1">
           <div className="font-display text-sm text-slate-100">{cls.name}</div>
           <div className="text-[10px] text-slate-500">
-            {cls.maxHp} HP · {cls.mp} MP · {cls.ap} AP
+            {runHero.maxHp} HP · {cls.mp} MP · {cls.ap} AP
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => onOpenModal('abilities')}
+          className="rounded border border-violet-400/50 bg-violet-500/20 px-2 py-1 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/35"
+        >
+          Loadout…
+        </button>
         <button type="button" onClick={onRemove} className="rounded px-1.5 text-[11px] text-rose-300 hover:bg-rose-500/20" title="Remove hero">
           ✕
         </button>
       </div>
 
-      <div className="panel-title">
-        Abilities ({kitCount(hero.abilities, false)}/{MAX_ABILITIES} · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passive)
+      <div className="flex items-center justify-between">
+        <span className="panel-title">
+          Abilities ({kitCount(hero.abilities, false)}/{MAX_ABILITIES} · {kitCount(hero.abilities, true)}/{MAX_PASSIVES} passive)
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenModal('abilities')}
+          className="text-[10px] font-semibold text-violet-300 hover:text-violet-200 hover:underline"
+        >
+          Browse…
+        </button>
       </div>
       <div className="space-y-1">
-        {hero.abilities.map((a, i) => {
+        {runHero.abilities.map((a, i) => {
           const def = getAbility(a.id);
           return (
             <div key={a.id} className="flex items-center gap-1.5 rounded border border-white/5 bg-black/20 px-1.5 py-1">
@@ -91,16 +146,19 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
                 <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-200">
                   <AbilityIcon icon={def.icon} size={14} />
                   <span className="truncate">{def.name}</span>
+                  {i === 0 && !def.passive && (
+                    <span className="rounded bg-amber-400/15 px-1 text-[8px] font-semibold uppercase text-amber-200">Main</span>
+                  )}
                   {def.owner !== hero.classId && <span className="text-[9px] uppercase text-slate-500">{OWNER_LABEL[def.owner]}</span>}
                 </span>
               </Tooltip>
               <select
                 className={`${selectCls} ml-auto`}
                 value={a.level}
-                onChange={(e) => onChange({ ...hero, abilities: hero.abilities.map((x, j) => (j === i ? { ...x, level: Number(e.target.value) } : x)) })}
+                onChange={(e) => onEdit({ kind: 'level', index: i, level: Number(e.target.value) })}
                 title="Level"
               >
-                {Array.from({ length: MAX_ABILITY_LEVEL }, (_, n) => (
+                {Array.from({ length: def.maxLevel ?? MAX_ABILITY_LEVEL }, (_, n) => (
                   <option key={n} value={n + 1}>
                     L{n + 1}
                   </option>
@@ -108,7 +166,7 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
               </select>
               <button
                 type="button"
-                onClick={() => onChange({ ...hero, abilities: hero.abilities.filter((_, j) => j !== i) })}
+                onClick={() => onEdit({ kind: 'forget', index: i })}
                 className="rounded px-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
                 title="Remove ability"
               >
@@ -117,39 +175,28 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
             </div>
           );
         })}
-        {(kitCount(hero.abilities, false) < MAX_ABILITIES || kitCount(hero.abilities, true) < MAX_PASSIVES) && (
-          <select
-            className={`${selectCls} w-full`}
-            value=""
-            onChange={(e) => e.target.value && onChange({ ...hero, abilities: [...hero.abilities, { id: e.target.value, level: 1 }] })}
-          >
-            <option value="">+ Add ability…</option>
-            {[hero.classId as AbilityOwner, ...OWNERS.filter((o) => o !== hero.classId)].map((owner) => (
-              <optgroup key={owner} label={OWNER_LABEL[owner]}>
-                {Object.values(ABILITIES)
-                  .filter((d) => d.owner === owner && !owned.has(d.id) && hasRoomFor(hero.abilities, d.id))
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                      {d.rarity === 'legendary' ? ' ★★' : d.rarity === 'rare' ? ' ★' : ''}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
-        )}
       </div>
 
-      <div className="panel-title">
-        Items ({hero.items.length}/{EQUIP_SLOTS.length}) <span className="normal-case tracking-normal text-slate-500">· worn in the first free slot that fits</span>
+      <div className="flex items-center justify-between pt-0.5">
+        <span className="panel-title">
+          Items ({runHero.items.length}/{EQUIP_SLOTS.length}
+          {packItems.length > 0 ? ` · +${packItems.length} pack` : ''})
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenModal('items')}
+          className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 hover:underline"
+        >
+          Equip…
+        </button>
       </div>
       <div className="flex flex-wrap gap-1">
-        {hero.items.map((id, i) => (
-          <span key={`${id}-${i}`} className="flex items-center gap-0.5">
-            <ItemDefChip defId={id} classId={hero.classId} />
+        {[...runHero.items, ...packItems].map((it) => (
+          <span key={it.uid} className="flex items-center gap-0.5">
+            <ItemChip item={it} classId={hero.classId} />
             <button
               type="button"
-              onClick={() => onChange({ ...hero, items: hero.items.filter((_, j) => j !== i) })}
+              onClick={() => onEdit({ kind: 'unequip', uid: it.uid })}
               className="rounded px-1 text-[10px] text-rose-300 hover:bg-rose-500/20"
               title="Remove item"
             >
@@ -157,22 +204,8 @@ function HeroEditor({ hero, onChange, onRemove }: { hero: DevHeroConfig; onChang
             </button>
           </span>
         ))}
+        {runHero.items.length === 0 && packItems.length === 0 && <span className="text-[10px] text-slate-500">No items equipped.</span>}
       </div>
-      {hero.items.length < EQUIP_SLOTS.length && (
-        <select className={`${selectCls} w-full`} value="" onChange={(e) => e.target.value && onChange({ ...hero, items: [...hero.items, e.target.value] })}>
-          <option value="">+ Add item…</option>
-          {ITEM_GROUPS.map((g) => (
-            <optgroup key={g.label} label={g.label}>
-              {g.ids.map((id) => (
-                <option key={id} value={id}>
-                  {getItem(id).name}
-                  {getItem(id).passives ? ' ✦' : ''}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      )}
     </div>
   );
 }
@@ -182,6 +215,7 @@ export function DevRoom() {
   const setConfig = useGame((s) => s.setDevConfig);
   const start = useGame((s) => s.startDev);
   const back = useGame((s) => s.backToMenu);
+  const [editing, setEditing] = useState<{ index: number; tab: 'abilities' | 'items' } | null>(null);
   const patch = (p: Partial<DevConfig>) => setConfig({ ...config, ...p });
 
   const addHero = (classId: HeroClassId) => {
@@ -190,7 +224,13 @@ export function DevRoom() {
       heroes: [...config.heroes, { classId, abilities: cls.starting.map((id) => ({ id, level: 1 })), items: [] }],
     });
   };
+  const editHeroAt = (index: number, edit: DevHeroEdit) => {
+    patch({
+      heroes: config.heroes.map((h, j) => (j === index ? applyConfigEdit(h, edit, index) : h)),
+    });
+  };
   const enemyIds = Object.keys(ENEMIES);
+  const editingHero = editing && config.heroes[editing.index] ? previewRunHero(config.heroes[editing.index], editing.index) : null;
 
   return (
     <div className="scroll-thin flex h-full flex-col overflow-y-auto overflow-x-hidden px-6 py-5">
@@ -263,8 +303,14 @@ export function DevRoom() {
               <HeroEditor
                 key={i}
                 hero={h}
-                onChange={(next) => patch({ heroes: config.heroes.map((x, j) => (j === i ? next : x)) })}
-                onRemove={() => patch({ heroes: config.heroes.filter((_, j) => j !== i) })}
+                index={i}
+                onEdit={(edit) => editHeroAt(i, edit)}
+                onOpenModal={(tab) => setEditing({ index: i, tab })}
+                onRemove={() => {
+                  if (editing?.index === i) setEditing(null);
+                  else if (editing && editing.index > i) setEditing({ ...editing, index: editing.index - 1 });
+                  patch({ heroes: config.heroes.filter((_, j) => j !== i) });
+                }}
               />
             ))}
             {config.heroes.length === 0 && <p className="text-[11px] text-slate-500">Add at least one hero.</p>}
@@ -322,6 +368,14 @@ export function DevRoom() {
           </div>
         </section>
       </div>
+      {editing && editingHero && (
+        <DevLoadoutModal
+          hero={editingHero}
+          initialTab={editing.tab}
+          onClose={() => setEditing(null)}
+          onEdit={(edit) => editHeroAt(editing.index, edit)}
+        />
+      )}
     </div>
   );
 }

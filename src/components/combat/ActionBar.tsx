@@ -5,7 +5,8 @@ import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { getStance, STANCE_ORDER } from '../../engine/data/stances';
 import type { StanceId } from '../../engine/types';
 import { activeUnit, getUnit, statusFlags } from '../../engine/state';
-import { guardIssue, manaSurgeIssue, meditateIssue, slipAwayIssue } from '../../engine/combat';
+import { canUseConsumable, consumableAbilityFor, guardIssue, manaSurgeIssue, meditateIssue, slipAwayIssue } from '../../engine/combat';
+import { getItem } from '../../engine/data/items';
 import { reactionAbilityIndex } from '../../engine/formulas';
 import { passiveTotal } from '../../engine/stats';
 import { canCast } from '../../engine/targeting';
@@ -20,9 +21,11 @@ export function ActionBar() {
   const combat = useGame((s) => s.combat);
   const selectedUnitId = useGame((s) => s.selectedUnitId);
   const selectedAbility = useGame((s) => s.selectedAbility);
+  const selectedConsumable = useGame((s) => s.selectedConsumable);
   const selectedZeal = useGame((s) => s.selectedZeal);
   const isAnimating = useGame((s) => s.isAnimating);
   const selectAbility = useGame((s) => s.selectAbility);
+  const selectConsumable = useGame((s) => s.selectConsumable);
   const setSelectedZeal = useGame((s) => s.setSelectedZeal);
   const undoMove = useGame((s) => s.undoMove);
   const guard = useGame((s) => s.guard);
@@ -149,7 +152,7 @@ export function ActionBar() {
 
   const activeDef = selectedAbility !== null && unit.abilities[selectedAbility] ? getAbility(unit.abilities[selectedAbility].id) : null;
   const maxZeal = unit.zeal ?? 0;
-  const smiteBonus = activeDef?.id === 'c_smite' ? passiveTotal(unit.passives, 'smiteZealBonus') : 0;
+  const smiteBonus = activeDef?.id === 'c_smite' || activeDef?.id === 'c_zealous_strike' ? passiveTotal(unit.passives, 'smiteZealBonus') : 0;
   const perZealDmg = (activeDef?.effects.reduce((sum, e) => (e.type === 'damage' ? sum + (e.perZealSpent ?? 0) : sum), 0) ?? 0) + smiteBonus;
   const clampedZeal = Math.max(0, Math.min(maxZeal, selectedZeal));
 
@@ -327,6 +330,58 @@ export function ActionBar() {
             Passive slot
           </div>
         ))}
+        {(unit.consumables ?? []).length > 0 && (
+          <>
+            <div className="h-12 w-px bg-white/10" />
+            {(unit.consumables ?? []).map((c) => {
+              const itemDef = getItem(c.defId);
+              const cDef = consumableAbilityFor(unit, c.defId);
+              if (!cDef) return null;
+              const check = canUseConsumable(unit, c.uid);
+              const active = selectedConsumable === c.uid;
+              const disabled = locked || !check.ok;
+              return (
+                <Tooltip
+                  key={c.uid}
+                  content={
+                    <div className="space-y-1">
+                      <AbilityTooltipContent abilityId={cDef.id} level={1} classId={unit.defId} />
+                      <p className="border-t border-white/10 pt-1 text-[10px] text-amber-200/80">
+                        Single-use backpack item · {unit.defId === 'archer' ? 'Spends 1 Prep (or 1 AP)' : 'Spends 1 AP'}
+                      </p>
+                    </div>
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => selectConsumable(c.uid)}
+                    className={`group relative flex h-[68px] w-[92px] flex-col items-center justify-center gap-1 rounded-lg border transition-all ${
+                      active
+                        ? 'border-amber-300 bg-amber-400/20 shadow-[0_0_20px_-4px_rgba(251,191,36,0.8)]'
+                        : 'border-amber-400/35 bg-gradient-to-b from-amber-500/[0.1] to-amber-500/[0.02] hover:-translate-y-0.5 hover:border-amber-300'
+                    } ${disabled ? 'opacity-45 grayscale' : ''}`}
+                  >
+                    <span className="absolute left-1.5 top-1 text-[7px] font-bold uppercase tracking-wider text-amber-300/80">Pack</span>
+                    <span className="absolute right-1.5 top-1.5 flex items-center gap-1">
+                      <PrepBadge cost={cDef.prepCost ?? 0} />
+                      <ApPips cost={cDef.apCost} />
+                    </span>
+                    {!check.ok && check.reason === 'Not enough prep' && !locked && (
+                      <span className="pointer-events-none absolute bottom-1 text-[7px] font-bold uppercase leading-none text-emerald-300">
+                        Need prep
+                      </span>
+                    )}
+                    <span className="text-amber-200">
+                      <AbilityIcon icon={itemDef.icon} size={22} />
+                    </span>
+                    <span className="max-w-full truncate px-1 text-[10px] font-semibold text-amber-100">{itemDef.name}</span>
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </>
+        )}
       </div>
 
       {!deploying && (
@@ -463,8 +518,8 @@ export function ActionBar() {
       <div className="hidden max-w-[220px] text-[11px] leading-snug text-slate-500 xl:block">
         {deploying
           ? `Deploying ${unit.name}: click a violet hex to place them, or a hero to swap. Use the arrows to set facing. Start the battle when ready.`
-          : selectedAbility !== null
-            ? 'Hover a highlighted hex to preview area, knockback and damage. Click to cast. Right-click to cancel.'
+          : selectedAbility !== null || selectedConsumable !== null
+            ? 'Hover a highlighted hex to preview area, knockback and damage. Click to use. Right-click to cancel.'
             : unit.canTurn
               ? 'Click an arrow around your hero to choose where they face. Attacking locks facing toward the target.'
               : unit.ap > 0 || (unit.prep ?? 0) > 0 || (unit.freeMoves ?? 0) > 0

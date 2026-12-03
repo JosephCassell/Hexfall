@@ -1,5 +1,5 @@
-import { directionBetween, hexDistance, hexEquals, hexKey, ORIGIN, type Hex } from './hex';
-import { RUBBLE_EXTRA_MP } from './data/constants';
+import { directionBetween, hexDistance, hexEquals, hexKey, hexNeighbor, ORIGIN, type Hex } from './hex';
+import { BRAZIER_SPILL_LENGTH, RUBBLE_EXTRA_MP } from './data/constants';
 import { getStatus } from './data/statuses';
 import type { CombatState, EdgeKind, StatusInstance, Team, Tile, Trap, Unit, UnitAttribute, VaultFeature } from './types';
 
@@ -8,7 +8,7 @@ export function cloneCombat(state: CombatState): CombatState {
 }
 
 export function isEscaped(state: CombatState, unitId: string): boolean {
-  return !!state.vault?.escapedIds.includes(unitId);
+  return !!state.vault?.escapedIds.includes(unitId) || !!state.escapedEnemyIds?.includes(unitId);
 }
 
 export function isExitHex(state: CombatState, h: Hex): boolean {
@@ -73,10 +73,36 @@ export function isBarrel(state: CombatState, h: Hex): boolean {
   return tileAt(state, h)?.terrain === 'barrel';
 }
 
-/** Blocks movement and pushes (pillars, oil barrels, and active vault features). Only pillars block line of sight. */
+export function isLeyConduit(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'ley_conduit';
+}
+
+export function isStormPylon(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'storm_pylon';
+}
+
+export function isBrazier(state: CombatState, h: Hex): boolean {
+  return tileAt(state, h)?.terrain === 'brazier';
+}
+
+/** The 2–3 hexes in front of a brazier at `at` away from `origin` (stopping at pillars or board edges). */
+export function brazierSpillHexes(state: CombatState, at: Hex, origin: Hex): Hex[] {
+  const dir = directionBetween(origin, at);
+  if (dir < 0) return [];
+  const spill: Hex[] = [];
+  let cur = at;
+  for (let i = 0; i < BRAZIER_SPILL_LENGTH; i++) {
+    cur = hexNeighbor(cur, dir);
+    if (!inBoard(state, cur) || isPillar(state, cur)) break;
+    spill.push(cur);
+  }
+  return spill;
+}
+
+/** Blocks movement and pushes (pillars, oil barrels, storm pylons, braziers, and active vault features). Only pillars block line of sight. */
 export function isObstacle(state: CombatState, h: Hex): boolean {
   const t = tileAt(state, h)?.terrain;
-  return t === 'pillar' || t === 'barrel' || !!activeFeatureAt(state, h);
+  return t === 'pillar' || t === 'barrel' || t === 'storm_pylon' || t === 'brazier' || !!activeFeatureAt(state, h);
 }
 
 /** Hurts a walker that enters it (lava, spikes). */

@@ -4,10 +4,10 @@ import { getAbility } from './data/abilities';
 import { getEnemy } from './data/enemies';
 import { getStance } from './data/stances';
 import { getStatus } from './data/statuses';
-import { isFireAbility } from './combos';
+import { isFireAbility, isLightningAbility } from './combos';
 import { hasFriendlyFire, isAreaAttack, isAttack, levelScaled } from './formulas';
 import { allowsEmptyTarget, scaledAmount } from './targeting';
-import { BACKSTAB_MULT, BUMP_DAMAGE, CRIT_MULT, MAX_ELUSIVE } from './data/constants';
+import { ACT2_BUMP_DAMAGE, ACT3_BUMP_DAMAGE, BACKSTAB_MULT, BUMP_DAMAGE, CRIT_MULT, MAX_ELUSIVE } from './data/constants';
 import type { AbilityDef, AbilityPassive, AoEShape, DamageElement, DamageType, Effect, StatusId, UnitAttribute } from './types';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -52,6 +52,7 @@ export const ATTRIBUTE_INFO: Record<UnitAttribute, { name: string; text: string 
   phase_flicker: { name: 'Phase Flicker', text: 'Teleports to a nearby hex whenever it survives an attack.' },
   shadow_cloak: { name: 'Shadow Cloak', text: 'Gains Elusive after a backstab; magical hits strip its physical resistance until the caster’s next turn.' },
   steady_aim: { name: 'Steady Aim', text: '+1 range when no foe is within 3 hexes; -30% accuracy if a foe is adjacent.' },
+  loot_carrier: { name: 'Loot Carrier', text: 'Scurries around randomly and slips through a rift after 3 turns. Slay it before it escapes for bonus gold and treasure!' },
 };
 
 export function shapeLabel(shape: AoEShape): string {
@@ -115,6 +116,7 @@ export const ELEMENT_INFO: Record<DamageElement, { name: string; color: string; 
   fire: { name: 'Fire', color: '#fb923c', text: 'Searing flame.' },
   frost: { name: 'Frost', color: '#67e8f9', text: 'Biting cold.' },
   holy: { name: 'Holy', color: '#fde68a', text: 'Radiant divine power.' },
+  lightning: { name: 'Lightning', color: '#93c5fd', text: 'Arcing storm energy.' },
 };
 
 export function describeEffect(effect: Effect, def: AbilityDef, level: number): string {
@@ -174,7 +176,7 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
       const note = effect.skipOnReaction ? ' (not on Guard reactions)' : '';
       return `${effect.pull ? 'Pull' : 'Push'} ${plural(effect.distance, 'hex').replace('hexs', 'hexes')}${
         def.aoe.kind === 'radius' && def.target !== 'self' ? (effect.pull ? ' toward the center' : ' away from the center') : ''
-      }${note}. Collisions deal ${BUMP_DAMAGE} damage.`;
+      }${note}. Collisions deal ${BUMP_DAMAGE} / ${ACT2_BUMP_DAMAGE} / ${ACT3_BUMP_DAMAGE} damage (Acts I–III).`;
     }
     case 'status': {
       const potency = effect.potency !== undefined ? scaledAmount(effect.potency, effect.perLevel, level) : 0;
@@ -194,6 +196,8 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
       ].filter(Boolean);
       return `Gain ${parts.join(' and ')}${effect.affects === 'allies' ? ' (target)' : ''}.`;
     }
+    case 'clarity':
+      return `Gain +${effect.amount} class resource (+${effect.amount} Mana, Malice, Zeal, or Prep this turn; Guardians gain +10 Shield and +2 Empower).`;
     case 'stance': {
       const st = getStance(effect.stance);
       return `Shift into ${st.name} stance (${st.summary}).`;
@@ -383,6 +387,7 @@ export function describeAbility(id: string, level = 1): AbilityDescription {
       ...(def.variableZeal ? ['Infuse: you may spend any amount of Zeal to empower this attack before casting.'] : []),
       ...(def.replaces?.length ? [`Can replace ${def.replaces.map((id) => getAbility(id).name).join(' / ')} as your basic attack (also used on Guard).`] : []),
       ...(isFireAbility(def) ? [`Fire: ignites oil barrels${allowsEmptyTarget(def) ? ' (you can aim straight at one)' : ''} and detonates Volatile foes.`] : []),
+      ...(isLightningAbility(def) ? [`Lightning: discharges Storm Pylons${allowsEmptyTarget(def) ? ' (you can aim straight at one)' : ''} and triggers Conduit on Chilled or Frozen foes.`] : []),
     ],
   };
 }

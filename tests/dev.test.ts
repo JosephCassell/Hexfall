@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { endHeroTurn, startBattle, useAbility } from '../src/engine/combat';
-import { createDevCombat, defaultDevConfig, devParty, devRefill, devRemove, devSpawn, devToggle, type DevConfig } from '../src/engine/dev';
+import { createDevCombat, defaultDevConfig, devAdjustResource, devParty, devRefill, devRemove, devSetStance, devSpawn, devToggle, type DevConfig } from '../src/engine/dev';
+import { getAbility } from '../src/engine/data/abilities';
+import { HERO_CLASSES } from '../src/engine/data/heroes';
+import { abilityDamageType } from '../src/engine/formulas';
+import { canReplacePrimaryWith } from '../src/engine/run';
 import { hex, hexKey } from '../src/engine/hex';
 import { activeUnit, livingUnits } from '../src/engine/state';
 import type { CombatState } from '../src/engine/types';
@@ -72,5 +76,36 @@ describe('dev room', () => {
     const h = r.units[0];
     expect([h.hp, h.ap, h.mana, h.abilities[0].cooldown]).toEqual([h.maxHp, h.maxAp, h.maxMana, 0]);
     expect(devToggle(r, 'x', 'immortal').units[1].immortal).toBe(true);
+  });
+
+  it('adds and removes class resources and switches Guardian stance', () => {
+    const rogue = makeUnit('r', 'rogue', hex(0, 1), { malice: 1, maxMalice: 4 });
+    const guardian = makeUnit('g', 'guardian', hex(1, 0), { stance: 'sentinel' });
+    const s = { ...combatState([rogue, guardian]), dev: true };
+
+    const plus = devAdjustResource(s, 'r', 'malice', 2);
+    expect(plus.units[0].malice).toBe(3);
+    const over = devAdjustResource(plus, 'r', 'malice', 10);
+    expect(over.units[0].malice).toBe(4);
+    const minus = devAdjustResource(over, 'r', 'malice', -5);
+    expect(minus.units[0].malice).toBe(0);
+
+    const stance = devSetStance(s, 'g', 'vanguard');
+    expect(stance.units[1].stance).toBe('vanguard');
+  });
+
+  it('gives Umbral Rogue Shadow Stab as a magical+physical Backstab replacement', () => {
+    const backstab = getAbility('r_backstab');
+    const shadowStab = getAbility('r_shadow_stab');
+    expect(shadowStab.subclass).toBe('umbral');
+    expect(shadowStab.replaces).toEqual(['r_backstab']);
+    expect(shadowStab.apCost).toBe(backstab.apCost);
+    expect(shadowStab.range).toEqual(backstab.range);
+    expect(shadowStab.effects).toEqual(backstab.effects);
+    expect(abilityDamageType(shadowStab)).toBe('both');
+    expect(HERO_CLASSES.rogue.pool).toContain('r_shadow_stab');
+
+    const [runRogue] = devParty(config({ heroes: [{ classId: 'rogue', abilities: [{ id: 'r_backstab', level: 1 }], items: [] }] }));
+    expect(canReplacePrimaryWith(runRogue, 'r_shadow_stab')).toBe(true);
   });
 });

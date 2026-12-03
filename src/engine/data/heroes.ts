@@ -65,6 +65,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     starting: ['a_quick_shot', 'a_snap_shot'],
     pool: [
       'a_piercing_arrow',
+      'a_fire_arrow',
       'a_snare_trap',
       'a_volley',
       'a_concussive_shot',
@@ -178,6 +179,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
       'r_cheap_shot',
       'r_opportunist',
       'r_open_wounds',
+      'r_shadow_stab',
       'r_umbral_pulse',
       'r_shadow_veil',
       'r_gloom_bolt',

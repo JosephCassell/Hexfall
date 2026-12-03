@@ -4,7 +4,7 @@ import { MAX_ABILITIES, MAX_PASSIVES, POST_ROOM_HEAL_PCT } from '../engine/data/
 import { isBossRoom } from '../engine/data/rooms';
 import { kitCount, isPassiveAbility } from '../engine/kit';
 import { getHeroClass } from '../engine/data/heroes';
-import { canReplacePrimaryWith, canReplaceWith, canUpgrade, isChoiceComplete, isKitFull, LOCKED_SLOT, promotablePrimaryIndices, type DraftChoice } from '../engine/run';
+import { canReplaceWith, canUpgrade, isChoiceComplete, isKitFull, LOCKED_SLOT, promotablePrimaryIndices, type DraftChoice } from '../engine/run';
 import type { HeroRunState } from '../engine/types';
 import { useGame } from '../store/gameStore';
 import { useTips } from '../store/tips';
@@ -15,7 +15,19 @@ import { HpBar } from './ui/Bars';
 import { Portrait } from './ui/Portrait';
 import { Tooltip } from './ui/Tooltip';
 
-function OfferCard({ abilityId, chosen, onPick }: { abilityId: string; chosen: boolean; onPick: () => void }) {
+function OfferCard({
+  abilityId,
+  level = 1,
+  classId,
+  chosen,
+  onPick,
+}: {
+  abilityId: string;
+  level?: number;
+  classId?: string;
+  chosen: boolean;
+  onPick: () => void;
+}) {
   const def = getAbility(abilityId);
   const legendary = def.rarity === 'legendary';
   const rare = def.rarity === 'rare' || legendary;
@@ -30,11 +42,18 @@ function OfferCard({ abilityId, chosen, onPick }: { abilityId: string; chosen: b
             ? 'border-amber-300/60 bg-amber-400/[0.07] shadow-[0_0_18px_-8px_rgba(251,191,36,0.9)] hover:border-amber-200'
             : rare
             ? 'border-fuchsia-400/40 bg-fuchsia-500/[0.05] hover:border-fuchsia-300'
-            : 'border-white/10 bg-white/[0.03] hover:border-violet-400/60 hover:bg-white/[0.06]'
+            : level > 1
+              ? 'border-emerald-400/45 bg-emerald-500/[0.05] hover:border-emerald-300'
+              : 'border-white/10 bg-white/[0.03] hover:border-violet-400/60 hover:bg-white/[0.06]'
       }`}
     >
       {rare && <div className="anim-shimmer pointer-events-none absolute inset-0 rounded-lg" />}
-      <AbilityTooltipContent abilityId={abilityId} />
+      {level > 1 && !chosen && (
+        <div className="pointer-events-none absolute -top-2 right-2 rounded-full border border-emerald-300/70 bg-slate-950 px-2 py-px font-display text-[9px] leading-tight tracking-wider text-emerald-300">
+          LV {level}
+        </div>
+      )}
+      <AbilityTooltipContent abilityId={abilityId} level={level} classId={classId} />
       {chosen && (
         <div className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 rounded-full border border-amber-300 bg-slate-950 px-2 py-px font-display text-[10px] leading-tight tracking-widest text-amber-300 shadow-[0_0_10px_-2px_rgba(251,191,36,0.7)]">
           CHOSEN
@@ -96,12 +115,14 @@ function LegendaryUpgrade({ hero, options }: { hero: HeroRunState; options: stri
 function HeroDraft({
   hero,
   options,
+  optionLevels,
   legendaryUpgrades,
   allowUpgrades = false,
   maxAbilities,
 }: {
   hero: HeroRunState;
   options: string[];
+  optionLevels?: Record<string, number>;
   legendaryUpgrades?: string[];
   allowUpgrades?: boolean;
   maxAbilities: number;
@@ -118,6 +139,7 @@ function HeroDraft({
   const promotable = promotablePrimaryIndices(hero);
   const canPromote = full && !!learning && !isPassiveAbility(learning.abilityId) && promotable.length > 0;
   const primaryName = hero.abilities[LOCKED_SLOT] ? getAbility(hero.abilities[LOCKED_SLOT].id).name : '';
+  const replaceTarget = learning ? hero.abilities.find((a) => getAbility(learning.abilityId).replaces?.includes(a.id)) : undefined;
 
   return (
     <div className="panel anim-fade-up flex w-[340px] flex-col gap-3 p-4" style={{ borderColor: complete ? `${cls.color}88` : undefined }}>
@@ -143,7 +165,8 @@ function HeroDraft({
             const replaceChosen = learning?.replaceIndex === i;
             const promoteChosen = learning?.promoteIndex === i;
             const primaryReplacedByPromote = i === LOCKED_SLOT && learning?.promoteIndex !== undefined;
-            const canDirectReplace = !!learning && a.id !== legendaryChoice && (full || i === LOCKED_SLOT) && canReplaceWith(hero, i, learning.abilityId);
+            const replacesThis = !!learning && !!getAbility(learning.abilityId).replaces?.includes(a.id);
+            const canDirectReplace = !!learning && a.id !== legendaryChoice && (full || i === LOCKED_SLOT || replacesThis) && canReplaceWith(hero, i, learning.abilityId);
             const canPromoteSlot = canPromote && promotable.includes(i) && a.id !== legendaryChoice;
             return (
               <div
@@ -181,7 +204,7 @@ function HeroDraft({
                   <button
                     type="button"
                     onClick={() => set({ ...learning, promoteIndex: undefined, replaceIndex: replaceChosen && !full ? undefined : i })}
-                    title={i === LOCKED_SLOT ? `Replace ${def.name} as your basic & Guard attack` : undefined}
+                    title={i === LOCKED_SLOT || replacesThis ? `Replace ${def.name} as your basic & Guard attack` : undefined}
                     className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${replaceChosen ? 'bg-rose-500 text-white' : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/30'}`}
                   >
                     {replaceChosen ? 'Replacing' : 'Replace'}
@@ -211,8 +234,8 @@ function HeroDraft({
           })}
         </div>
         <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
-          {learning && !full && canReplacePrimaryWith(hero, learning.abilityId)
-            ? `Learning ${getAbility(learning.abilityId).name}: adding to a new slot, or click Replace on ${primaryName} to make it your basic & Guard attack.`
+          {learning && !full && replaceTarget
+            ? `Learning ${getAbility(learning.abilityId).name}: adding to a new slot, or click Replace on ${getAbility(replaceTarget.id).name} to make it your basic & Guard attack.`
             : allowUpgrades
               ? full
                 ? 'Kit full: upgrade an ability (hover to compare), or pick a new one below and choose which to replace.'
@@ -228,14 +251,19 @@ function HeroDraft({
       <div>
         <div className="panel-title mb-1.5">New abilities</div>
         <div className="space-y-3 pt-1.5">
-          {options.map((id) => (
-            <OfferCard
-              key={id}
-              abilityId={id}
-              chosen={learning?.abilityId === id}
-              onPick={() => set(learning?.abilityId === id ? undefined : { kind: 'learn', abilityId: id })}
-            />
-          ))}
+          {options.map((id) => {
+            const lvl = optionLevels?.[id] ?? 1;
+            return (
+              <OfferCard
+                key={id}
+                abilityId={id}
+                level={lvl}
+                classId={hero.classId}
+                chosen={learning?.abilityId === id}
+                onPick={() => set(learning?.abilityId === id ? undefined : { kind: 'learn', abilityId: id, ...(lvl > 1 ? { level: lvl } : {}) })}
+              />
+            );
+          })}
           {options.length === 0 && <p className="text-[11px] text-slate-500">This hero has learned everything on offer.</p>}
         </div>
       </div>
@@ -275,7 +303,7 @@ export function DraftModal() {
       <div className="text-center">
         <div className="text-[11px] uppercase tracking-[0.45em] text-amber-300/80">{bossDown ? `Room ${room} · Boss defeated` : `Room ${room} cleared`}</div>
         <h2 className="mt-1 font-display text-4xl tracking-[0.25em] text-amber-100 [text-shadow:0_0_24px_rgba(251,191,36,0.5)]">
-          {bossDown ? 'Act I Complete' : 'Spoils of Battle'}
+          {bossDown ? (room <= 10 ? 'Act I Complete' : 'Act II Complete') : 'Spoils of Battle'}
         </h2>
         <p className="mt-2 text-sm text-slate-400">
           {bossDown
@@ -307,7 +335,17 @@ export function DraftModal() {
       <div className={`mt-6 flex-wrap items-start justify-center gap-4 ${tab === 'draft' ? 'flex' : 'hidden'}`}>
         {offers.map((o) => {
           const hero = party.find((h) => h.id === o.heroId);
-          return hero ? <HeroDraft key={o.heroId} hero={hero} options={o.options} legendaryUpgrades={o.legendaryUpgrades} allowUpgrades={o.allowUpgrades} maxAbilities={maxAbilities} /> : null;
+          return hero ? (
+            <HeroDraft
+              key={o.heroId}
+              hero={hero}
+              options={o.options}
+              optionLevels={o.optionLevels}
+              legendaryUpgrades={o.legendaryUpgrades}
+              allowUpgrades={o.allowUpgrades}
+              maxAbilities={maxAbilities}
+            />
+          ) : null;
         })}
         {recovering.map((h) => (
           <div key={h.id} className="panel flex w-[240px] flex-col items-center gap-2 p-4 text-center opacity-80">

@@ -14,6 +14,10 @@ import { FINAL_ROOM } from '../engine/data/constants';
 import { BOSSES } from '../engine/data/rooms';
 
 const BOSS_ROOMS = [...new Set([...Object.keys(BOSSES).map(Number), FINAL_ROOM])].sort((a, b) => a - b);
+const BOSS_ROOMS_TEXT =
+  BOSS_ROOMS.length <= 2
+    ? BOSS_ROOMS.join(' and ')
+    : `${BOSS_ROOMS.slice(0, -1).join(', ')} and ${BOSS_ROOMS[BOSS_ROOMS.length - 1]}`;
 import { loadRun, type SavedRun } from '../store/persist';
 import { DEV_TOOLS } from '../devTools';
 import { loadPref } from '../store/prefs';
@@ -168,8 +172,8 @@ export function PartySelect() {
         <div className="text-[11px] uppercase tracking-[0.5em] text-violet-300/70">A tactical hex roguelike</div>
         <h1 className="anim-title-glow mt-2 font-display text-6xl tracking-[0.3em] text-violet-100">HEXFALL</h1>
         <p className="mx-auto mt-3 max-w-xl text-sm text-slate-400">
-          Fifteen chambers lie between you and the Void Lich. Draft a party of three, deploy them with care, and outpace the dead
-          on the initiative track.
+          Thirty chambers across three Acts lie between you and the bottom of the Void Abyss. Draft a party of three, deploy them
+          with care, and outpace the dead on the initiative track.
         </p>
       </div>
 
@@ -268,7 +272,7 @@ export function PartySelect() {
         <div className="panel p-3">
           <div className="panel-title mb-1 text-violet-300">Grow Stronger</div>
           After each room every surviving hero drafts a new ability. Bosses wait in
-          rooms {BOSS_ROOMS.join(' and ')}.
+          rooms {BOSS_ROOMS_TEXT}.
         </div>
       </div>
     </div>

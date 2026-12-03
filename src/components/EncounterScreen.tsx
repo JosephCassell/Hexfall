@@ -110,7 +110,7 @@ function Treasure({ items, picks = 1 }: { items: ItemInstance[]; picks?: number 
     <>
       {picks > 1 && (
         <div className="mt-4 rounded-full border border-amber-300/40 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200">
-          Double Spoils: {picks} picks remaining
+          {picks} picks remaining
         </div>
       )}
       <div className="mt-6 flex flex-wrap justify-center gap-4">
@@ -694,7 +694,9 @@ function Merchant({
                         ? 'border-rose-400/40 hover:border-rose-300'
                         : o.tier === 'rare'
                           ? 'border-fuchsia-400/35 hover:border-fuchsia-300'
-                          : 'hover:border-amber-300/50'
+                          : o.tier === 'consumable'
+                            ? 'border-amber-400/35 hover:border-amber-300'
+                            : 'hover:border-amber-300/50'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between text-[10px]">
@@ -704,10 +706,12 @@ function Merchant({
                           ? 'bg-rose-500/20 text-rose-200'
                           : o.tier === 'rare'
                             ? 'bg-fuchsia-500/20 text-fuchsia-200'
-                            : 'bg-white/10 text-slate-300'
+                            : o.tier === 'consumable'
+                              ? 'bg-amber-500/20 text-amber-200'
+                              : 'bg-white/10 text-slate-300'
                       }`}
                     >
-                      {o.tier === 'legendary' ? 'Legendary' : o.tier === 'rare' ? 'Rare' : 'Regular'}
+                      {o.tier === 'legendary' ? 'Legendary' : o.tier === 'rare' ? 'Rare' : o.tier === 'consumable' ? 'Consumable' : 'Regular'}
                     </span>
                     <span className={`font-display text-sm ${affordable ? 'text-amber-200' : 'text-rose-400'}`}>{o.sold ? 'Sold' : `${o.price}g`}</span>
                   </div>
@@ -716,7 +720,11 @@ function Merchant({
                   </span>
                   <div className="font-display text-sm text-amber-100">{itemName(o.item)}</div>
                   <SlotTag defId={o.item.defId} />
-                  <ModList mods={o.item.stats} className="justify-center" />
+                  {def.consumableAbility ? (
+                    <p className="line-clamp-3 text-[10px] leading-snug text-slate-300">{def.flavor}</p>
+                  ) : (
+                    <ModList mods={o.item.stats} className="justify-center" />
+                  )}
                   <PassiveList passives={def.passives} classId={def.kind === 'bow' ? 'archer' : def.kind === 'dagger' ? 'rogue' : undefined} />
                 </button>
               );
@@ -1047,8 +1055,13 @@ export function EncounterScreen() {
   if (!encounter) return null;
   const bonus = encounter.kind === 'treasure' && !!encounter.bonus;
   const bossHoard = encounter.kind === 'treasure' && !!encounter.boss;
+  const actLabel = room >= 20 ? 'Act II' : 'Act I';
+  const relicPicks = encounter.kind === 'treasure' ? (encounter.picks ?? 1) : 1;
   const info = bossHoard
-    ? { title: 'Boss Relic', text: 'The Colossus crumbles, and in the rubble of its body lie relics of terrible power. Take one.' }
+    ? {
+        title: relicPicks > 1 ? 'Boss Relics' : 'Boss Relic',
+        text: `The guardian of ${actLabel} falls, leaving behind relics of terrible power. ${relicPicks > 1 ? `Take ${relicPicks}.` : 'Take one.'}`,
+      }
     : bonus
       ? { title: 'Spoils of Battle', text: 'Your victory leaves something worth carrying. Choose one of these rare relics.' }
       : ENCOUNTER_INFO[encounter.kind];
@@ -1057,7 +1070,7 @@ export function EncounterScreen() {
     <div className="scroll-thin flex h-full flex-col items-center overflow-y-auto overflow-x-hidden px-6 py-6">
       <div className="text-center">
         <div className="text-[11px] uppercase tracking-[0.45em] text-slate-400">
-          Room {room} · {bossHoard || encounter.kind === 'recruit' ? 'Act I complete' : bonus ? 'Bonus treasure' : encounter.kind === 'vault' ? 'Vault' : 'Encounter'}
+          Room {room} · {bossHoard || encounter.kind === 'recruit' ? `${actLabel} complete` : bonus ? 'Bonus treasure' : encounter.kind === 'vault' ? 'Vault' : 'Encounter'}
         </div>
         <h2 className={`mt-1 font-display text-4xl tracking-[0.2em] ${ACCENT[encounter.kind]}`}>{info.title}</h2>
         <p className="mx-auto mt-2 max-w-lg text-sm italic text-slate-400">{info.text}</p>

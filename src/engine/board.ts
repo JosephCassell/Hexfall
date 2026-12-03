@@ -26,7 +26,7 @@ function pickSpread(candidates: Hex[], count: number, minGap: number): Hex[] {
 }
 
 /** Ground anyone can cross on foot (spikes hurt, but they don't wall anything off). */
-const WALKABLE = new Set<Tile['terrain']>(['floor', 'rubble', 'spikes']);
+const WALKABLE = new Set<Tile['terrain']>(['floor', 'rubble', 'spikes', 'ley_conduit']);
 
 function isConnected(tiles: Record<string, Tile>, start: Hex): boolean {
   const open = (h: Hex) => WALKABLE.has(tiles[hexKey(h)]?.terrain);
@@ -119,7 +119,13 @@ export function generateBoard(rng: RngHolder, spec: RoomSpec, radius: number, he
       });
       for (const n of around.slice(0, randInt(rng, 1, 2))) tiles[hexKey(n)].terrain = 'rubble';
     }
-    for (const [kind, n] of [['spikes', spec.spikes ?? 0], ['barrel', spec.barrels ?? 0]] as const) {
+    for (const [kind, n] of [
+      ['spikes', spec.spikes ?? 0],
+      ['barrel', spec.barrels ?? 0],
+      ['ley_conduit', spec.leyConduits ?? 0],
+      ['storm_pylon', spec.stormPylons ?? 0],
+      ['brazier', spec.braziers ?? 0],
+    ] as const) {
       for (let i = 0; i < n; i++) {
         const free = middle.filter((h) => tiles[hexKey(h)].terrain === 'floor');
         if (free.length === 0) break;

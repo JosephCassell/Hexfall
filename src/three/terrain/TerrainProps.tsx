@@ -51,6 +51,84 @@ const capGeometry = () =>
     g.rotateX(-Math.PI / 2);
     return g;
   });
+const conduitRingGeometry = () =>
+  shared('geo:leyring', () => {
+    const g = new THREE.TorusGeometry(0.56, 0.032, 6, 6);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+const conduitInnerGeometry = () =>
+  shared('geo:leyinner', () => {
+    const g = new THREE.TorusGeometry(0.32, 0.022, 6, 18);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+const conduitGemGeometry = () =>
+  shared('geo:leygem', () => {
+    const g = new THREE.OctahedronGeometry(0.11, 0);
+    g.scale(1, 0.45, 1);
+    return g;
+  });
+const pylonBaseGeometry = () =>
+  shared('geo:pylonbase', () => {
+    const profile: [number, number][] = [
+      [0, 0],
+      [0.36, 0],
+      [0.32, 0.14],
+      [0.2, 0.22],
+      [0.15, 0.92],
+      [0.22, 1.02],
+      [0.06, 1.18],
+      [0, 1.18],
+    ];
+    const g = new THREE.LatheGeometry(
+      profile.map(([r, y]) => new THREE.Vector2(r, y)),
+      6,
+    );
+    g.computeVertexNormals();
+    return g;
+  });
+const pylonCoilGeometry = () =>
+  shared('geo:pyloncoil', () => {
+    const g = new THREE.TorusGeometry(0.24, 0.025, 6, 16);
+    g.rotateX(Math.PI / 2);
+    return g;
+  });
+const pylonCoreGeometry = () => shared('geo:pyloncore', () => new THREE.OctahedronGeometry(0.15, 0));
+const brazierStandGeometry = () =>
+  shared('geo:brazierStand', () => {
+    const profile: [number, number][] = [
+      [0, 0],
+      [0.27, 0],
+      [0.29, 0.06],
+      [0.13, 0.12],
+      [0.09, 0.72],
+      [0.16, 0.8],
+      [0.34, 0.88],
+      [0.37, 1.02],
+      [0.29, 1.0],
+      [0.12, 0.88],
+      [0, 0.88],
+    ];
+    const g = new THREE.LatheGeometry(
+      profile.map(([r, y]) => new THREE.Vector2(r, y)),
+      10,
+    );
+    g.computeVertexNormals();
+    return g;
+  });
+const brazierCoalsGeometry = () =>
+  shared('geo:brazierCoals', () => {
+    const g = new THREE.CylinderGeometry(0.28, 0.2, 0.08, 10);
+    g.translate(0, 0.94, 0);
+    return g;
+  });
+const brazierFlameGeometry = () =>
+  shared('geo:brazierFlame', () => {
+    const g = new THREE.ConeGeometry(0.18, 0.44, 8);
+    g.translate(0, 1.18, 0);
+    return g;
+  });
 
 const WALL_HEIGHT = 0.75;
 /**
@@ -119,6 +197,36 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
   const hoops = useMemo<InstanceXform[]>(() => barrels.flatMap((b) => [{ ...b, y: b.y + 0.14 }, { ...b, y: b.y + 0.52 }]), [barrels]);
   const caps = useMemo<InstanceXform[]>(() => barrels.map((b) => ({ ...b, y: b.y + 0.665 })), [barrels]);
 
+  const leyConduits = useMemo<InstanceXform[]>(
+    () =>
+      tiles
+        .filter((t) => t.terrain === 'ley_conduit')
+        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('ley_conduit', t.hex) + 0.022 })),
+    [tiles],
+  );
+  const leyGems = useMemo<InstanceXform[]>(() => leyConduits.map((c) => ({ ...c, y: c.y + 0.03 })), [leyConduits]);
+
+  const stormPylons = useMemo<InstanceXform[]>(
+    () =>
+      tiles
+        .filter((t) => t.terrain === 'storm_pylon')
+        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('storm_pylon', t.hex) })),
+    [tiles],
+  );
+  const pylonCoils = useMemo<InstanceXform[]>(
+    () => stormPylons.flatMap((p) => [{ ...p, y: p.y + 0.44 }, { ...p, y: p.y + 0.78 }]),
+    [stormPylons],
+  );
+  const pylonCores = useMemo<InstanceXform[]>(() => stormPylons.map((p) => ({ ...p, y: p.y + 1.32 })), [stormPylons]);
+
+  const braziers = useMemo<InstanceXform[]>(
+    () =>
+      tiles
+        .filter((t) => t.terrain === 'brazier')
+        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('brazier', t.hex), rotY: hexNoise(t.hex) * Math.PI * 2 })),
+    [tiles],
+  );
+
   // The ring just outside the board: masonry walls, or open chasm you can be shoved into.
   const edgeHexes = useMemo(() => Object.entries(combat.edges ?? {}).map(([k, kind]) => ({ h: keyToHex(k), kind })), [combat.edges]);
   const walls = useMemo<InstanceXform[]>(
@@ -145,12 +253,30 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
   const barrelRef = useRef<InstancedMesh>(null);
   const hoopRef = useRef<InstancedMesh>(null);
   const capRef = useRef<InstancedMesh>(null);
+  const leyOuterRef = useRef<InstancedMesh>(null);
+  const leyInnerRef = useRef<InstancedMesh>(null);
+  const leyGemRef = useRef<InstancedMesh>(null);
+  const pylonBaseRef = useRef<InstancedMesh>(null);
+  const pylonCoilRef = useRef<InstancedMesh>(null);
+  const pylonCoreRef = useRef<InstancedMesh>(null);
+  const brazierStandRef = useRef<InstancedMesh>(null);
+  const brazierCoalsRef = useRef<InstancedMesh>(null);
+  const brazierFlameRef = useRef<InstancedMesh>(null);
   useInstances(rockRef, rocks);
   useInstances(spikeRef, spikes);
   useInstances(plateRef, spikePlates);
   useInstances(barrelRef, barrels);
   useInstances(hoopRef, hoops);
   useInstances(capRef, caps);
+  useInstances(leyOuterRef, leyConduits);
+  useInstances(leyInnerRef, leyConduits);
+  useInstances(leyGemRef, leyGems);
+  useInstances(pylonBaseRef, stormPylons);
+  useInstances(pylonCoilRef, pylonCoils);
+  useInstances(pylonCoreRef, pylonCores);
+  useInstances(brazierStandRef, braziers);
+  useInstances(brazierCoalsRef, braziers);
+  useInstances(brazierFlameRef, braziers);
 
   return (
     <group>
@@ -180,6 +306,33 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
       </instancedMesh>
       <instancedMesh ref={capRef} args={[capGeometry(), undefined, max]} raycast={noRaycast}>
         <meshStandardMaterial color="#1a1208" emissive="#7c2d12" emissiveIntensity={0.5} roughness={0.3} />
+      </instancedMesh>
+      <instancedMesh ref={leyOuterRef} args={[conduitRingGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={1.8} roughness={0.3} />
+      </instancedMesh>
+      <instancedMesh ref={leyInnerRef} args={[conduitInnerGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshStandardMaterial color="#c084fc" emissive="#a855f7" emissiveIntensity={2.0} roughness={0.25} />
+      </instancedMesh>
+      <instancedMesh ref={leyGemRef} args={[conduitGemGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshStandardMaterial color="#e0f2fe" emissive="#38bdf8" emissiveIntensity={2.4} roughness={0.2} />
+      </instancedMesh>
+      <instancedMesh ref={pylonBaseRef} args={[pylonBaseGeometry(), undefined, max]} castShadow receiveShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#334155" roughness={0.5} metalness={0.7} flatShading />
+      </instancedMesh>
+      <instancedMesh ref={pylonCoilRef} args={[pylonCoilGeometry(), undefined, max * 2]} castShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#d97706" emissive="#93c5fd" emissiveIntensity={0.6} roughness={0.3} metalness={0.85} />
+      </instancedMesh>
+      <instancedMesh ref={pylonCoreRef} args={[pylonCoreGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshStandardMaterial color="#bfdbfe" emissive="#60a5fa" emissiveIntensity={2.8} roughness={0.2} />
+      </instancedMesh>
+      <instancedMesh ref={brazierStandRef} args={[brazierStandGeometry(), undefined, max]} castShadow receiveShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#2b2a33" roughness={0.45} metalness={0.7} />
+      </instancedMesh>
+      <instancedMesh ref={brazierCoalsRef} args={[brazierCoalsGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshStandardMaterial color="#3b1206" emissive="#f97316" emissiveIntensity={2.1} roughness={0.5} />
+      </instancedMesh>
+      <instancedMesh ref={brazierFlameRef} args={[brazierFlameGeometry(), undefined, max]} raycast={noRaycast}>
+        <meshBasicMaterial color="#fb923c" transparent opacity={0.82} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </instancedMesh>
     </group>
   );

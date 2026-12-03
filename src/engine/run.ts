@@ -1,7 +1,11 @@
 /** Run-level progression: party creation, post-room recovery, the ability draft and the branching path. */
 
-import { canLevelUp, canUpgradeLegendary, getAbility, UNIVERSAL_POOL } from './data/abilities';
+import { canLevelUp, canUpgradeLegendary, getAbility, maxLevelOf, UNIVERSAL_POOL } from './data/abilities';
 import {
+  ACT_LEGENDARY_DRAFT_CHANCE,
+  ACT_RARE_DRAFT_CHANCE,
+  ACT_UPGRADED_DRAFT_CHANCE,
+  actOfRoom,
   AMBUSH_CHANCE,
   DRAFT_CHOICES,
   BOSS_LEGENDARY_CHOICES,
@@ -23,13 +27,13 @@ import {
 import { backpackOf, giveItem } from './inventory';
 import { hasRoomFor, isPassiveAbility, kitCount, sortKit } from './kit';
 import { getHeroClass } from './data/heroes';
-import { getItem, STARTING_ITEMS } from './data/items';
+import { getItem, CONSUMABLE_POOL, STARTING_ITEMS } from './data/items';
 import { buildRoomSpec, isBossRoom, THEME_INFO } from './data/rooms';
 import { getEnemy } from './data/enemies';
 import { pick, random, shuffle, weightedPick, weightedSample, type RngHolder } from './rng';
 import { classBaseStats, makeItem, refreshHero } from './stats';
 import { giveVaultItem, vaultGold } from './vault';
-import type { CombatState, Door, HeroClassId, HeroRunState, RoomKind, RoomTheme, SubclassId, VaultCollected } from './types';
+import type { CombatState, Door, HeroClassId, HeroRunState, ItemInstance, RoomKind, RoomTheme, SubclassId, Unit, VaultCollected } from './types';
 
 export function createHeroRunState(classId: HeroClassId, id: string, rng: RngHolder): HeroRunState {
   const cls = getHeroClass(classId);
@@ -68,13 +72,16 @@ const THEME_WEIGHTS: { item: RoomTheme; weight: number }[] = [
 ];
 
 /** Hints for a combat door, read straight from the room it will build. */
-function combatTags(room: number, seed: number, theme: RoomTheme): { tags: string[]; enemies: string[] } {
-  const spec = buildRoomSpec(room, { rng: seed }, theme);
+function combatTags(room: number, seed: number, theme: RoomTheme, bossOverride?: string): { tags: string[]; enemies: string[] } {
+  const spec = buildRoomSpec(room, { rng: seed }, theme, bossOverride);
   const tags: string[] = [];
   if (spec.boss) tags.push('Boss');
   else tags.push(THEME_INFO[spec.theme].tag);
-  if (theme !== 'hazard' && spec.pits + spec.spikes + spec.lavaClusters >= 5) tags.push('Hazardous');
+  if (theme !== 'hazard' && spec.pits + spec.spikes + spec.lavaClusters >= 4) tags.push('Hazardous');
   if (spec.barrels >= 2 && theme !== 'hazard') tags.push('Oil barrels');
+  if ((spec.stormPylons ?? 0) >= 2 && theme !== 'hazard') tags.push('Storm pylons');
+  if ((spec.braziers ?? 0) >= 2 && theme !== 'hazard') tags.push('Braziers');
+  if ((spec.cursedTotems ?? 0) > 0) tags.push('Cursed Totem');
   if (spec.edges === 'chasm') tags.push('Chasm edges');
   else if (spec.edges === 'mixed') tags.push('Partly open edges');
   if (spec.radius >= 7) tags.push('Huge chamber');
@@ -86,14 +93,33 @@ function combatTags(room: number, seed: number, theme: RoomTheme): { tags: strin
     if (n > 0) tags.push(`${n} resist ${kind === 'physical' ? 'physical' : 'magic'}`);
   }
   const ids = new Set(spec.enemies);
-  if (ids.has('vampire')) tags.push('Vampires');
-  if (ids.has('bloater')) tags.push('Volatile');
-  if (ids.has('acolyte') || ids.has('necromancer')) tags.push('Casters');
-  const enemies = [...(spec.boss ? [spec.boss] : []), ...(spec.phylactery ? ['phylactery'] : []), ...spec.enemies];
+  if (ids.has('vampire') || ids.has('crimson_matriarch')) tags.push('Vampires');
+  if (spec.enemies.some((id) => getEnemy(id).attributes?.includes('volatile'))) tags.push('Volatile');
+  if (
+    ids.has('acolyte') ||
+    ids.has('necromancer') ||
+    ids.has('sanguine_priest') ||
+    ids.has('abyssal_evoker') ||
+    ids.has('shattered_cantor')
+  )
+    tags.push('Casters');
+  const enemies = [
+    ...(spec.boss ? [spec.boss] : []),
+    ...(spec.phylactery ? ['phylactery'] : []),
+    ...Array.from({ length: spec.cursedTotems ?? 0 }, () => 'cursed_totem'),
+    ...spec.enemies,
+  ];
   return { tags, enemies };
 }
 
-function makeDoor(kind: RoomKind, room: number, rng: RngHolder, scouted: boolean, forceStandard = false): Door {
+function makeDoor(
+  kind: RoomKind,
+  room: number,
+  rng: RngHolder,
+  scouted: boolean,
+  forceStandard = false,
+  bossOverride?: string,
+): Door {
   const seed = Math.floor(random(rng) * 2 ** 31);
   if (kind === 'campfire') {
     return { kind, seed, tags: ['Rest · Sharpen · Train'] };
@@ -109,7 +135,7 @@ function makeDoor(kind: RoomKind, room: number, rng: RngHolder, scouted: boolean
   }
   const themePool = room < 3 ? THEME_WEIGHTS.filter((t) => t.item !== 'elite') : THEME_WEIGHTS;
   const theme: RoomTheme = forceStandard || isBossRoom(room) ? 'standard' : weightedPick(rng, themePool);
-  const { tags, enemies } = combatTags(room, seed, theme);
+  const { tags, enemies } = combatTags(room, seed, theme, bossOverride);
   return { kind, seed, theme, tags, ...(scouted ? { enemies, scouted } : {}) };
 }
 
@@ -120,7 +146,7 @@ export function enemySummary(ids: string[]): string {
   return [...counts].map(([id, n]) => `${n > 1 ? `${n}× ` : ''}${getEnemy(id).name}`).join(', ');
 }
 
-const CAMPFIRE_BEFORE_BOSS = new Set([6, 14]);
+const PRE_BOSS_FLOORS = new Set([9, 19, 29]);
 
 function partyHealthRatio(party?: HeroRunState[]): number {
   if (!party || party.length === 0) return 1;
@@ -131,21 +157,24 @@ function partyHealthRatio(party?: HeroRunState[]): number {
 }
 
 /**
- * The doors on offer for room `room`. The first room and boss rooms are forced fights;
- * rooms 6 and 14 guarantee a campfire; otherwise there's always at least one fight and one encounter,
- * with campfire weighted higher when party HP is low, and merchant available from room 4 onward.
+ * The doors on offer for room `room`. Room 1 and boss rooms (10, 20, 30) are forced fights;
+ * pre-boss floors (9, 19, 29) guarantee both a Campfire and a Merchant alongside a Combat option;
+ * all other floors (including 11 and 21) are 3-door forks with at least one fight and one encounter.
  */
-export function generatePath(room: number, rng: RngHolder, scouted = false, party?: HeroRunState[]): Door[] {
-  if (room <= 1 || isBossRoom(room) || room >= FINAL_ROOM) return [makeDoor('combat', room, rng, scouted, room <= 1)];
-  if (CAMPFIRE_BEFORE_BOSS.has(room)) {
-    const thirdPool: { item: RoomKind; weight: number }[] = [
-      { item: 'encounter', weight: 1.5 },
-      { item: 'combat', weight: 0.8 },
-      ...(room >= MERCHANT_MIN_ROOM ? [{ item: 'merchant' as RoomKind, weight: 1.2 }] : []),
-    ];
-    const kinds: RoomKind[] = ['combat', 'campfire'];
-    while (kinds.length < PATH_CHOICES) kinds.push(weightedPick(rng, thirdPool));
-    return shuffle(rng, kinds).map((k) => makeDoor(k, room, rng, scouted));
+export function generatePath(
+  room: number,
+  rng: RngHolder,
+  scouted = false,
+  party?: HeroRunState[],
+  runBosses?: Record<number, string>,
+): Door[] {
+  const bossOverride = runBosses?.[room];
+  if (room <= 1 || isBossRoom(room) || room >= FINAL_ROOM)
+    return [makeDoor('combat', room, rng, scouted, room <= 1, bossOverride)];
+  if (PRE_BOSS_FLOORS.has(room)) {
+    const kinds: RoomKind[] = ['combat', 'campfire', 'merchant'];
+    while (kinds.length < PATH_CHOICES) kinds.push('encounter');
+    return shuffle(rng, kinds.slice(0, PATH_CHOICES)).map((k) => makeDoor(k, room, rng, scouted, false, bossOverride));
   }
   const hpPct = partyHealthRatio(party);
   const campfireWeight = 0.4 + 3.0 * (1 - hpPct);
@@ -157,7 +186,7 @@ export function generatePath(room: number, rng: RngHolder, scouted = false, part
   ];
   const kinds: RoomKind[] = ['combat', 'encounter'];
   while (kinds.length < PATH_CHOICES) kinds.push(weightedPick(rng, extraPool));
-  return shuffle(rng, kinds).map((k) => makeDoor(k, room, rng, scouted));
+  return shuffle(rng, kinds).map((k) => makeDoor(k, room, rng, scouted, false, bossOverride));
 }
 
 /** Total gold dropped by slain non-summoned enemies in a combat (plus coin piles picked up in a vault). */
@@ -183,7 +212,9 @@ function killGold(combat: CombatState): number {
  * Par for a fight: 4 rounds, +1 per 3 foes it opened with, +2 with a boss. Vaults have their own clock (no par).
  */
 export function speedPar(combat: CombatState): number {
-  const foes = combat.units.filter((u) => u.team === 'enemy' && !u.summonerId && u.defId !== 'phylactery');
+  const foes = combat.units.filter(
+    (u) => u.team === 'enemy' && !u.summonerId && u.defId !== 'phylactery' && u.defId !== 'cursed_totem' && u.defId !== 'loot_carrier',
+  );
   return 4 + Math.floor(foes.length / 3) + (foes.some((u) => u.boss) ? 2 : 0);
 }
 
@@ -200,13 +231,47 @@ export function speedBonusGold(combat: CombatState): number {
   return Math.round(killGold(combat) * speedBonusPct(combat));
 }
 
+function syncHeroBackpack(hero: HeroRunState, unit: Unit): (ItemInstance | null)[] {
+  const remaining = new Set((unit.consumables ?? []).map((c) => c.uid));
+  return backpackOf(hero).map((slot) => {
+    if (!slot) return null;
+    if (getItem(slot.defId).consumableAbility && !remaining.has(slot.uid)) return null;
+    return slot;
+  });
+}
+
 export function syncPartyFromCombat(party: HeroRunState[], combat: CombatState): HeroRunState[] {
-  return party.map((hero) => {
+  let next = party.map((hero) => {
     const unit = combat.units.find((u) => u.id === hero.id);
     if (!unit) return hero;
-    // Pact curses last one fight.
-    return { ...hero, hp: unit.alive ? unit.hp : 0, alive: unit.alive, curse: undefined };
+    // Pact curses last one fight; spent tactical consumables leave the backpack.
+    return {
+      ...hero,
+      backpack: syncHeroBackpack(hero, unit),
+      hp: unit.alive ? unit.hp : 0,
+      alive: unit.alive,
+      curse: undefined,
+    };
   });
+  // Slaying a Loot Carrier also tucks a random tactical consumable into the first free backpack slot of a survivor.
+  const slewCarrier =
+    combat.phase === 'VICTORY' &&
+    combat.units.some((u) => u.defId === 'loot_carrier' && !u.alive && !combat.escapedEnemyIds?.includes(u.id));
+  if (slewCarrier && CONSUMABLE_POOL.length > 0) {
+    const dropId = CONSUMABLE_POOL[((combat.seed ?? 1) >>> 0) % CONSUMABLE_POOL.length];
+    const dropItem = makeItem(dropId, `carrier-${combat.room}-${combat.seed ?? 0}`);
+    for (let i = 0; i < next.length; i++) {
+      const h = next[i];
+      if (!h.alive) continue;
+      const bp = backpackOf(h);
+      const freeIdx = bp.findIndex((s) => s === null);
+      if (freeIdx >= 0) {
+        next = next.map((x, idx) => (idx === i ? { ...x, backpack: bp.map((s, j) => (j === freeIdx ? dropItem : s)) } : x));
+        break;
+      }
+    }
+  }
+  return next;
 }
 
 export interface VaultSyncResult {
@@ -230,6 +295,7 @@ export function syncPartyFromVault(party: HeroRunState[], combat: CombatState): 
     const curse = [...(hero.curse ?? []), ...extraCurse];
     return {
       ...hero,
+      backpack: syncHeroBackpack(hero, unit),
       hp: unit.alive ? unit.hp : 0,
       alive: unit.alive,
       ...(curse.length > 0 ? { curse } : {}),
@@ -320,6 +386,8 @@ export function recoverParty(party: HeroRunState[], healMult = 1): HeroRunState[
 export interface DraftOffer {
   heroId: string;
   options: string[];
+  /** Starting level for offered abilities when rolled pre-upgraded in Acts II & III (defaults to 1). */
+  optionLevels?: Record<string, number>;
   /**
    * Boss drafts: legendary techniques the hero already knew before this fight's draft and can raise a level, on
    * top of their draft pick. A legendary learned in the same draft isn't listed, so it can't be upgraded yet.
@@ -330,7 +398,7 @@ export interface DraftOffer {
 }
 
 export type DraftChoice =
-  | { kind: 'learn'; abilityId: string; replaceIndex?: number; promoteIndex?: number }
+  | { kind: 'learn'; abilityId: string; level?: number; replaceIndex?: number; promoteIndex?: number }
   | { kind: 'upgrade'; abilityIndex: number }
   | { kind: 'skip' };
 
@@ -423,8 +491,13 @@ function draftWeight(id: string, counts: Partial<Record<SubclassId, number>>): n
  *
  * Offers are weighted toward subclasses of non-starter abilities the hero already knows (capped by SUBCLASS_BIAS_CAP).
  */
-export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts: { rare?: boolean; rareChance?: number } = {}): DraftOffer[] {
-  const offers = party
+export function generateDraftOffers(
+  party: HeroRunState[],
+  rng: RngHolder,
+  opts: { rare?: boolean; rareChance?: number; room?: number } = {},
+): DraftOffer[] {
+  const act = opts.room !== undefined ? actOfRoom(opts.room) : 1;
+  const offers: DraftOffer[] = party
     .filter((h) => h.alive && !h.fellLastRoom)
     .map((hero) => {
       const owned = new Set(hero.abilities.map((a) => a.id));
@@ -472,11 +545,13 @@ export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts:
       return { heroId: hero.id, options };
     });
   if (opts.rare || offers.length === 0) return offers;
-  // Separate rolls for the whole fight: a legendary for one lucky hero, and a rare for one (maybe another) hero.
+  // Separate rolls for the whole fight: Act-scaled rare & legendary odds, plus pre-upgraded (Lv 2) rolls in Acts II & III.
   const heroOf = (o: DraftOffer) => party.find((h) => h.id === o.heroId) as HeroRunState;
-  const addLucky = (chance: number, unlearned: (h: HeroRunState) => string[]) => {
+  const addLucky = (chance: number, unlearned: (h: HeroRunState) => string[], excludeHeroes?: Set<string>) => {
     if (random(rng) >= chance) return;
-    const lucky = offers.filter((o) => unlearned(heroOf(o)).some((id) => !o.options.includes(id)));
+    const lucky = offers.filter(
+      (o) => (!excludeHeroes || !excludeHeroes.has(o.heroId)) && unlearned(heroOf(o)).some((id) => !o.options.includes(id)),
+    );
     if (lucky.length === 0) return;
     const offer = pick(rng, lucky);
     const hero = heroOf(offer);
@@ -488,9 +563,28 @@ export function generateDraftOffers(party: HeroRunState[], rng: RngHolder, opts:
         .map((id) => ({ item: id, weight: draftWeight(id, counts) })),
     );
     offer.options = [found, ...offer.options].slice(0, DRAFT_CHOICES);
+    excludeHeroes?.add(offer.heroId);
   };
-  addLucky(opts.rareChance ?? RARE_DRAFT_CHANCE, unlearnedRares);
-  addLucky(LEGENDARY_DRAFT_CHANCE, unlearnedLegendaries);
+  const rareChance = opts.rareChance ?? (opts.room !== undefined ? ACT_RARE_DRAFT_CHANCE[act] : RARE_DRAFT_CHANCE);
+  const legChance = opts.room !== undefined ? ACT_LEGENDARY_DRAFT_CHANCE[act] : LEGENDARY_DRAFT_CHANCE;
+  const rareWinners = act >= 3 ? new Set<string>() : undefined;
+  addLucky(rareChance, unlearnedRares, rareWinners);
+  if (act >= 3) addLucky(rareChance * 0.65, unlearnedRares, rareWinners);
+  addLucky(legChance, unlearnedLegendaries);
+
+  const upgradedChance = opts.room !== undefined ? ACT_UPGRADED_DRAFT_CHANCE[act] : 0;
+  if (upgradedChance > 0) {
+    for (const offer of offers) {
+      const levels: Record<string, number> = {};
+      for (const id of offer.options) {
+        const def = getAbility(id);
+        if (def.rarity !== 'legendary' && maxLevelOf(id) >= 2 && random(rng) < upgradedChance) {
+          levels[id] = 2;
+        }
+      }
+      if (Object.keys(levels).length > 0) offer.optionLevels = levels;
+    }
+  }
   return offers;
 }
 
@@ -518,7 +612,8 @@ export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice, maxAct
       };
     case 'learn': {
       getAbility(choice.abilityId);
-      const learned = { id: choice.abilityId, level: 1, cooldown: 0 };
+      const startLevel = Math.max(1, Math.min(maxLevelOf(choice.abilityId), Math.floor(choice.level ?? 1)));
+      const learned = { id: choice.abilityId, level: startLevel, cooldown: 0 };
       if (choice.promoteIndex !== undefined) {
         if (isPassiveAbility(choice.abilityId) || !promotablePrimaryIndices(hero).includes(choice.promoteIndex)) return hero;
         const promoted = hero.abilities[choice.promoteIndex];
@@ -544,11 +639,12 @@ export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice, maxAct
  */
 export function orderStartingKit(hero: HeroRunState): HeroRunState {
   const starting = getHeroClass(hero.classId).starting;
-  const hasPrimary = hero.abilities.some((a) => a.id === starting[0]);
+  const missing = starting.filter((id) => !hero.abilities.some((a) => a.id === id));
   const rank = (id: string) => {
     const i = starting.indexOf(id);
     if (i !== -1) return i;
-    if (!hasPrimary && getAbility(id).replaces?.includes(starting[0])) return 0;
+    const replaced = missing.find((m) => getAbility(id).replaces?.includes(m));
+    if (replaced) return starting.indexOf(replaced);
     return starting.length;
   };
   const ordered = sortKit([...hero.abilities].sort((a, b) => rank(a.id) - rank(b.id)));

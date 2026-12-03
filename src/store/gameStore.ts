@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { playSfx, setMusicMood, startMusic, unlockAudio } from '../audio/audio';
 import {
+  canUseConsumable,
+  consumableAbilityFor,
   createCombat,
   createVaultCombat,
   deployHero,
@@ -16,10 +18,11 @@ import {
   switchHero,
   undoMove,
   useAbility,
+  useConsumable,
 } from '../engine/combat';
-import { MAX_ABILITIES, FINAL_ROOM, MAX_PARTY_SIZE, RARE_DRAFT_CHANCE } from '../engine/data/constants';
+import { ACT_RARE_DRAFT_CHANCE, actOfRoom, FINAL_ROOM, MAX_ABILITIES, MAX_PARTY_SIZE, MERCHANT_REROLL_STEP } from '../engine/data/constants';
 import { getHeroClass } from '../engine/data/heroes';
-import { isBossRoom, THEME_INFO } from '../engine/data/rooms';
+import { BOSSES, isBossRoom, rollRunBosses, THEME_INFO } from '../engine/data/rooms';
 import { getEnemy } from '../engine/data/enemies';
 import {
   applyBlessing,
@@ -34,6 +37,7 @@ import {
   applyBoon,
   bonusTreasure,
   boonLabel,
+  bossRelicPicks,
   bossRelics,
   CAMPFIRE_INFO,
   corruptItem,
@@ -90,6 +94,7 @@ import type {
   RunModifiers,
   Telegraph,
   TrainingCost,
+  StanceId,
   Unit,
   VaultChest,
   VaultCoin,
@@ -104,10 +109,13 @@ import {
   devRemove,
   devSpawn,
   devToggle,
+  devAdjustResource,
+  devSetStance,
   devApplyHero,
   devEditHero,
   type DevConfig,
   type DevHeroEdit,
+  type DevResourceKind,
 } from '../engine/dev';
 import { discardItem, itemAt, moveItem, type ItemLoc } from '../engine/inventory';
 import { bumpLogId, cancelPlayback, nextLogId, playEvents } from './playback';
@@ -236,6 +244,8 @@ export interface GameState {
   shakeTick: number;
   selectedUnitId: string | null;
   selectedAbility: number | null;
+  /** Item uid of an armed backpack consumable, or null. */
+  selectedConsumable: string | null;
   /** Extra Zeal chosen for a `variableZeal` ability (e.g. Smite). */
   selectedZeal: number;
   hoverHex: Hex | null;
@@ -258,6 +268,8 @@ export interface GameState {
   roomHistory: RoomRecord[];
   /** Every item id offered or owned this run: none of them is offered again. */
   seenItems: string[];
+  /** Pre-rolled Act I (room 7) and Act II (room 15) boss ids for this run. */
+  runBosses: Record<number, string>;
   /** The non-combat room being visited. */
   encounter: Encounter | null;
   /** What happened in the encounter, once resolved (null while the player is still choosing). */
@@ -300,6 +312,7 @@ export interface GameState {
   backToMenu: () => void;
   selectUnit: (id: string | null) => void;
   selectAbility: (index: number | null) => void;
+  selectConsumable: (uid: string | null) => void;
   setSelectedZeal: (zeal: number) => void;
   setHover: (h: Hex | null) => void;
   clickHex: (h: Hex) => void;
@@ -361,6 +374,10 @@ export interface GameState {
   devRefill: () => void;
   devRemove: (unitId: string) => void;
   devToggle: (unitId: string, flag: 'immortal' | 'dormant') => void;
+  /** Dev room: add or remove a hero's class resource (mana, malice, prep, zeal). */
+  devAdjustResource: (unitId: string, resource: DevResourceKind, delta: number) => void;
+  /** Dev room: switch a Guardian's stance. */
+  devSetStance: (unitId: string, stance: StanceId) => void;
   /** Dev room: change a hero's abilities or gear mid-fight (the unit is rebuilt in place). */
   devEditHero: (heroId: string, edit: DevHeroEdit) => void;
   /** Gear: move an item between slots / backpacks (a filled target swaps). Outside combat only. */
@@ -439,6 +456,7 @@ function persistRun(s: GameState, prev: GameState): void {
     s.blessingState !== prev.blessingState ||
     s.roomHistory !== prev.roomHistory ||
     s.seenItems !== prev.seenItems ||
+    s.runBosses !== prev.runBosses ||
     s.encounter !== prev.encounter ||
     s.encounterResult !== prev.encounterResult ||
     s.gold !== prev.gold ||
@@ -473,6 +491,7 @@ function persistRun(s: GameState, prev: GameState): void {
     roomHistory: s.roomHistory,
     blessing: s.blessing,
     seenItems: s.seenItems,
+    runBosses: s.runBosses,
   });
 }
 
@@ -520,8 +539,8 @@ export const useGame = create<GameState>((set, get) => {
   /** Remember how this room begins so Restart Level can replay it (sandbox fights never restart). */
   const snapshotRoom = (start: Pick<RoomStart, 'room' | 'kind' | 'seed' | 'ambush' | 'theme'>) => {
     if (get().devMode) return;
-    const { party, runBuffs, runModifiers, gold, stats, seenItems } = get();
-    set({ roomStart: { ...start, party, runBuffs, runModifiers, gold, stats, seenItems } });
+    const { party, runBuffs, runModifiers, gold, stats, seenItems, runBosses } = get();
+    set({ roomStart: { ...start, party, runBuffs, runModifiers, gold, stats, seenItems, runBosses } });
   };
   /** Items that can't be offered again: everything seen this run plus everything the party carries. */
   const seenSet = () => new Set([...get().seenItems, ...ownedItemIds(get().party)]);
@@ -566,6 +585,7 @@ export const useGame = create<GameState>((set, get) => {
       goldMult: mods.doubleRewards && isEliteOrBoss ? 2 : undefined,
       bonusGold: room === 1 && mods.trialByFire ? TRIAL_BY_FIRE_BONUS_GOLD : undefined,
       extraCurses: mods.cursedArsenalUntilRoom && room <= mods.cursedArsenalUntilRoom ? CURSED_ARSENAL_STATUSES : undefined,
+      bossOverride: get().runBosses[room],
     });
     if (sharpen) set({ runBuffs: restBuffs });
     const bossUnit = combat.units.find((u) => u.boss);
@@ -592,6 +612,7 @@ export const useGame = create<GameState>((set, get) => {
       activeUnitId: null,
       selectedUnitId: controlledHero(combat),
       selectedAbility: null,
+      selectedConsumable: null,
       selectedZeal: 0,
       hoverHex: null,
       inspectUnitId: null,
@@ -631,6 +652,7 @@ export const useGame = create<GameState>((set, get) => {
       activeUnitId: activeUnit(combat)?.id ?? null,
       selectedUnitId: controlledHero(combat),
       selectedAbility: null,
+      selectedConsumable: null,
       selectedZeal: 0,
       hoverHex: null,
       inspectUnitId: null,
@@ -647,7 +669,7 @@ export const useGame = create<GameState>((set, get) => {
   const goToPath = () => {
     const next = get().room + 1;
     const { scout, ...restBuffs } = get().runBuffs;
-    const pathChoices = withRng(get, set, (rng) => generatePath(next, rng, !!scout, get().party));
+    const pathChoices = withRng(get, set, (rng) => generatePath(next, rng, !!scout, get().party, get().runBosses));
     setMusicMood('calm');
     set({ screen: 'path', pathChoices, runBuffs: restBuffs, encounter: null, encounterResult: null, combat: null, view: {}, fx: [] });
   };
@@ -724,8 +746,8 @@ export const useGame = create<GameState>((set, get) => {
     const boss = combat.units.some((u) => u.boss);
     const mods = get().runModifiers;
     const recovered = boss ? bossRecovery(synced) : recoverParty(synced, mods.postRoomHealMult ?? 1);
-    const rareChance = RARE_DRAFT_CHANCE * (mods.rareDraftMult ?? 1);
-    const offers = withRng(get, set, (rng) => generateDraftOffers(recovered, rng, { rare: boss, rareChance }));
+    const rareChance = ACT_RARE_DRAFT_CHANCE[actOfRoom(room)] * (mods.rareDraftMult ?? 1);
+    const offers = withRng(get, set, (rng) => generateDraftOffers(recovered, rng, { rare: boss, rareChance, room }));
     setMusicMood('calm');
     // A hero with just one legendary to raise has it picked already (they can still clear it).
     const legendaryChoices: Record<string, string> = {};
@@ -819,7 +841,7 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       const hero = controlledHero(combat);
-      if (hero !== get().selectedUnitId) set({ selectedUnitId: hero, selectedAbility: null, selectedZeal: 0 });
+      if (hero !== get().selectedUnitId) set({ selectedUnitId: hero, selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
     });
   };
 
@@ -852,6 +874,7 @@ export const useGame = create<GameState>((set, get) => {
     shakeTick: 0,
     selectedUnitId: null,
     selectedAbility: null,
+    selectedConsumable: null,
     selectedZeal: 0,
     hoverHex: null,
     inspectUnitId: null,
@@ -865,6 +888,7 @@ export const useGame = create<GameState>((set, get) => {
     blessing: null,
     roomHistory: [],
     seenItems: [],
+    runBosses: { ...BOSSES },
     encounter: null,
     encounterResult: null,
     gold: 0,
@@ -896,6 +920,7 @@ export const useGame = create<GameState>((set, get) => {
       unlockAudio();
       startMusic();
       const party = withRng(get, set, (rng) => createParty(classIds, rng));
+      const runBosses = withRng(get, set, (rng) => rollRunBosses(rng));
       const blessingState = withRng(get, set, (rng) => generateBlessingOffer(party, rng));
       setMusicMood('calm');
       set({
@@ -913,6 +938,7 @@ export const useGame = create<GameState>((set, get) => {
         blessing: null,
         roomHistory: [],
         seenItems: [],
+        runBosses,
         encounter: null,
         encounterResult: null,
         devMode: false,
@@ -1036,6 +1062,7 @@ export const useGame = create<GameState>((set, get) => {
         blessing: run.blessing ?? null,
         roomHistory: run.roomHistory ?? [],
         seenItems: run.seenItems ?? [],
+        runBosses: run.runBosses ?? { ...BOSSES },
         encounter: run.encounter,
         encounterResult: run.encounterResult,
         view: combat ? viewFromCombat(combat) : {},
@@ -1047,6 +1074,7 @@ export const useGame = create<GameState>((set, get) => {
         activeUnitId: combat ? (activeUnit(combat)?.id ?? null) : null,
         selectedUnitId: combat ? controlledHero(combat) : null,
         selectedAbility: null,
+        selectedConsumable: null,
         selectedZeal: 0,
         hoverHex: null,
         inspectUnitId: null,
@@ -1083,6 +1111,7 @@ export const useGame = create<GameState>((set, get) => {
         stats: roomStart.stats,
         // The replay rolls the same prizes, so forget the ones the first attempt revealed.
         seenItems: roomStart.seenItems ?? get().seenItems,
+        runBosses: roomStart.runBosses ?? get().runBosses,
         draftOffers: [],
         draftChoices: {},
         legendaryChoices: {},
@@ -1165,6 +1194,20 @@ export const useGame = create<GameState>((set, get) => {
       const { combat, isAnimating, view } = get();
       if (!combat || !get().devMode || isAnimating) return;
       const next = devToggle(combat, unitId, flag);
+      set({ combat: next, view: viewFromCombat(next, view) });
+    },
+
+    devAdjustResource: (unitId, resource, delta) => {
+      const { combat, isAnimating, view } = get();
+      if (!combat || !get().devMode || isAnimating) return;
+      const next = devAdjustResource(combat, unitId, resource, delta);
+      set({ combat: next, view: viewFromCombat(next, view) });
+    },
+
+    devSetStance: (unitId, stance) => {
+      const { combat, isAnimating, view } = get();
+      if (!combat || !get().devMode || isAnimating) return;
+      const next = devSetStance(combat, unitId, stance);
       set({ combat: next, view: viewFromCombat(next, view) });
     },
 
@@ -1276,7 +1319,7 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       if (!combat || id === null) {
-        set({ selectedAbility: null, selectedZeal: 0 });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
         return;
       }
       // Heroes sharing the current initiative slot can be swapped between; anyone else is just inspected.
@@ -1288,7 +1331,7 @@ export const useGame = create<GameState>((set, get) => {
         const result = switchHero(combat, id);
         if (result.ok) {
           playSfx('select');
-          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedZeal: 0, inspectUnitId: null, activeUnitId: id });
+          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: null, activeUnitId: id });
           return;
         }
       }
@@ -1299,7 +1342,7 @@ export const useGame = create<GameState>((set, get) => {
       if (locked()) return;
       const { combat, selectedUnitId, selectedAbility } = get();
       if (index === null || !combat || !selectedUnitId) {
-        set({ selectedAbility: null, selectedZeal: 0, devArm: null });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, devArm: null });
         return;
       }
       const unit = getUnit(combat, selectedUnitId);
@@ -1309,19 +1352,45 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       if (selectedAbility === index) {
-        set({ selectedAbility: null, selectedZeal: 0 });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
         return;
       }
       const entry = abilityAt(unit, index);
       if (entry && entry.def.target === 'self') {
         const result = useAbility(combat, unit.id, index, unit.pos);
         applyResult(result);
-        set({ selectedAbility: null, selectedZeal: 0 });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
         if (result.ok) tutorialEvent('ability');
         return;
       }
       playSfx('select');
-      set({ selectedAbility: index, selectedZeal: 0 });
+      set({ selectedAbility: index, selectedConsumable: null, selectedZeal: 0 });
+    },
+
+    selectConsumable: (uid) => {
+      if (locked()) return;
+      const { combat, selectedUnitId, selectedConsumable } = get();
+      if (uid === null || !combat || !selectedUnitId) {
+        set({ selectedConsumable: null, selectedAbility: null, selectedZeal: 0 });
+        return;
+      }
+      const unit = getUnit(combat, selectedUnitId);
+      if (!unit || !canUseConsumable(unit, uid).ok) return;
+      if (selectedConsumable === uid) {
+        set({ selectedConsumable: null });
+        return;
+      }
+      const item = (unit.consumables ?? []).find((c) => c.uid === uid);
+      const def = item ? consumableAbilityFor(unit, item.defId) : null;
+      if (!def) return;
+      if (def.target === 'self') {
+        const result = useConsumable(combat, unit.id, uid, unit.pos);
+        applyResult(result);
+        set({ selectedConsumable: null, selectedAbility: null, selectedZeal: 0 });
+        return;
+      }
+      playSfx('select');
+      set({ selectedConsumable: uid, selectedAbility: null, selectedZeal: 0 });
     },
 
     setSelectedZeal: (zeal) => {
@@ -1369,10 +1438,28 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       if (locked()) return;
-      const { combat, selectedUnitId, selectedAbility } = get();
+      const { combat, selectedUnitId, selectedAbility, selectedConsumable } = get();
       if (!combat) return;
       const clicked = unitAt(combat, h);
       const selected = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
+
+      if (selected && selectedConsumable !== null) {
+        const item = (selected.consumables ?? []).find((c) => c.uid === selectedConsumable);
+        const def = item ? consumableAbilityFor(selected, item.defId) : null;
+        if (def && isValidTarget(combat, selected, def, h)) {
+          const result = useConsumable(combat, selected.id, selectedConsumable, h);
+          applyResult(result);
+          set({ selectedConsumable: null, selectedAbility: null, selectedZeal: 0 });
+          return;
+        }
+        const why = def ? targetIssue(combat, selected, def, h) : null;
+        if (why && why !== 'Out of range' && why !== 'Off the board' && !hexEquals(h, selected.pos)) {
+          playSfx('error');
+          return;
+        }
+        set({ selectedConsumable: null });
+        return;
+      }
 
       if (selected && selectedAbility !== null) {
         const entry = abilityAt(selected, selectedAbility);
@@ -1422,12 +1509,12 @@ export const useGame = create<GameState>((set, get) => {
       const combat = get().combat;
       if (!combat) return;
       if (deploying()) {
-        set({ selectedAbility: null, selectedZeal: 0, selectedUnitId: null, inspectUnitId: null });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, selectedUnitId: null, inspectUnitId: null });
         applyResult(startBattle(combat));
         return;
       }
       if (locked()) return;
-      set({ selectedAbility: null, selectedZeal: 0 });
+      set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
       const result = endHeroTurn(combat);
       applyResult(result);
       if (result.ok) tutorialEvent('endTurn');
@@ -1441,7 +1528,7 @@ export const useGame = create<GameState>((set, get) => {
         playSfx('error');
         return;
       }
-      set({ selectedAbility: null, selectedZeal: 0 });
+      set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
       applyResult(result);
       tutorialEvent('guard');
     },
@@ -1543,12 +1630,17 @@ export const useGame = create<GameState>((set, get) => {
       const maxActives = runModifiers.maxAbilities ?? MAX_ABILITIES;
       const updated = party.map((h) => {
         // The legendary upgrade lands first, on a technique known before this draft (by id, so indices don't shift).
+        const offer = draftOffers.find((o) => o.heroId === h.id);
         const legendary = legendaryChoices[h.id];
-        const allowed = draftOffers.find((o) => o.heroId === h.id)?.legendaryUpgrades ?? [];
+        const allowed = offer?.legendaryUpgrades ?? [];
         const raised = legendary && allowed.includes(legendary) ? applyLegendaryUpgrade(h, legendary) : h;
         const choice = draftChoices[h.id];
         // Regular fights can't raise a known technique (the UI hides it; this guards old saves too).
-        if (choice?.kind === 'upgrade' && !draftOffers.find((o) => o.heroId === h.id)?.allowUpgrades) return raised;
+        if (choice?.kind === 'upgrade' && !offer?.allowUpgrades) return raised;
+        if (choice?.kind === 'learn') {
+          const offeredLvl = offer?.optionLevels?.[choice.abilityId] ?? 1;
+          return applyDraftChoice(raised, { ...choice, level: offeredLvl }, maxActives);
+        }
         return choice ? applyDraftChoice(raised, choice, maxActives) : raised;
       });
       set({ party: updated, draftOffers: [], draftChoices: {}, legendaryChoices: {} });
@@ -1556,7 +1648,8 @@ export const useGame = create<GameState>((set, get) => {
       const combat = get().combat;
       const picks = runModifiers.doubleRewards ? 2 : 1;
       if (combat?.phase === 'VICTORY' && combat.units.some((u) => u.boss)) {
-        const encounter = withRng(get, set, (rng) => bossRelics(rng, get().party.map((h) => h.classId), picks, seenSet()));
+        const bossPicks = bossRelicPicks(get().room, !!runModifiers.doubleRewards);
+        const encounter = withRng(get, set, (rng) => bossRelics(rng, get().party.map((h) => h.classId), bossPicks, seenSet()));
         set({ screen: 'encounter', encounter, encounterResult: null, combat: null, view: {}, fx: [] });
         return;
       }
@@ -1761,11 +1854,12 @@ export const useGame = create<GameState>((set, get) => {
     rerollMerchant: () => {
       const { encounter, gold } = get();
       if (encounter?.kind !== 'merchant' || gold < encounter.rerollCost) return;
-      const fresh = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), seenSet()));
+      const exclude = new Set([...seenSet(), ...encounter.stock.map((o) => o.item.defId)]);
+      const fresh = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), exclude));
       playSfx('door');
       set({
         gold: gold - encounter.rerollCost,
-        encounter: { ...fresh, healed: encounter.healed },
+        encounter: { ...fresh, rerollCost: encounter.rerollCost + MERCHANT_REROLL_STEP, healed: encounter.healed },
       });
     },
 
@@ -1792,11 +1886,12 @@ export const useGame = create<GameState>((set, get) => {
     },
 
     leaveEncounter: () => {
-      const { screen, encounter, party } = get();
+      const { screen, encounter, party, room } = get();
       if (screen !== 'encounter') return;
-      // Room 7 boss reward: after the boss relic, offer a 4th hero if the party has room.
+      // Post-boss recruitment: Floor 10 adds the 4th hero; Floor 20 offers a replacement if a hero permanently fell.
       if (encounter?.kind === 'treasure' && encounter.boss && party.length < MAX_PARTY_SIZE) {
-        const recruit = withRng(get, set, (rng) => generateRecruit(rng, party, seenSet()));
+        const targetAct = room >= 20 ? 3 : 2;
+        const recruit = withRng(get, set, (rng) => generateRecruit(rng, party, seenSet(), targetAct));
         set({ encounter: recruit, encounterResult: null });
         return;
       }
@@ -1805,18 +1900,12 @@ export const useGame = create<GameState>((set, get) => {
   };
 });
 
-/** Item ids on offer or in hand in this state (starter gear excluded). */
+/** Item ids acquired/owned in this state (starter gear and consumables excluded). Unbought shop stock can return in later Acts. */
 function visibleItemIds(s: GameState): string[] {
   const ids: string[] = ownedItemIds(s.party);
   const e = s.encounter;
-  if (e?.kind === 'treasure') ids.push(...e.items.map((it) => it.defId));
-  if (e?.kind === 'merchant') ids.push(...e.stock.map((o) => o.item.defId));
-  if (e?.kind === 'bloodShrine') for (const p of Object.values(e.offers)) if (p.reward.kind === 'item') ids.push(p.reward.item.defId);
-  if (e?.kind === 'recruit') ids.push(...ownedItemIds(e.candidates));
   if (e?.kind === 'vault') ids.push(...e.collected.map((c) => c.item.defId));
-  for (const f of s.combat?.vault?.features ?? []) ids.push(f.item.defId);
-  for (const c of s.blessingState?.choices ?? []) ids.push(...(c.relicOffers ?? []).map((it) => it.defId));
-  return ids.filter((id) => !getItem(id).starter);
+  return ids.filter((id) => !getItem(id).starter && getItem(id).kind !== 'consumable');
 }
 
 /** Remember every item the player has been shown, so later rolls never repeat it. */

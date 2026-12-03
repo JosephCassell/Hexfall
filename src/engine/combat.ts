@@ -30,7 +30,11 @@ import {
   BASTION_EXIT_AP,
   BASTION_EXIT_MP,
   BOARD_RADIUS,
-  BUMP_DAMAGE,
+  BRAZIER_BURN,
+  BRAZIER_DAMAGE,
+  BRAZIER_LAVA_ROUNDS,
+  bumpDamageForRoom,
+  CONDUIT_MULT,
   UPROOT_DAMAGE,
   EXPLOSION_BURN,
   EXPLOSION_RADIUS,
@@ -39,6 +43,10 @@ import {
   GUARDIAN_START_SHIELD,
   LAVA_BURN,
   LAVA_DAMAGE,
+  LEY_CONDUIT_RESOURCE,
+  LEY_CONDUIT_SHIELD,
+  LOOT_CARRIER_CHANCE,
+  LOOT_CARRIER_TURNS,
   MAGE_BONUS_MAX_MANA,
   MAGE_MANA_TO_AP_COST,
   MALICE_CEILING,
@@ -61,6 +69,8 @@ import {
   SENTINEL_END_GUARD,
   SENTINEL_EXIT_FREE_MOVES,
   SPIKE_DAMAGE,
+  STORM_PYLON_DAMAGE,
+  STORM_PYLON_RADIUS,
   VANGUARD_EXIT_HEAL,
   VANGUARD_EXIT_TAUNT_DURATION,
   VANGUARD_PUSH_BONUS,
@@ -72,7 +82,7 @@ import { getEnemy } from './data/enemies';
 import { getHeroClass } from './data/heroes';
 import { buildRoomSpec, roomScaling } from './data/rooms';
 import { getStance } from './data/stances';
-import { comboName, isFireAbility } from './combos';
+import { canToppleBrazier, comboName, isFireAbility, isLightningAbility } from './combos';
 import { getStatus } from './data/statuses';
 import { heroBlock, heroPassives, heroStats, NO_BLOCK, passiveTotal, unitStatsOf, ZERO_UNIT_STATS } from './stats';
 import {
@@ -113,6 +123,7 @@ import { random } from './rng';
 import {
   activeFeatureAt,
   areFoes,
+  brazierSpillHexes,
   canEnterHex,
   canStopAt,
   activeUnit,
@@ -122,15 +133,18 @@ import {
   hasAttr,
   inBoard,
   isBarrel,
+  isBrazier,
   isChasmFor,
   isDeployHex,
   isEscaped,
   isExitHex,
   isHazard,
   isLava,
+  isLeyConduit,
   isObstacle,
   isPit,
   isSpikes,
+  isStormPylon,
   hasStatus,
   livingUnits,
   moveCost,
@@ -148,7 +162,7 @@ import {
   VAULT_CURSE,
   VAULT_FEATURE_INFO,
 } from './vault';
-import { abilityAt, affectedHexes, canCast, isValidTarget, scaledAmount } from './targeting';
+import { abilityAt, affectedHexes, canCast, consumableAbilityFor, isValidTarget, scaledAmount, type CastCheck } from './targeting';
 import type {
   DamageElement,
   AbilityDef,
@@ -160,6 +174,7 @@ import type {
   DamageType,
   Effect,
   HeroRunState,
+  ItemInstance,
   LogTone,
   Outcome,
   RoomTheme,
@@ -218,8 +233,10 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0, extraCur
   const startZeal = usesZeal ? Math.min(maxZeal, zReserve.startZeal + passiveTotal(passives, 'startMana') + passiveTotal(passives, 'startZeal')) : 0;
   const innateShield = usesStances ? GUARDIAN_START_SHIELD : 0;
   const maxPrep = usesPrep ? ARCHER_PREP : 0;
+  const consumables = (hero.backpack ?? []).filter((it): it is ItemInstance => !!it && !!getItem(it.defId).consumableAbility);
   return {
     passives,
+    ...(consumables.length > 0 ? { consumables: consumables.map((it) => ({ ...it })) } : {}),
     id: hero.id,
     team: 'hero',
     defId: hero.classId,
@@ -263,6 +280,7 @@ export function makeEnemyUnit(s: CombatState, defId: string, pos: Hex): Unit {
   const bonus = def.attributes?.includes('object') ? 0 : ENEMY_BONUS_HP + (def.elite ? ELITE_BONUS_HP : 0);
   const baseHp = Math.round(def.maxHp * s.scaling.hp) + bonus;
   const maxHp = s.enemyHpMult && s.enemyHpMult !== 1 ? Math.max(1, Math.round(baseHp * s.enemyHpMult)) : baseHp;
+  const maxAp = def.ap ?? 2;
   return {
     id: `e${s.nextId++}`,
     team: 'enemy',
@@ -274,8 +292,8 @@ export function makeEnemyUnit(s: CombatState, defId: string, pos: Hex): Unit {
     shield: 0,
     mp: def.mp,
     maxMp: def.mp,
-    ap: 2,
-    maxAp: 2,
+    ap: maxAp,
+    maxAp,
     initiative: def.initiative,
     mana: 0,
     maxMana: 0,
@@ -307,6 +325,10 @@ function killUnit(ctx: Ctx, u: Unit): void {
   u.hp = 0;
   u.shield = 0;
   u.statuses = [];
+  if (u.defId === 'loot_carrier') {
+    ctx.s.bonusTreasure = true;
+    log(ctx, `${u.name} drops its stolen cache — bonus treasure secured!`, 'victory');
+  }
   emit(ctx, { type: 'DEATH', unitId: u.id });
   log(ctx, `${u.name} ${hasAttr(u, 'object') ? 'shatters' : 'falls'}.`, 'death');
   const s = ctx.s;
@@ -491,6 +513,15 @@ function dealDamage(
   const crit = kind === 'attack' && !!source && critRate > 0 && (critRate >= 1 || (!ctx.assumeHit && random(ctx.s) < critRate));
   const amount = computeDamage(source, target, base, kind, type, area, crit, elements, melee);
   const shatter = kind === 'attack' && hasStatus(target, 'freeze') && amount > 0;
+  const conduit =
+    kind === 'attack' &&
+    !!elements?.includes('lightning') &&
+    (hasStatus(target, 'chill') || hasStatus(target, 'freeze')) &&
+    amount > 0;
+  const purgeBurn =
+    kind === 'attack' && !!elements?.includes('holy') && amount > 0
+      ? target.statuses.find((st) => st.id === 'burn' && st.duration > 0 && st.potency > 0)
+      : undefined;
   const backstab = kind === 'attack' && !area && isBackstab(source, target);
   const absorbed = Math.min(target.shield, amount);
   target.shield -= absorbed;
@@ -539,9 +570,11 @@ function dealDamage(
     onBackstab(ctx, source, target);
   }
   if (target.hp <= 0) {
+    const deathPos = target.pos;
     killUnit(ctx, target);
     if (source && source.alive && source.team !== target.team) onKill(ctx, source);
     thorns(ctx, source, target, kind);
+    if (conduit) triggerConduit(ctx, source, target, deathPos, amount);
     return amount;
   }
   thorns(ctx, source, target, kind);
@@ -556,6 +589,23 @@ function dealDamage(
     target.statuses = target.statuses.filter((st) => st.id !== 'freeze');
     combo(ctx, target, 'shatter');
     log(ctx, `${comboName('shatter')}! ${target.name} is no longer frozen.`, 'damage');
+  }
+  // Conduit: lightning striking a Chilled/Frozen unit arcs 50% damage to adjacent foes.
+  if (conduit) {
+    triggerConduit(ctx, source, target, target.pos, amount);
+  }
+  // Purge: holy damage consumes Burn on the target to deal its remaining total damage immediately.
+  if (purgeBurn && target.alive) {
+    const burst = purgeBurn.potency * purgeBurn.duration;
+    target.statuses = target.statuses.filter((st) => st.id !== 'burn');
+    combo(ctx, target, 'purge');
+    log(ctx, `${comboName('purge')}! ${target.name}'s flames burst for ${burst} holy damage!`, 'damage');
+    dealDamage(ctx, source, target, burst, 'dot', 'magical', true);
+    if (!target.alive) return amount + burst;
+  }
+  // Boss Bloodied phase shift: fires once when a boss first drops to <= 50% HP.
+  if (target.boss && !target.bloodied && target.alive && !ctx.assumeHit && target.hp * 2 <= target.maxHp) {
+    triggerBossBloodied(ctx, target);
   }
   // A winding-up boss that takes enough punishment loses its focus.
   for (const tg of (ctx.s.telegraphs ?? []).filter((t) => t.unitId === target.id)) {
@@ -625,6 +675,236 @@ function detonate(ctx: Ctx, u: Unit): void {
   const at = u.pos;
   killUnit(ctx, u);
   explode(ctx, at, VOLATILE_DAMAGE);
+}
+
+/** Conduit combo: lightning striking a Chilled/Frozen target arcs 50% damage to adjacent foes. */
+function triggerConduit(ctx: Ctx, source: Unit | null, target: Unit, at: Hex, hitAmount: number): void {
+  const arcDmg = Math.max(1, Math.round(hitAmount * CONDUIT_MULT));
+  const foeTeam = source ? (source.team === 'hero' ? 'enemy' : 'hero') : target.team;
+  const adjacentFoes = hexNeighbors(at)
+    .map((h) => unitAt(ctx.s, h))
+    .filter((u): u is Unit => !!u && u.alive && u.id !== target.id && u.team === foeTeam);
+  combo(ctx, target, 'conduit');
+  if (adjacentFoes.length === 0) {
+    log(ctx, `${comboName('conduit')}! Lightning Crackles across the frost.`, 'damage');
+    return;
+  }
+  emit(ctx, { type: 'AOE', center: at, hexes: adjacentFoes.map((u) => u.pos), vfx: 'lightning' });
+  log(ctx, `${comboName('conduit')}! Lightning arcs from ${target.name} for ${arcDmg} damage!`, 'damage');
+  for (const adj of adjacentFoes) {
+    if (adj.alive) dealDamage(ctx, source, adj, arcDmg, 'explosion', 'magical', true, 0, ['lightning']);
+  }
+}
+
+/** Storm Pylon: when struck by a lightning ability, pulses lightning damage in radius 1 and chains to nearby pylons. */
+function dischargeStormPylon(ctx: Ctx, at: Hex, triggered: Set<string>): void {
+  const key = hexKey(at);
+  if (triggered.has(key) || !isStormPylon(ctx.s, at)) return;
+  triggered.add(key);
+  const ring = hexesInRange(at, STORM_PYLON_RADIUS).filter((h) => inBoard(ctx.s, h) && !hexEquals(h, at));
+  emit(ctx, { type: 'AOE', center: at, hexes: [at, ...ring], vfx: 'lightning' });
+  log(ctx, 'A Storm Pylon discharges a surge of lightning!', 'hazard');
+  for (const h of ring) {
+    const u = unitAt(ctx.s, h);
+    if (u && u.alive) {
+      dealDamage(ctx, null, u, STORM_PYLON_DAMAGE, 'explosion', 'magical', true, 0, ['lightning']);
+    }
+  }
+  for (const h of ring) {
+    if (isStormPylon(ctx.s, h)) dischargeStormPylon(ctx, h, triggered);
+  }
+}
+
+/** Tip a Toppleable Brazier away from `origin`, clearing its tile and spilling burning coals forward. */
+function toppleBrazier(ctx: Ctx, at: Hex, origin: Hex): void {
+  const tile = tileAt(ctx.s, at);
+  if (!tile || tile.terrain !== 'brazier') return;
+  const spill = brazierSpillHexes(ctx.s, at, origin);
+  tile.terrain = 'floor';
+  delete tile.tempTerrain;
+  emit(ctx, { type: 'TERRAIN', at, terrain: 'floor' });
+  emit(ctx, { type: 'AOE', center: at, hexes: [at, ...spill], vfx: 'fire' });
+  log(ctx, 'A brazier topples, spilling burning coals!', 'hazard');
+  for (const h of spill) {
+    const t = tileAt(ctx.s, h);
+    const wasFloor = t?.terrain === 'floor';
+    const wasBarrel = t?.terrain === 'barrel';
+    if (wasFloor && t) {
+      t.terrain = 'lava';
+      t.tempTerrain = { revertTo: 'floor', turnsLeft: BRAZIER_LAVA_ROUNDS };
+      emit(ctx, { type: 'TERRAIN', at: h, terrain: 'lava' });
+    }
+    const u = unitAt(ctx.s, h);
+    if (u && u.alive) {
+      dealDamage(ctx, null, u, BRAZIER_DAMAGE, 'explosion', 'magical', true, 0, ['fire']);
+      if (u.alive) applyStatus(ctx, u, BRAZIER_BURN);
+    }
+    if (wasBarrel) igniteBarrel(ctx, h);
+  }
+}
+
+/** One-time 50% HP phase shift for bosses. */
+function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
+  boss.bloodied = true;
+  const s = ctx.s;
+  const openFloorNear = (minDist: number, maxDist: number): Hex[] =>
+    Object.values(s.tiles)
+      .map((t) => t.hex)
+      .filter((h) => {
+        const d = hexDistance(boss.pos, h);
+        return d >= minDist && d <= maxDist && tileAt(s, h)?.terrain === 'floor' && !unitAt(s, h) && !trapAt(s, h);
+      })
+      .sort((a, b) => hexDistance(boss.pos, a) - hexDistance(boss.pos, b));
+
+  switch (boss.defId) {
+    case 'colossus': {
+      const pillars = Object.values(s.tiles)
+        .filter((t) => t.terrain === 'pillar')
+        .sort((a, b) => hexDistance(boss.pos, a.hex) - hexDistance(boss.pos, b.hex))
+        .slice(0, 2);
+      for (const p of pillars) {
+        p.terrain = 'lava';
+        emit(ctx, { type: 'TERRAIN', at: p.hex, terrain: 'lava' });
+      }
+      shieldUnit(ctx, boss, 24);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 1).filter((h) => inBoard(s, h)), vfx: 'smash' });
+      log(ctx, `${boss.name} roars at half health — pillars shatter into magma and its core surges (+24 Shield, +3 Empower)!`, 'enemy');
+      break;
+    }
+    case 'crypt_weaver': {
+      const nearHeroes = livingUnits(s, 'hero').filter((h) => hexDistance(boss.pos, h.pos) <= 2);
+      for (const h of nearHeroes) applyStatus(ctx, h, { status: 'root', duration: 1 }, boss.id);
+      placeSummons(ctx, boss, 'thrall', boss.pos, 2);
+      shieldUnit(ctx, boss, 20);
+      applyStatus(ctx, boss, { status: 'haste', duration: 2, potency: 2 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'frost' });
+      log(ctx, `${boss.name} shrieks in frenzy — ossified webs snare nearby foes and broodlings burst forth!`, 'enemy');
+      break;
+    }
+    case 'ashen_hierophant': {
+      const candidates = openFloorNear(2, 4);
+      for (const h of candidates.slice(0, 2)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'lava';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'lava' });
+        }
+      }
+      for (const h of candidates.slice(2, 4)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'barrel';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'barrel' });
+        }
+      }
+      shieldUnit(ctx, boss, 22);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'fire' });
+      log(ctx, `${boss.name}'s censer overflows — the sanctum floor cracks into lava and volatile oil barrels!`, 'enemy');
+      break;
+    }
+    case 'lich': {
+      if (s.edges) {
+        const wallKeys = Object.keys(s.edges).filter((k) => s.edges![k] === 'wall');
+        for (let i = 0; i < wallKeys.length; i += 2) s.edges[wallKeys[i]] = 'chasm';
+      }
+      placeSummons(ctx, boss, 'essence_devourer', boss.pos, 2);
+      shieldUnit(ctx, boss, 60);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 5 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'void' });
+      log(ctx, `${boss.name} shatters the sanctum walls into open chasm and calls Essence Devourers (+60 Shield, +5 Empower)!`, 'enemy');
+      break;
+    }
+    case 'drowned_leviathan': {
+      for (const h of openFloorNear(2, 4).slice(0, 3)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'rubble';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'rubble' });
+        }
+      }
+      for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) <= 2)) {
+        applyStatus(ctx, h, { status: 'chill', duration: 2, potency: 2 }, boss.id);
+      }
+      placeSummons(ctx, boss, 'drowned_templar', boss.pos, 1);
+      shieldUnit(ctx, boss, 45);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 4 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'frost' });
+      log(ctx, `${boss.name} surges from the flooded abyss — freezing surf batters the floor and a Drowned Templar rises (+45 Shield)!`, 'enemy');
+      break;
+    }
+    case 'architect_of_ruin': {
+      const candidates = openFloorNear(2, 4);
+      for (const h of candidates.slice(0, 2)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'storm_pylon';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'storm_pylon' });
+        }
+      }
+      for (const h of candidates.slice(2, 4)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'ley_conduit';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'ley_conduit' });
+        }
+      }
+      shieldUnit(ctx, boss, 65);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 5 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'arcane' });
+      log(ctx, `${boss.name} reconfigures the sanctum — Storm Pylons and Ley Conduits erupt from the stone (+65 Shield, +5 Empower)!`, 'enemy');
+      break;
+    }
+    case 'abyssal_maw': {
+      for (const h of openFloorNear(2, 4).slice(0, 2)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'pit';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'pit' });
+        }
+      }
+      placeSummons(ctx, boss, 'essence_devourer', boss.pos, 2);
+      shieldUnit(ctx, boss, 55);
+      applyStatus(ctx, boss, { status: 'haste', duration: 2, potency: 2 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'void' });
+      log(ctx, `${boss.name} splits the abyss wide — bottomless pits yawn open and Essence Devourers swarm forth (+55 Shield, +2 Haste)!`, 'enemy');
+      break;
+    }
+    case 'bone_monarch': {
+      for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) === 1)) {
+        pushUnit(ctx, boss, h, boss.pos, 1, false);
+      }
+      placeSummons(ctx, boss, 'shieldbearer', boss.pos, 1);
+      shieldUnit(ctx, boss, 42);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 4 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 1).filter((h) => inBoard(s, h)), vfx: 'smash' });
+      log(ctx, `${boss.name} raises the Royal Banner — honor guards march forth (+42 Shield, +4 Empower)!`, 'enemy');
+      break;
+    }
+    case 'fallen_seraph': {
+      for (const h of openFloorNear(2, 3).slice(0, 2)) {
+        const t = tileAt(s, h);
+        if (t) {
+          t.terrain = 'lava';
+          emit(ctx, { type: 'TERRAIN', at: h, terrain: 'lava' });
+        }
+      }
+      for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) <= 2)) {
+        applyStatus(ctx, h, { status: 'vulnerable', duration: 2 }, boss.id);
+      }
+      shieldUnit(ctx, boss, 38);
+      applyStatus(ctx, boss, { status: 'elusive', duration: 2, potency: 2 }, boss.id);
+      emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'fire' });
+      log(ctx, `${boss.name} unfurls six eclipse wings — shadow and hellfire sweep the sanctum (+2 Elusive, +38 Shield)!`, 'enemy');
+      break;
+    }
+    default: {
+      shieldUnit(ctx, boss, 12);
+      applyStatus(ctx, boss, { status: 'empower', duration: 2, potency: 2 }, boss.id);
+      log(ctx, `${boss.name} enters a bloodied rage!`, 'enemy');
+      break;
+    }
+  }
 }
 
 function endTelegraph(ctx: Ctx, tg: Telegraph, reason: 'resolved' | 'interrupted' | 'caster'): void {
@@ -713,11 +993,6 @@ function enterStance(ctx: Ctx, u: Unit, next: StanceId): void {
 
 function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: string): void {
   if (!u.alive) return;
-  const def = getStatus(app.status);
-  if ((u.boss || u.elite) && (def.preventsAction || def.preventsMove)) {
-    emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
-    return;
-  }
   if (
     u.statusImmune?.includes(app.status) ||
     (hasAttr(u, 'skeleton') && app.status === 'bleed') ||
@@ -726,6 +1001,16 @@ function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: strin
     emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
     return;
   }
+  // Bosses and Elites never lose turns or movement to hard CC; Freeze downgrades to Chill instead.
+  if (u.boss || u.elite) {
+    if (app.status === 'freeze' && !u.statusImmune?.includes('chill')) {
+      app = { status: 'chill', duration: app.duration, potency: 1 };
+    } else if (getStatus(app.status).preventsAction || getStatus(app.status).preventsMove) {
+      emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
+      return;
+    }
+  }
+  const def = getStatus(app.status);
   // Elemental reactions.
   if (app.status === 'burn' && hasAttr(u, 'volatile')) {
     detonate(ctx, u);
@@ -912,7 +1197,7 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
   const selfPullStop = pull && occupant?.id === source.id;
   if (path.length > 0 || (!!blockedBy && !selfPullStop)) onFoePushed(ctx, source, target);
   if (!blockedBy || selfPullStop) return;
-  const bumpDmg = BUMP_DAMAGE + bumpDamageBonus(source);
+  const bumpDmg = bumpDamageForRoom(s.room) + bumpDamageBonus(source);
   emit(ctx, { type: 'BUMP', unitId: target.id, at: blockedBy });
   dealDamage(ctx, null, target, bumpDmg, 'bump');
   // Rupture: slamming a bleeding unit tears its wounds open.
@@ -923,6 +1208,7 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
     dealDamage(ctx, null, target, bleed.potency, 'bump');
   }
   if (occupant) dealDamage(ctx, null, occupant, bumpDmg, 'bump');
+  if (isBrazier(s, blockedBy)) toppleBrazier(ctx, blockedBy, target.pos);
 }
 
 function tickStartOfTurn(ctx: Ctx, u: Unit): void {
@@ -1038,7 +1324,7 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
       const manaGain = effect.manaOnHit && foe && (!effect.manaOnHit.ifStatus || hasStatus(u, effect.manaOnHit.ifStatus)) ? effect.manaOnHit.amount : 0;
       const maliceGain = effect.maliceOnHit && foe && (!effect.maliceOnHit.ifStatus || hasStatus(u, effect.maliceOnHit.ifStatus)) ? effect.maliceOnHit.amount : 0;
       const zealGain = effect.zealOnHit && foe && (!effect.zealOnHit.ifStatus || hasStatus(u, effect.zealOnHit.ifStatus)) ? effect.zealOnHit.amount : 0;
-      const smiteBonus = def.id === 'c_smite' ? passiveTotal(caster.passives, 'smiteZealBonus') : 0;
+      const smiteBonus = def.id === 'c_smite' || def.id === 'c_zealous_strike' ? passiveTotal(caster.passives, 'smiteZealBonus') : 0;
       const maliceSpendBonus = maliceSpent > 0 ? passiveTotal(caster.passives, 'maliceSpendDamageBonus') * maliceSpent : 0;
       const base =
         damageBase(ctx.s, effect, level, caster, u, def) +
@@ -1152,6 +1438,23 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
       if (effect.prep) gainPrep(ctx, u, effect.prep);
       if (effect.zeal) gainZeal(ctx, u, effect.zeal);
       break;
+    case 'clarity': {
+      const amt = effect.amount;
+      if (u.maxMana > 0) {
+        gainMana(ctx, u, amt);
+      } else if ((u.maxMalice ?? 0) > 0) {
+        gainMalice(ctx, u, amt);
+      } else if ((u.maxZeal ?? 0) > 0) {
+        gainZeal(ctx, u, amt);
+      } else if (u.defId === 'archer') {
+        u.prep = (u.prep ?? 0) + amt;
+        emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: 0, ap: 0, prep: amt });
+      } else {
+        shieldUnit(ctx, u, 10);
+        applyStatus(ctx, u, { status: 'empower', duration: 2, potency: 2 }, u.id);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -1214,9 +1517,18 @@ function rollHit(ctx: Ctx, caster: Unit, def: AbilityDef, target: Unit): boolean
  * `free`: a reaction attack or a landing wind-up, which costs no AP, mana or cooldown.
  * `forced`: the hexes a wind-up marked (instead of working them out now).
  */
-function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free = false, forced?: Hex[], zealBoost = 0): void {
+function resolveAbility(
+  ctx: Ctx,
+  caster: Unit,
+  index: number,
+  target: Hex,
+  free = false,
+  forced?: Hex[],
+  zealBoost = 0,
+  customDef?: AbilityDef,
+): void {
   const s = ctx.s;
-  const entry = abilityAt(caster, index);
+  const entry = customDef ? { inst: { id: customDef.id, level: 1, cooldown: 0 }, def: customDef } : abilityAt(caster, index);
   if (!entry) return;
   const { inst, def } = entry;
   const spendsAllAp = !!def.spendsAllAp && !hasNoSpellFocus(caster);
@@ -1407,6 +1719,22 @@ function resolveAbility(ctx: Ctx, caster: Unit, index: number, target: Hex, free
   }
   // Fire sets off any oil barrel it touches.
   if (isFireAbility(def)) for (const h of affected) if (isBarrel(s, h)) igniteBarrel(ctx, h);
+  // Lightning discharges any Storm Pylon it touches (chaining to adjacent pylons once per cast).
+  if (isLightningAbility(def)) {
+    const triggeredPylons = new Set<string>();
+    for (const h of affected) {
+      if (isStormPylon(s, h)) dischargeStormPylon(ctx, h, triggeredPylons);
+    }
+  }
+  // Melee attacks and push/knockback abilities topple any Toppleable Brazier they hit, away from the attacker.
+  if (canToppleBrazier(def)) {
+    for (const h of affected) {
+      if (!isBrazier(s, h)) continue;
+      present();
+      const origin = def.aoe.kind === 'radius' && !hexEquals(h, center) ? center : caster.pos;
+      if (!hexEquals(origin, h)) toppleBrazier(ctx, h, origin);
+    }
+  }
   // Collapsing vault: a hero's ability interacts with any active feature inside the affected hexes.
   if (s.vault && caster.team === 'hero') {
     for (const h of affected) {
@@ -1486,6 +1814,13 @@ function checkEnd(ctx: Ctx): boolean {
       return true;
     }
     return false;
+  }
+  const livingEnemies = livingUnits(s, 'enemy');
+  if (!s.dev && livingEnemies.length > 0 && livingEnemies.every((e) => e.defId === 'cursed_totem')) {
+    for (const totem of livingEnemies) {
+      log(ctx, `${totem.name} crumbles with no warriors left to ward.`, 'info');
+      killUnit(ctx, totem);
+    }
   }
   if (livingUnits(s, 'enemy').length === 0 && !s.dev) {
     s.phase = 'VICTORY';
@@ -1617,6 +1952,22 @@ function endUnitTurn(u: Unit): void {
   if (u.alive) decrementStatuses(u);
 }
 
+/** Ley Conduit: standing on an arcane conduit at the end of your turn grants Shield + class resource / Empower. */
+function applyLeyConduit(ctx: Ctx, u: Unit): void {
+  if (!u.alive || isEscaped(ctx.s, u.id) || !isLeyConduit(ctx.s, u.pos) || hasAttr(u, 'object')) return;
+  shieldUnit(ctx, u, LEY_CONDUIT_SHIELD);
+  if (u.team === 'hero') {
+    if (u.maxMana > 0) gainMana(ctx, u, LEY_CONDUIT_RESOURCE);
+    else if ((u.maxMalice ?? 0) > 0) gainMalice(ctx, u, LEY_CONDUIT_RESOURCE);
+    else if ((u.maxZeal ?? 0) > 0) gainZeal(ctx, u, LEY_CONDUIT_RESOURCE);
+    else applyStatus(ctx, u, { status: 'empower', duration: 1, potency: 1 }, u.id);
+    log(ctx, `${u.name} draws power from the Ley Conduit (+${LEY_CONDUIT_SHIELD} Shield)!`, 'hero');
+  } else {
+    applyStatus(ctx, u, { status: 'empower', duration: 1, potency: 1 }, u.id);
+    log(ctx, `${u.name} channels the Ley Conduit (+${LEY_CONDUIT_SHIELD} Shield, +1 Empower)!`, 'enemy');
+  }
+}
+
 function nearestFoe(s: CombatState, u: Unit): Unit | undefined {
   let best: Unit | undefined;
   for (const f of livingUnits(s, u.team === 'hero' ? 'enemy' : 'hero')) {
@@ -1637,6 +1988,9 @@ function runEnemyTurn(ctx: Ctx, e: Unit): void {
   }
   if (isIncapacitated(e)) {
     emit(ctx, { type: 'SKIP', unitId: e.id, reason: skipReason(e) });
+    if (hasAttr(e, 'loot_carrier')) {
+      log(ctx, `${e.name} is incapacitated and cannot open its escape rift!`, 'info');
+    }
     return;
   }
   let attacks = 0;
@@ -1651,7 +2005,7 @@ function runEnemyTurn(ctx: Ctx, e: Unit): void {
         continue;
       }
     }
-    if (attacks > 0 || moved || e.ap < MOVE_AP_COST) break;
+    if ((e.maxAp <= 2 && attacks > 0) || moved || e.ap < MOVE_AP_COST) break;
     const plan = planTurn(s, e.id);
     if (plan.path.length === 0) break;
     e.ap -= MOVE_AP_COST;
@@ -1672,6 +2026,26 @@ function runEnemyTurn(ctx: Ctx, e: Unit): void {
   if (attacks === 0 && moved && e.alive) {
     const foe = nearestFoe(s, e);
     if (foe) faceUnit(ctx, e, facingToward(e.pos, foe.pos, e.facing));
+  }
+  // Loot Carrier countdown: slips into a rift after LOOT_CARRIER_TURNS unless immobilized.
+  if (e.alive && hasAttr(e, 'loot_carrier')) {
+    if (statusFlags(e).preventsMove) {
+      log(ctx, `${e.name} is pinned down and cannot open its escape rift!`, 'info');
+    } else {
+      e.fleeTurns = (e.fleeTurns ?? LOOT_CARRIER_TURNS) - 1;
+      if (e.fleeTurns <= 0) {
+        s.escapedEnemyIds = [...(s.escapedEnemyIds ?? []), e.id];
+        e.statuses = [];
+        emit(ctx, { type: 'ESCAPE', unitId: e.id, at: e.pos });
+        log(ctx, `${e.name} slips into a shadowy rift with its sack of plunder!`, 'enemy');
+      } else {
+        log(
+          ctx,
+          `${e.name} clutches its loot sack (${e.fleeTurns} turn${e.fleeTurns === 1 ? '' : 's'} until it escapes)!`,
+          'enemy',
+        );
+      }
+    }
   }
 }
 
@@ -1724,6 +2098,7 @@ function extendGroup(ctx: Ctx): void {
     if (isIncapacitated(v)) {
       emit(ctx, { type: 'SKIP', unitId: v.id, reason: skipReason(v) });
       endUnitTurn(v);
+      applyLeyConduit(ctx, v);
       continue;
     }
     s.group.push(v.id);
@@ -1789,6 +2164,15 @@ function advanceTurn(ctx: Ctx): void {
       s.activeIndex = 0;
       s.turn += 1;
       emit(ctx, { type: 'ROUND', round: s.turn });
+      for (const t of Object.values(s.tiles)) {
+        if (!t.tempTerrain) continue;
+        t.tempTerrain.turnsLeft -= 1;
+        if (t.tempTerrain.turnsLeft <= 0) {
+          t.terrain = t.tempTerrain.revertTo;
+          delete t.tempTerrain;
+          emit(ctx, { type: 'TERRAIN', at: t.hex, terrain: t.terrain });
+        }
+      }
       if (s.vault && s.turn === s.vault.maxRounds) {
         log(ctx, 'Final round! Reach the exit or be buried in the collapse!', 'hazard');
       }
@@ -1800,7 +2184,7 @@ function advanceTurn(ctx: Ctx): void {
       }
     }
     const u = getUnit(s, s.order[s.activeIndex]);
-    if (!u || !u.alive) continue;
+    if (!u || !u.alive || isEscaped(s, u.id)) continue;
     emit(ctx, { type: 'TURN', unitId: u.id });
     if (u.team === 'enemy') {
       startUnitTurn(ctx, u);
@@ -1808,6 +2192,7 @@ function advanceTurn(ctx: Ctx): void {
       if (u.alive && !checkEnd(ctx)) {
         runEnemyTurn(ctx, u);
         endUnitTurn(u);
+        applyLeyConduit(ctx, u);
       }
       continue;
     }
@@ -1823,7 +2208,10 @@ function advanceTurn(ctx: Ctx): void {
 function finishHero(ctx: Ctx, heroId: string, guard = 0): void {
   const s = ctx.s;
   const hero = getUnit(s, heroId);
-  if (hero) endUnitTurn(hero);
+  if (hero) {
+    endUnitTurn(hero);
+    applyLeyConduit(ctx, hero);
+  }
   if (hero && hero.alive && hero.defId === 'guardian' && !s.vault && hero.stance === 'bastion') {
     shieldUnit(ctx, hero, BASTION_END_SHIELD);
     const regen = bastionEndHeal(hero);
@@ -1905,11 +2293,13 @@ export interface CombatOptions {
   bonusGold?: number;
   /** Extra start-of-combat statuses applied to every hero (Cursed Arsenal). */
   extraCurses?: StatusApplication[];
+  /** Pre-rolled run boss override for boss rooms. */
+  bossOverride?: string;
 }
 
 export function createCombat(party: HeroRunState[], room: number, seed: number, opts: CombatOptions = {}): CombatState {
   const rng = { rng: seed };
-  const spec = buildRoomSpec(room, rng, opts.theme);
+  const spec = buildRoomSpec(room, rng, opts.theme, opts.bossOverride);
   const heroes = party.filter((h) => h.alive);
   const radius = spec.radius ?? BOARD_RADIUS;
   const layout = generateBoard(rng, spec, radius, heroes.length, !!opts.ambush);
@@ -1949,10 +2339,25 @@ export function createCombat(party: HeroRunState[], room: number, seed: number, 
       s.objective = { kind: 'phylactery', unitId: jar.id, deadline: PHYLACTERY_DEADLINE, status: 'active' };
     }
   }
+  for (let i = 0; i < (spec.cursedTotems ?? 0); i++) {
+    if (s.units.filter((u) => u.team === 'enemy').length >= MAX_ENEMIES_ON_BOARD) break;
+    const pos = spawns.shift();
+    if (pos) s.units.push(makeEnemyUnit(s, 'cursed_totem', pos));
+  }
   spec.enemies.forEach((id, i) => {
     const pos = spawns[i];
     if (pos) s.units.push(makeEnemyUnit(s, id, pos));
   });
+  // Random hidden chance in regular fights to spawn a fleeing Loot Carrier (never revealed on doors).
+  const carrierPos = spawns[spec.enemies.length];
+  if (!spec.boss && !opts.ambush && carrierPos && s.units.filter((u) => u.team === 'enemy').length < MAX_ENEMIES_ON_BOARD) {
+    const carrierRng = { rng: ((seed ^ 0x9e3779b9) >>> 0) || 1 };
+    if (random(carrierRng) < LOOT_CARRIER_CHANCE) {
+      const carrier = makeEnemyUnit(s, 'loot_carrier', carrierPos);
+      carrier.fleeTurns = LOOT_CARRIER_TURNS;
+      s.units.push(carrier);
+    }
+  }
   // Everyone starts facing the middle of the board.
   for (const u of s.units) u.facing = facingToward(u.pos, ORIGIN, u.team === 'hero' ? 1 : 4);
   s.order = initiativeOrder(s.units);
@@ -2038,6 +2443,9 @@ export function startBattle(state: CombatState): ActionResult {
   s.activeIndex = -1;
   emit(ctx, { type: 'PHASE', phase: 'COMBAT', turn: 1 });
   log(ctx, 'Battle begins! Turn order is set by initiative.', 'header');
+  if (s.units.some((u) => u.defId === 'loot_carrier' && u.alive)) {
+    log(ctx, 'A Loot Carrier is pilfering the chamber — slay it within 3 turns for bonus treasure!', 'info');
+  }
   advanceTurn(ctx);
   return { ok: true, state: s, events: ctx.events };
 }
@@ -2365,9 +2773,17 @@ export function previewAbility(state: CombatState, unitId: string, index: number
       }
     }
   }
+  const affectedSet = new Set(affected.map(hexKey));
+  const previewAffected = [...affected];
+  for (const e of ctx.events) {
+    if (e.type === 'TERRAIN' && e.terrain === 'lava' && !affectedSet.has(hexKey(e.at))) {
+      affectedSet.add(hexKey(e.at));
+      previewAffected.push(e.at);
+    }
+  }
   return {
     valid: true,
-    affected,
+    affected: previewAffected,
     outcomes,
     casterTo: hexEquals(start, u.pos) ? undefined : u.pos,
     trapAt: trap && trap.type === 'TRAP_PLACED' ? trap.trap.pos : undefined,
@@ -2376,4 +2792,66 @@ export function previewAbility(state: CombatState, unitId: string, index: number
   };
 }
 
-export { canCast, isValidTarget, validTargets, affectedHexes } from './targeting';
+export function canUseConsumable(unit: Unit, itemUid: string): CastCheck {
+  const item = (unit.consumables ?? []).find((c) => c.uid === itemUid);
+  if (!item) return { ok: false, reason: 'No item' };
+  if (!unit.alive) return { ok: false, reason: 'Fallen' };
+  if (statusFlags(unit).preventsAction) return { ok: false, reason: 'Cannot act' };
+  const def = consumableAbilityFor(unit, item.defId);
+  if (!def) return { ok: false, reason: 'Not usable' };
+  const prepCost = def.prepCost ?? 0;
+  if (unit.team === 'hero' && prepCost > 0 && (unit.prep ?? 0) < prepCost) return { ok: false, reason: 'Not enough prep' };
+  if (unit.ap < def.apCost) return { ok: false, reason: 'Not enough AP' };
+  return { ok: true };
+}
+
+export function useConsumable(state: CombatState, unitId: string, itemUid: string, target: Hex): ActionResult {
+  if (!isHeroTurn(state, unitId)) return fail(state, 'Not your turn');
+  const s = cloneCombat(state);
+  const u = getUnit(s, unitId);
+  if (!u || u.team !== 'hero') return fail(state, 'Invalid unit');
+  const check = canUseConsumable(u, itemUid);
+  if (!check.ok) return fail(state, check.reason ?? 'Cannot use');
+  const item = (u.consumables ?? []).find((c) => c.uid === itemUid);
+  const def = item ? consumableAbilityFor(u, item.defId) : null;
+  if (!item || !def || !isValidTarget(s, u, def, target)) return fail(state, 'Invalid target');
+  const ctx: Ctx = { s, events: [] };
+  s.undo = [];
+  u.consumables = (u.consumables ?? []).filter((c) => c.uid !== itemUid);
+  resolveAbility(ctx, u, -1, target, false, undefined, 0, def);
+  afterHeroAction(ctx, u.id);
+  return { ok: true, state: s, events: ctx.events };
+}
+
+export function previewConsumable(state: CombatState, unitId: string, itemUid: string, target: Hex): AbilityPreview {
+  const none: AbilityPreview = { valid: false, affected: [], outcomes: {}, summonAt: [] };
+  const sim = cloneCombat(state);
+  const u = getUnit(sim, unitId);
+  if (!u || !canUseConsumable(u, itemUid).ok) return none;
+  const item = (u.consumables ?? []).find((c) => c.uid === itemUid);
+  const def = item ? consumableAbilityFor(u, item.defId) : null;
+  if (!item || !def || !isValidTarget(sim, u, def, target)) return none;
+  const start = u.pos;
+  const affected = affectedHexes(sim, u, def, target);
+  const ctx: Ctx = { s: sim, events: [], assumeHit: true };
+  u.consumables = (u.consumables ?? []).filter((c) => c.uid !== itemUid);
+  resolveAbility(ctx, u, -1, target, false, undefined, 0, def);
+  const outcomes = summarizeOutcomes(ctx.events);
+  const affectedSet = new Set(affected.map(hexKey));
+  const previewAffected = [...affected];
+  for (const e of ctx.events) {
+    if (e.type === 'TERRAIN' && e.terrain === 'lava' && !affectedSet.has(hexKey(e.at))) {
+      affectedSet.add(hexKey(e.at));
+      previewAffected.push(e.at);
+    }
+  }
+  return {
+    valid: true,
+    affected: previewAffected,
+    outcomes,
+    casterTo: hexEquals(start, u.pos) ? undefined : u.pos,
+    summonAt: ctx.events.flatMap((e) => (e.type === 'SUMMON' ? [e.unit.pos] : [])),
+  };
+}
+
+export { canCast, consumableAbilityFor, isValidTarget, validTargets, affectedHexes } from './targeting';

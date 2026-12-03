@@ -342,6 +342,507 @@ function Cyclops() {
   );
 }
 
+function LootCarrier() {
+  return (
+    <g>
+      {/* Bulging gold sack */}
+      <ellipse cx="7" cy="4" rx="12" ry="13" fill="#854d0e" stroke="#422006" strokeWidth="1.2" />
+      <circle cx="8" cy="-8" r="3" fill="#fbbf24" />
+      <circle cx="12" cy="-6" r="2.2" fill="#f59e0b" />
+      <polygon points="4,-11 7,-15 10,-11 7,-8" fill="#fef08a" />
+      {/* Hooded pilferer */}
+      <path d="M-16 20 Q-17 0 -6 -8 Q2 -10 5 2 L4 20 Z" fill="#3b2f26" stroke="#1c1917" strokeWidth="1.2" />
+      <path d="M-13 -4 Q-6 -16 2 -6 Q-2 0 -13 -4 Z" fill="#292524" stroke="#1c1917" strokeWidth="1.1" />
+      <circle cx="-6" cy="-5" r="1.8" fill="#fbbf24" />
+      <circle cx="-1.5" cy="-5" r="1.8" fill="#fbbf24" />
+    </g>
+  );
+}
+
+function CursedTotem() {
+  return (
+    <g>
+      <rect x="-4.5" y="-14" width="9" height="34" rx="1.5" fill="#452715" stroke="#1c1917" strokeWidth="1.2" />
+      <rect x="-15" y="-4" width="30" height="4" rx="1" fill="#452715" stroke="#1c1917" strokeWidth="1" />
+      <circle cx="-13" cy="-8" r="3" fill="#a3e635" opacity="0.85" />
+      <circle cx="13" cy="-8" r="3" fill="#a3e635" opacity="0.85" />
+      {/* Horned skull */}
+      <path d="M-7 -16 Q-16 -22 -14 -26 M7 -16 Q16 -22 14 -26" stroke="#d6d3d1" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+      <circle cx="0" cy="-14" r="7.5" fill="#e7e2d6" stroke="#44403c" strokeWidth="1.1" />
+      <circle cx="-2.8" cy="-14" r="1.8" fill="#84cc16" />
+      <circle cx="2.8" cy="-14" r="1.8" fill="#84cc16" />
+    </g>
+  );
+}
+
+function CryptWeaver() {
+  return (
+    <g>
+      {/* Spider legs */}
+      <path
+        d="M-6 2 L-19 -10 L-22 6 M-6 6 L-20 4 L-21 18 M6 2 L19 -10 L22 6 M6 6 L20 4 L21 18"
+        stroke="#e7e2d6"
+        strokeWidth="2.2"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Brood abdomen */}
+      <ellipse cx="0" cy="-9" rx="11" ry="9" fill="#27272a" stroke="#52525b" strokeWidth="1.2" />
+      <circle cx="-4" cy="-11" r="2.8" fill="#a3e635" />
+      <circle cx="4" cy="-9" r="3.2" fill="#84cc16" />
+      <circle cx="0" cy="-5" r="2.2" fill="#bef264" />
+      {/* Arachnid skull & fangs */}
+      <ellipse cx="0" cy="5" rx="8" ry="6.5" fill="#e7e2d6" stroke="#3f3f46" strokeWidth="1.2" />
+      <circle cx="-3.5" cy="4" r="1.8" fill="#a3e635" />
+      <circle cx="3.5" cy="4" r="1.8" fill="#a3e635" />
+      <circle cx="-6" cy="2" r="1.1" fill="#bef264" />
+      <circle cx="6" cy="2" r="1.1" fill="#bef264" />
+      <path d="M-4 10 L-2 17 M4 10 L2 17" stroke="#27272a" strokeWidth="2.4" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function AshenHierophant() {
+  return (
+    <g>
+      {/* Solar fire halo */}
+      <circle cx="0" cy="-8" r="14" fill="none" stroke="#f97316" strokeWidth="1.6" strokeDasharray="3 2" />
+      {/* Robes & miter */}
+      <path d="M-16 21 L-10 -2 L10 -2 L16 21 Z" fill="#1c1917" stroke="#b45309" strokeWidth="1.2" />
+      <path d="M-7 -6 L0 -24 L7 -6 Z" fill="#7c2d12" stroke="#f59e0b" strokeWidth="1.2" />
+      {/* Skull face */}
+      <circle cx="0" cy="-3" r="6" fill="#d6d3d1" stroke="#44403c" strokeWidth="1" />
+      <circle cx="-2.3" cy="-3.5" r="1.5" fill="#fb923c" />
+      <circle cx="2.3" cy="-3.5" r="1.5" fill="#fb923c" />
+      {/* Blazing censer staff */}
+      <path d="M14 -16 L14 20" stroke="#d97706" strokeWidth="2.2" />
+      <polygon points="14,-23 18,-17 14,-11 10,-17" fill="#fdba74" stroke="#ea580c" strokeWidth="1" />
+    </g>
+  );
+}
+
+function BoneMonarch() {
+  return (
+    <g>
+      {/* Royal mantle & armor */}
+      <path d="M-18 21 Q-19 2 -8 -3 L8 -3 Q19 2 18 21 Z" fill="#7f1d1d" stroke="#eab308" strokeWidth="1.3" />
+      <path d="M-11 21 L-9 0 L9 0 L11 21 Z" fill="#475569" stroke="#cbd5e1" strokeWidth="1" />
+      {/* Skull & tall golden crown */}
+      <circle cx="0" cy="-8" r="7" fill="#e7e2d6" stroke="#334155" strokeWidth="1.1" />
+      <circle cx="-2.6" cy="-8" r="1.7" fill="#facc15" />
+      <circle cx="2.6" cy="-8" r="1.7" fill="#facc15" />
+      <polygon points="-7,-13 -5,-22 -2,-15 0,-24 2,-15 5,-22 7,-13" fill="#eab308" stroke="#713f12" strokeWidth="0.9" />
+      {/* Shield & Greatsword */}
+      <rect x="-19" y="1" width="9" height="16" rx="2" fill="#334155" stroke="#eab308" strokeWidth="1.3" />
+      <path d="M15 -18 L15 16 M11 -6 L19 -6" stroke="#fde047" strokeWidth="2.2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function FallenSeraph() {
+  return (
+    <g>
+      {/* Six eclipse wings */}
+      <path d="M-4 -4 Q-21 -18 -22 -4 M-4 1 Q-22 -4 -20 9 M-4 6 Q-18 8 -15 18" stroke="#f43f5e" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+      <path d="M4 -4 Q21 -18 22 -4 M4 1 Q22 -4 20 9 M4 6 Q18 8 15 18" stroke="#f43f5e" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+      {/* Fractured halo */}
+      <path d="M-9 -17 A10 5 0 1 1 9 -17" fill="none" stroke="#fda4af" strokeWidth="1.8" />
+      {/* Robed torso & porcelain mask */}
+      <path d="M-9 21 L-6 -2 L6 -2 L9 21 Z" fill="#18181b" stroke="#881337" strokeWidth="1.1" />
+      <ellipse cx="0" cy="-9" rx="5.5" ry="6.8" fill="#f5f5f4" stroke="#94a3b8" strokeWidth="1" />
+      <circle cx="-2" cy="-9.5" r="1.4" fill="#e11d48" />
+      <circle cx="2" cy="-9.5" r="1.4" fill="#e11d48" />
+    </g>
+  );
+}
+
+function DreadCenturion() {
+  return (
+    <g>
+      <path d="M-4 -23 Q0 -28 4 -23 L3 -13 H-3 Z" fill="#dc2626" />
+      <path d="M-12 21 L-10 0 H10 L12 21 Z" fill="#475569" stroke="#94a3b8" strokeWidth="1.1" />
+      <circle cx="0" cy="-9" r="7" fill="#64748b" stroke="#cbd5e1" strokeWidth="1.1" />
+      <path d="M-4 -9 H4" stroke="#fbbf24" strokeWidth="1.8" />
+      <rect x="-20" y="-1" width="9" height="19" rx="2" fill="#334155" stroke="#f59e0b" strokeWidth="1.2" />
+      <path d="M15 -22 L15 20" stroke="#cbd5e1" strokeWidth="2" />
+      <polygon points="15,-25 12,-18 18,-18" fill="#e2e8f0" />
+    </g>
+  );
+}
+
+function PyreExecutioner() {
+  return (
+    <g>
+      <path d="M-16 21 Q-17 0 -7 -4 H7 Q17 0 16 21 Z" fill="#431407" stroke="#ea580c" strokeWidth="1.3" />
+      <polygon points="-7,-16 0,-23 7,-16 5,-4 -5,-4" fill="#292524" stroke="#f97316" strokeWidth="1.1" />
+      <circle cx="-2.5" cy="-11" r="1.5" fill="#fb923c" />
+      <circle cx="2.5" cy="-11" r="1.5" fill="#fb923c" />
+      <path d="M14 -20 L18 16" stroke="#78716c" strokeWidth="2.4" />
+      <path d="M11 -20 Q23 -18 21 -6 L13 -9 Z" fill="#f97316" stroke="#fed7aa" strokeWidth="1" />
+    </g>
+  );
+}
+
+function Chainbinder() {
+  return (
+    <g>
+      <path d="M-13 21 L-8 -3 H8 L13 21 Z" fill="#1e1b4b" stroke="#6366f1" strokeWidth="1.2" />
+      <circle cx="0" cy="-10" r="6.5" fill="#312e81" stroke="#818cf8" strokeWidth="1.1" />
+      <circle cx="-2.2" cy="-10" r="1.5" fill="#c7d2fe" />
+      <circle cx="2.2" cy="-10" r="1.5" fill="#c7d2fe" />
+      <path d="M-18 -8 Q-10 8 0 6 Q12 4 18 -12" fill="none" stroke="#a5b4fc" strokeWidth="2" strokeDasharray="3 2" />
+      <path d="M18 -12 L21 -8 M18 -12 L14 -14" stroke="#e0e7ff" strokeWidth="1.8" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function Gloomstalker() {
+  return (
+    <g>
+      <path d="M0 -22 L-11 -4 L-15 21 H15 L11 -4 Z" fill="#1e1b4b" stroke="#4338ca" strokeWidth="1.2" />
+      <circle cx="-2.5" cy="-9" r="1.6" fill="#a5b4fc" />
+      <circle cx="2.5" cy="-9" r="1.6" fill="#a5b4fc" />
+      <path d="M-18 8 L-10 -2 M18 8 L10 -2" stroke="#818cf8" strokeWidth="2.2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function PlagueCauldron() {
+  return (
+    <g>
+      <ellipse cx="0" cy="7" rx="16" ry="12" fill="#27272a" stroke="#65a30d" strokeWidth="1.5" />
+      <ellipse cx="0" cy="-2" rx="13" ry="4.5" fill="#84cc16" stroke="#365314" strokeWidth="1.2" />
+      <circle cx="-4" cy="-9" r="2.5" fill="#bef264" opacity="0.85" />
+      <circle cx="4" cy="-13" r="3" fill="#a3e635" opacity="0.75" />
+      <circle cx="0" cy="-18" r="2" fill="#d9f99d" opacity="0.7" />
+    </g>
+  );
+}
+
+function ObsidianSentinel() {
+  return (
+    <g>
+      <polygon points="0,-23 15,-8 13,21 -13,21 -15,-8" fill="#1e293b" stroke="#64748b" strokeWidth="1.4" />
+      <polygon points="0,-12 5,-3 0,6 -5,-3" fill="#38bdf8" opacity="0.85" />
+      <path d="M-15 -8 L-21 -14 M15 -8 L21 -14 M-14 4 L-20 2 M14 4 L20 2" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function BlightHound() {
+  return (
+    <g>
+      <path d="M-18 14 Q-12 -4 4 -4 L15 -10 L20 -3 L13 4 L15 20 H9 L8 9 H-8 L-11 20 H-16 Z" fill="#713f12" stroke="#422006" strokeWidth="1.2" />
+      <path d="M-6 -1 V7 M-2 -2 V7 M2 -1 V6" stroke="#fde68a" strokeWidth="1.2" />
+      <circle cx="14" cy="-6" r="1.6" fill="#a3e635" />
+    </g>
+  );
+}
+
+function BonePikeman() {
+  return (
+    <g>
+      <Ribs y={6} w={8} />
+      <path d="M-10 -13 Q0 -21 10 -13 Z" fill="#57534e" stroke="#d6d3d1" strokeWidth="1" />
+      <Skull y={-7} eye="#f59e0b" />
+      <path d="M14 -24 L-12 20" stroke="#e7e5e4" strokeWidth="2.2" strokeLinecap="round" />
+      <polygon points="16,-26 10,-20 15,-17" fill="#fafaf9" />
+    </g>
+  );
+}
+
+function AshInitiate() {
+  return (
+    <g>
+      <path d="M0 -21 L-11 -3 L-14 21 H14 L11 -3 Z" fill="#431407" stroke="#fb923c" strokeWidth="1.1" />
+      <circle cx="-2.5" cy="-7" r="1.4" fill="#fdba74" />
+      <circle cx="2.5" cy="-7" r="1.4" fill="#fdba74" />
+      <circle cx="14" cy="-10" r="4.5" fill="#f97316" />
+      <path d="M14 -5 L14 21" stroke="#78716c" strokeWidth="2" />
+    </g>
+  );
+}
+
+function TombWarden() {
+  return (
+    <g>
+      <rect x="-13" y="-18" width="26" height="36" rx="3" fill="#334155" stroke="#94a3b8" strokeWidth="1.4" />
+      <path d="M-8 -18 V18 M0 -18 V18 M8 -18 V18" stroke="#0f172a" strokeWidth="1.5" />
+      <circle cx="-3" cy="-6" r="1.8" fill="#38bdf8" />
+      <circle cx="3" cy="-6" r="1.8" fill="#38bdf8" />
+      <path d="M-13 2 L-20 14 M13 2 L20 14" stroke="#cbd5e1" strokeWidth="2" strokeDasharray="3 2" />
+    </g>
+  );
+}
+
+function OssuaryButcher() {
+  return (
+    <g>
+      <path d="M-17 21 Q-18 -2 -7 -6 H7 Q18 -2 17 21 Z" fill="#7f1d1d" stroke="#dc2626" strokeWidth="1.3" />
+      <circle cx="0" cy="-12" r="7" fill="#450a0a" stroke="#f87171" strokeWidth="1.1" />
+      <circle cx="-2.5" cy="-12" r="1.6" fill="#fca5a5" />
+      <circle cx="2.5" cy="-12" r="1.6" fill="#fca5a5" />
+      <rect x="12" y="-18" width="9" height="16" rx="1" fill="#e2e8f0" stroke="#475569" strokeWidth="1" />
+      <path d="M-15 -6 Q-22 2 -16 10" fill="none" stroke="#cbd5e1" strokeWidth="2.2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function DrownedTemplar() {
+  return (
+    <g>
+      <path d="M-14 21 L-11 -3 H11 L14 21 Z" fill="#164e63" stroke="#22d3ee" strokeWidth="1.2" />
+      <rect x="-7" y="-16" width="14" height="13" rx="2" fill="#155e75" stroke="#67e8f9" strokeWidth="1.1" />
+      <path d="M-4 -10 H4 M0 -13 V-6" stroke="#a5f3fc" strokeWidth="1.5" />
+      <path d="M15 -19 L15 18" stroke="#67e8f9" strokeWidth="2.4" />
+    </g>
+  );
+}
+
+function SanguinePriest() {
+  return (
+    <g>
+      <path d="M-13 21 L-8 -3 H8 L13 21 Z" fill="#4c0519" stroke="#f43f5e" strokeWidth="1.2" />
+      <polygon points="0,-23 -7,-9 7,-9" fill="#881337" stroke="#fda4af" strokeWidth="1" />
+      <circle cx="0" cy="-12" r="2" fill="#fb7185" />
+      <circle cx="-14" cy="-6" r="4" fill="#e11d48" />
+    </g>
+  );
+}
+
+function SiegeArbalest() {
+  return (
+    <g>
+      <rect x="-15" y="-6" width="16" height="26" rx="2" fill="#334155" stroke="#cbd5e1" strokeWidth="1.3" />
+      <circle cx="4" cy="-11" r="6" fill="#475569" stroke="#94a3b8" strokeWidth="1" />
+      <path d="M6 -2 Q19 -9 19 5" fill="none" stroke="#e2e8f0" strokeWidth="2.2" />
+      <path d="M2 -2 H21" stroke="#fbbf24" strokeWidth="1.8" />
+    </g>
+  );
+}
+
+function LanternWraith() {
+  return (
+    <g className="anim-flicker">
+      <path d="M0 -21 Q12 -18 11 0 L15 20 L6 15 L0 21 L-6 15 L-15 20 L-11 0 Q-12 -18 0 -21 Z" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.1" />
+      <circle cx="-16" cy="2" r="4.5" fill="#67e8f9" stroke="#e0f2fe" strokeWidth="1" />
+      <path d="M-11 -6 L-16 -3" stroke="#bae6fd" strokeWidth="1.5" />
+    </g>
+  );
+}
+
+function CrimsonMatriarch() {
+  return (
+    <g>
+      <path d="M-4 -4 Q-22 -18 -20 6 L-10 4 Z M4 -4 Q22 -18 20 6 L10 4 Z" fill="#881337" stroke="#fb7185" strokeWidth="1.1" />
+      <path d="M-11 21 L-6 -3 H6 L11 21 Z" fill="#18181b" stroke="#e11d48" strokeWidth="1.2" />
+      <circle cx="0" cy="-10" r="6" fill="#ffe4e6" />
+      <polygon points="-5,-15 -2,-21 0,-16 2,-21 5,-15" fill="#fbbf24" />
+      <circle cx="-2" cy="-10" r="1.4" fill="#e11d48" />
+      <circle cx="2" cy="-10" r="1.4" fill="#e11d48" />
+    </g>
+  );
+}
+
+function DrownedLeviathan() {
+  return (
+    <g>
+      <path d="M-18 20 Q-20 -8 0 -18 Q18 -10 16 20 Z" fill="#083344" stroke="#06b6d4" strokeWidth="1.5" />
+      <path d="M0 -18 Q8 -26 14 -20" fill="none" stroke="#67e8f9" strokeWidth="2" />
+      <circle cx="15" cy="-19" r="3" fill="#a5f3fc" />
+      <circle cx="-5" cy="-6" r="2.2" fill="#22d3ee" />
+      <circle cx="5" cy="-6" r="2.2" fill="#22d3ee" />
+      <path d="M-9 3 L-5 7 L0 3 L5 7 L9 3" fill="none" stroke="#ecfeff" strokeWidth="1.8" />
+    </g>
+  );
+}
+
+function VoidVanguard() {
+  return (
+    <g>
+      <path d="M-14 21 L-11 -4 H11 L14 21 Z" fill="#2e1065" stroke="#a855f7" strokeWidth="1.3" />
+      <polygon points="-7,-17 0,-13 7,-17 6,-5 -6,-5" fill="#1e1b4b" stroke="#c084fc" strokeWidth="1.1" />
+      <rect x="-20" y="-2" width="9" height="20" rx="2" fill="#1e1b4b" stroke="#a855f7" strokeWidth="1.3" />
+      <path d="M16 -22 V20" stroke="#e9d5ff" strokeWidth="2.2" />
+    </g>
+  );
+}
+
+function RiftStalker() {
+  return (
+    <g>
+      <polygon points="0,-21 12,-4 15,21 -15,21 -12,-4" fill="#1e1b4b" stroke="#a855f7" strokeWidth="1.2" />
+      <circle cx="-3" cy="-8" r="1.7" fill="#e879f9" />
+      <circle cx="3" cy="-8" r="1.7" fill="#e879f9" />
+      <path d="M-19 4 L-9 -4 M19 4 L9 -4" stroke="#d8b4fe" strokeWidth="2.4" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function StarshardArcher() {
+  return (
+    <g>
+      <circle cx="0" cy="-15" r="8" fill="none" stroke="#c7d2fe" strokeWidth="1.3" />
+      <path d="M-10 21 L-6 -3 H6 L10 21 Z" fill="#1e1b4b" stroke="#818cf8" strokeWidth="1.1" />
+      <circle cx="0" cy="-10" r="5" fill="#e0e7ff" />
+      <path d="M-14 -16 Q-24 0 -14 16" fill="none" stroke="#a5b4fc" strokeWidth="2.2" />
+      <path d="M-20 0 H6" stroke="#f8fafc" strokeWidth="1.5" />
+    </g>
+  );
+}
+
+function AbyssalEvoker() {
+  return (
+    <g>
+      <circle cx="0" cy="0" r="17" fill="none" stroke="#a855f7" strokeWidth="1.2" strokeDasharray="4 3" />
+      <path d="M-12 21 L-7 -4 H7 L12 21 Z" fill="#3b0764" stroke="#c084fc" strokeWidth="1.2" />
+      <circle cx="0" cy="-11" r="6" fill="#090414" stroke="#d8b4fe" strokeWidth="1.1" />
+      <circle cx="0" cy="-11" r="2.2" fill="#f0abfc" />
+    </g>
+  );
+}
+
+function NullAutomaton() {
+  return (
+    <g>
+      <polygon points="0,-23 12,-6 9,16 -9,16 -12,-6" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.4" />
+      <circle cx="0" cy="-5" r="4" fill="#67e8f9" />
+      <path d="M-9 12 L-16 21 M9 12 L16 21 M-5 15 L-8 21 M5 15 L8 21" stroke="#64748b" strokeWidth="2.2" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function EssenceDevourer() {
+  return (
+    <g>
+      <path d="M0 -18 Q19 -6 17 8 L6 4 L0 19 L-6 4 L-17 8 Q-19 -6 0 -18 Z" fill="#500724" stroke="#ec4899" strokeWidth="1.3" />
+      <circle cx="0" cy="-4" r="4.5" fill="#f472b6" />
+    </g>
+  );
+}
+
+function EclipsedZealot() {
+  return (
+    <g>
+      <path d="M-8 -15 L-13 -24 L-3 -17 L0 -25 L3 -17 L13 -24 L8 -15 Z" fill="#f97316" />
+      <path d="M-13 21 L-9 -3 H9 L13 21 Z" fill="#1c1917" stroke="#fb923c" strokeWidth="1.2" />
+      <circle cx="-2.5" cy="-9" r="1.6" fill="#fdba74" />
+      <circle cx="2.5" cy="-9" r="1.6" fill="#fdba74" />
+    </g>
+  );
+}
+
+function ShatteredCantor() {
+  return (
+    <g>
+      <polygon points="-14,-14 -10,-20 -7,-12" fill="#ddd6fe" />
+      <polygon points="14,-14 10,-20 7,-12" fill="#ddd6fe" />
+      <path d="M-10 21 L-6 -3 H6 L10 21 Z" fill="#2e1065" stroke="#c4b5fd" strokeWidth="1.2" />
+      <ellipse cx="0" cy="-10" rx="5.5" ry="6.5" fill="#f5f3ff" stroke="#8b5cf6" strokeWidth="1" />
+    </g>
+  );
+}
+
+function RiftbreakerHulk() {
+  return (
+    <g>
+      <path d="M-20 21 Q-22 -4 -8 -8 H8 Q22 -4 20 21 Z" fill="#2e1065" stroke="#a855f7" strokeWidth="1.5" />
+      <path d="M-18 2 L-23 14 M18 2 L23 14" stroke="#7c3aed" strokeWidth="3.2" strokeLinecap="round" />
+      <circle cx="0" cy="-12" r="6" fill="#1e1b4b" stroke="#d8b4fe" strokeWidth="1.2" />
+      <circle cx="-2.2" cy="-12" r="1.6" fill="#f0abfc" />
+      <circle cx="2.2" cy="-12" r="1.6" fill="#f0abfc" />
+    </g>
+  );
+}
+
+function MirrorSentinel() {
+  return (
+    <g>
+      <polygon points="0,-23 14,0 0,21 -14,0" fill="#083344" stroke="#67e8f9" strokeWidth="1.5" />
+      <polygon points="0,-13 7,0 0,11 -7,0" fill="#22d3ee" opacity="0.75" />
+      <circle cx="0" cy="0" r="2.8" fill="#ecfeff" />
+    </g>
+  );
+}
+
+function VoidDreadnought() {
+  return (
+    <g>
+      <rect x="-17" y="-14" width="34" height="34" rx="4" fill="#1e1b4b" stroke="#a855f7" strokeWidth="1.6" />
+      <circle cx="0" cy="2" r="6" fill="#c084fc" stroke="#f3e8ff" strokeWidth="1.2" />
+      <rect x="-7" y="-21" width="14" height="9" rx="2" fill="#3b0764" stroke="#d8b4fe" strokeWidth="1.2" />
+      <path d="M-3 -17 H3" stroke="#f0abfc" strokeWidth="2" />
+    </g>
+  );
+}
+
+function RiftInquisitor() {
+  return (
+    <g>
+      <polygon points="0,-24 -7,-9 7,-9" fill="#312e81" stroke="#818cf8" strokeWidth="1.2" />
+      <path d="M-12 21 L-8 -4 H8 L12 21 Z" fill="#1e1b4b" stroke="#6366f1" strokeWidth="1.2" />
+      <path d="M-16 14 L16 -18" stroke="#93c5fd" strokeWidth="2.4" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function AbyssalChoirister() {
+  return (
+    <g>
+      <path d="M-14 -18 V6 M-9 -22 V6 M9 -22 V6 M14 -18 V6" stroke="#e879f9" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M-11 21 L-6 -3 H6 L11 21 Z" fill="#4a044e" stroke="#f0abfc" strokeWidth="1.2" />
+      <circle cx="0" cy="-10" r="5.5" fill="#fae8ff" />
+    </g>
+  );
+}
+
+function StarWeaver() {
+  return (
+    <g>
+      <path d="M-6 2 L-21 -8 M-6 5 L-22 4 M-6 8 L-19 16 M6 2 L21 -8 M6 5 L22 4 M6 8 L19 16" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
+      <ellipse cx="0" cy="-6" rx="9" ry="11" fill="#0c4a6e" stroke="#7dd3fc" strokeWidth="1.3" />
+      <circle cx="0" cy="6" r="6.5" fill="#0284c7" stroke="#bae6fd" strokeWidth="1.2" />
+      <circle cx="-2.5" cy="6" r="1.4" fill="#e0f2fe" />
+      <circle cx="2.5" cy="6" r="1.4" fill="#e0f2fe" />
+    </g>
+  );
+}
+
+function OblivionKnight() {
+  return (
+    <g>
+      <path d="M-7 -14 L-14 -23 M7 -14 L14 -23" stroke="#f43f5e" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M-15 21 L-11 -4 H11 L15 21 Z" fill="#18181b" stroke="#be185d" strokeWidth="1.4" />
+      <circle cx="0" cy="-11" r="6.5" fill="#27272a" stroke="#f43f5e" strokeWidth="1.2" />
+      <path d="M16 -22 L16 20" stroke="#fda4af" strokeWidth="2.6" />
+    </g>
+  );
+}
+
+function ArchitectOfRuin() {
+  return (
+    <g>
+      <circle cx="0" cy="-4" r="18" fill="none" stroke="#eab308" strokeWidth="1.4" strokeDasharray="5 3" />
+      <polygon points="0,-22 13,-2 9,21 -9,21 -13,-2" fill="#0f172a" stroke="#fbbf24" strokeWidth="1.4" />
+      <polygon points="0,-13 5,-4 0,5 -5,-4" fill="#fef08a" />
+    </g>
+  );
+}
+
+function AbyssalMaw() {
+  return (
+    <g>
+      <path d="M-19 20 Q-21 -12 0 -20 Q21 -12 19 20 Z" fill="#3b0764" stroke="#ec4899" strokeWidth="1.5" />
+      <ellipse cx="0" cy="3" rx="11" ry="12" fill="#09020a" stroke="#f472b6" strokeWidth="1.2" />
+      <path d="M-8 -2 L-4 2 L0 -3 L4 2 L8 -2 M-8 8 L-4 4 L0 9 L4 4 L8 8" fill="none" stroke="#fbcfe8" strokeWidth="1.5" />
+      <circle cx="-8" cy="-11" r="1.8" fill="#f43f5e" />
+      <circle cx="8" cy="-11" r="1.8" fill="#f43f5e" />
+      <circle cx="0" cy="-14" r="2" fill="#f43f5e" />
+    </g>
+  );
+}
+
 export function EnemyArt({ defId }: { defId: string }) {
   switch (defId) {
     case 'thrall':
@@ -386,6 +887,86 @@ export function EnemyArt({ defId }: { defId: string }) {
       return <Wisp />;
     case 'cyclops':
       return <Cyclops />;
+    case 'loot_carrier':
+      return <LootCarrier />;
+    case 'cursed_totem':
+      return <CursedTotem />;
+    case 'crypt_weaver':
+      return <CryptWeaver />;
+    case 'ashen_hierophant':
+      return <AshenHierophant />;
+    case 'bone_monarch':
+      return <BoneMonarch />;
+    case 'fallen_seraph':
+      return <FallenSeraph />;
+    case 'dread_centurion':
+      return <DreadCenturion />;
+    case 'pyre_executioner':
+      return <PyreExecutioner />;
+    case 'chainbinder':
+      return <Chainbinder />;
+    case 'gloomstalker':
+      return <Gloomstalker />;
+    case 'plague_cauldron':
+      return <PlagueCauldron />;
+    case 'obsidian_sentinel':
+      return <ObsidianSentinel />;
+    case 'blight_hound':
+      return <BlightHound />;
+    case 'bone_pikeman':
+      return <BonePikeman />;
+    case 'ash_initiate':
+      return <AshInitiate />;
+    case 'tomb_warden':
+      return <TombWarden />;
+    case 'ossuary_butcher':
+      return <OssuaryButcher />;
+    case 'drowned_templar':
+      return <DrownedTemplar />;
+    case 'sanguine_priest':
+      return <SanguinePriest />;
+    case 'siege_arbalest':
+      return <SiegeArbalest />;
+    case 'lantern_wraith':
+      return <LanternWraith />;
+    case 'crimson_matriarch':
+      return <CrimsonMatriarch />;
+    case 'drowned_leviathan':
+      return <DrownedLeviathan />;
+    case 'void_vanguard':
+      return <VoidVanguard />;
+    case 'rift_stalker':
+      return <RiftStalker />;
+    case 'starshard_archer':
+      return <StarshardArcher />;
+    case 'abyssal_evoker':
+      return <AbyssalEvoker />;
+    case 'null_automaton':
+      return <NullAutomaton />;
+    case 'essence_devourer':
+      return <EssenceDevourer />;
+    case 'eclipsed_zealot':
+      return <EclipsedZealot />;
+    case 'shattered_cantor':
+      return <ShatteredCantor />;
+    case 'riftbreaker_hulk':
+      return <RiftbreakerHulk />;
+    case 'mirror_sentinel':
+      return <MirrorSentinel />;
+    case 'void_dreadnought':
+      return <VoidDreadnought />;
+    case 'rift_inquisitor':
+      return <RiftInquisitor />;
+    case 'abyssal_choirister':
+      return <AbyssalChoirister />;
+    case 'star_weaver':
+      return <StarWeaver />;
+    case 'oblivion_knight':
+      return <OblivionKnight />;
+    case 'architect_of_ruin':
+      return <ArchitectOfRuin />;
+    case 'abyssal_maw':
+      return <AbyssalMaw />;
     default:
       return <Skull s={1.6} />;
   }

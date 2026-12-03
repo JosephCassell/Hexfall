@@ -184,6 +184,8 @@ const COMBO_SFX: Record<ComboId, Sfx> = {
   rupture: 'bleed',
   uproot: 'heavy',
   detonate: 'fire',
+  purge: 'holy',
+  conduit: 'lightning',
   extinguish: 'sizzle',
   thaw: 'sizzle',
 };
@@ -538,9 +540,10 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       break;
     }
     case 'ESCAPE': {
-      addFx(get, set, { kind: 'poof', at: e.at, color: '#34d399' }, 650);
+      const foe = e.unitId.startsWith('e');
+      addFx(get, set, { kind: 'poof', at: e.at, color: foe ? '#f59e0b' : '#34d399' }, 650);
       patchView(get, set, e.unitId, () => ({ alive: false, dying: false }));
-      floatHex(get, set, e.at, 'Escaped!', 'heal', '#34d399', 16);
+      floatHex(get, set, e.at, foe ? 'Fled!' : 'Escaped!', foe ? 'status' : 'heal', foe ? '#f59e0b' : '#34d399', 16);
       break;
     }
     case 'VAULT_FEATURE': {

@@ -25,7 +25,7 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
   const enemy = hero ? null : getEnemy(defId);
   const maxHp = cls ? cls.maxHp : enemy!.maxHp;
   const mp = cls ? cls.mp : enemy!.mp;
-  const ap = cls ? cls.ap : 2;
+  const ap = cls ? cls.ap : (enemy!.ap ?? 2);
   const abilityIds = cls ? cls.starting : enemy!.abilities;
   return {
     id,
@@ -61,6 +61,7 @@ export function makeUnit(id: string, defId: string, pos: Hex, over: Partial<Unit
     statuses: [],
     alive: true,
     boss: !!enemy?.boss,
+    ...(enemy?.elite ? { elite: true } : {}),
     stable: !!enemy?.stable,
     ...(enemy?.immune ? { immune: [...enemy.immune] } : {}),
     ...(enemy?.resist ? { resist: [...enemy.resist] } : {}),

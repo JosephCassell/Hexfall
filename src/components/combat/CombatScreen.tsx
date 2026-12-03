@@ -43,7 +43,7 @@ function useHotkeys() {
         if (idx !== undefined) s.selectAbility(idx);
       } else if (e.key === 'Escape') {
         if (s.devArm) s.armDevSpawn(null);
-        else if (s.selectedAbility !== null) s.selectAbility(null);
+        else if (s.selectedAbility !== null || s.selectedConsumable !== null) s.selectAbility(null);
         else s.selectUnit(null);
       } else if ((e.key === 'z' || e.key === 'Z') && !e.altKey) {
         e.preventDefault();

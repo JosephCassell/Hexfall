@@ -239,14 +239,14 @@ describe('collapsing vault', () => {
     expect(combatGoldEarned(res.state)).toBeGreaterThanOrEqual(7);
   });
 
-  it('fields 1–3 guards through room 5, 3–6 through room 10 and 5–7 after, with 3–5 rounds', () => {
+  it('fields Act-tiered unscaled guards (2–3 in Act I, 3–4 in Act II, 3–5 in Act III) with 3–5 rounds', () => {
     const bands: [number, number, number][] = [
-      [1, 1, 3],
-      [5, 1, 3],
-      [6, 3, 6],
-      [10, 3, 6],
-      [11, 5, 7],
-      [14, 5, 7],
+      [1, 2, 3],
+      [8, 2, 3],
+      [11, 3, 4],
+      [18, 3, 4],
+      [21, 3, 5],
+      [28, 3, 5],
     ];
     for (const [room, lo, hi] of bands) {
       for (let seed = 1; seed <= 30; seed++) {

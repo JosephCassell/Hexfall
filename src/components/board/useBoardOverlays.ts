@@ -4,7 +4,7 @@
  */
 
 import { useMemo } from 'react';
-import { heroMoveOptions, previewAbility, type AbilityPreview, type MoveOptions } from '../../engine/combat';
+import { consumableAbilityFor, heroMoveOptions, previewAbility, previewConsumable, type AbilityPreview, type MoveOptions } from '../../engine/combat';
 import { getStatus } from '../../engine/data/statuses';
 import { hexEquals, hexesInRange, hexKey, hexLine, pathFromReach, type Hex } from '../../engine/hex';
 import { activeFeatureAt, activeUnit, deployHexes, getUnit, inBoard, isPillar, unitAt } from '../../engine/state';
@@ -54,6 +54,7 @@ export interface BoardOverlays {
 export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const selectedUnitId = useGame((s) => s.selectedUnitId);
   const selectedAbility = useGame((s) => s.selectedAbility);
+  const selectedConsumable = useGame((s) => s.selectedConsumable);
   const selectedZeal = useGame((s) => s.selectedZeal);
   const hoverHex = useGame((s) => s.hoverHex);
   const isAnimating = useGame((s) => s.isAnimating);
@@ -64,7 +65,16 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const turnUnit = activeUnit(combat);
   const canInteract = !isAnimating && combat.phase === 'COMBAT' && !!turnUnit && turnUnit.team === 'hero' && turnUnit.id === selectedUnitId;
   const selected = selectedUnitId ? getUnit(combat, selectedUnitId) : undefined;
-  const entry = selected && selected.alive && selectedAbility !== null ? abilityAt(selected, selectedAbility) : null;
+  const entry = useMemo(() => {
+    if (!selected || !selected.alive) return null;
+    if (selectedAbility !== null) return abilityAt(selected, selectedAbility);
+    if (selectedConsumable !== null) {
+      const item = (selected.consumables ?? []).find((c) => c.uid === selectedConsumable);
+      const def = item ? consumableAbilityFor(selected, item.defId) : null;
+      return def ? { inst: { id: def.id, level: 1, cooldown: 0 }, def } : null;
+    }
+    return null;
+  }, [selected, selectedAbility, selectedConsumable]);
   const zealBoost = entry?.def.variableZeal ? Math.max(0, Math.min(selected?.zeal ?? 0, selectedZeal)) : 0;
   const hoverKey = hoverHex ? hexKey(hoverHex) : null;
 
@@ -75,13 +85,15 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const targetKeys = useMemo(() => {
     if (!canInteract || !selected || !entry) return new Set<string>();
     // Tutorial: while the Mage's spells are locked to the barrel, only the barrel shows as a target.
-    const only = tutorialCastOnly(tutorial, combat, selected);
+    const only = selectedAbility !== null ? tutorialCastOnly(tutorial, combat, selected) : null;
     return new Set(validTargets(combat, selected, entry.def).filter((h) => !only || hexEquals(h, only)).map(hexKey));
-  }, [canInteract, combat, selected, entry, tutorial]);
+  }, [canInteract, combat, selected, entry, selectedAbility, tutorial]);
   const preview = useMemo(() => {
-    if (!canInteract || !selected || selectedAbility === null || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
-    return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost);
-  }, [canInteract, combat, selected, selectedAbility, zealBoost, hoverHex, hoverKey, targetKeys]);
+    if (!canInteract || !selected || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
+    if (selectedAbility !== null) return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost);
+    if (selectedConsumable !== null) return previewConsumable(combat, selected.id, selectedConsumable, hoverHex);
+    return null;
+  }, [canInteract, combat, selected, selectedAbility, selectedConsumable, zealBoost, hoverHex, hoverKey, targetKeys]);
   /** In-range hexes the ability can't reach because of terrain (line of sight / blocked path). */
   const blockedKeys = useMemo(() => {
     if (!canInteract || !selected || !entry || entry.def.target === 'self') return [] as string[];

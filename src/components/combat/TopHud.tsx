@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { FINAL_ROOM, SPEED_BONUS_MAX, SPEED_BONUS_STEP } from '../../engine/data/constants';
-import { isBossRoom } from '../../engine/data/rooms';
+import { ACT_FLOORS, actOfRoom, FINAL_ROOM, SPEED_BONUS_MAX, SPEED_BONUS_STEP, type ActNumber } from '../../engine/data/constants';
+import { getEnemy } from '../../engine/data/enemies';
+import { BOSSES, isBossRoom } from '../../engine/data/rooms';
+import { Portrait } from '../ui/Portrait';
 import { combatGoldEarned, speedBonusPct, speedPar } from '../../engine/run';
 import { Tooltip } from '../ui/Tooltip';
 import { activeUnit, livingUnits } from '../../engine/state';
@@ -13,6 +15,12 @@ import { AudioControls } from '../ui/AudioControls';
 import { FollowToggle } from '../ui/FollowToggle';
 import { SpeedControl } from '../ui/SpeedControl';
 
+const ACT_LABELS: Record<ActNumber, { numeral: string; title: string }> = {
+  1: { numeral: 'I', title: 'Upper Crypt' },
+  2: { numeral: 'II', title: 'Drowned Necropolis' },
+  3: { numeral: 'III', title: 'The Void Abyss' },
+};
+
 export function TopHud() {
   const combat = useGame((s) => s.combat);
   const room = useGame((s) => s.room);
@@ -23,6 +31,7 @@ export function TopHud() {
   const canRestartRun = useGame((s) => !s.devMode && !!s.roomStart && s.roomStart.room === s.room);
   const restartRoom = useGame((s) => s.restartRoom);
   const roomHistory = useGame((s) => s.roomHistory);
+  const runBosses = useGame((s) => s.runBosses);
   const blessing = useGame((s) => s.blessing);
   const tutorial = useGame((s) => !!s.tutorial);
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -50,6 +59,9 @@ export function TopHud() {
           ? 'Victory'
           : 'Defeat';
 
+  const currentAct = actOfRoom(room);
+  const actStartRoom = (currentAct - 1) * ACT_FLOORS + 1;
+
   return (
     <header className="panel mx-3 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
       <div className="flex items-center gap-3">
@@ -62,48 +74,154 @@ export function TopHud() {
           Tutorial
         </span>
       ) : (
-      <>
-      <div className="flex items-center gap-1.5" aria-label="Run progress">
-        {Array.from({ length: FINAL_ROOM }, (_, i) => {
-          const n = i + 1;
-          const boss = isBossRoom(n);
-          const done = n < room;
-          const current = n === room;
-          const record = n <= room ? roomHistory.find((r) => r.room === n) : undefined;
-          const pip = (
-            <div
-              className={`flex items-center justify-center rounded-sm border text-[9px] font-bold transition-all ${record ? 'cursor-help hover:brightness-150' : ''} ${
-                boss ? 'h-6 w-6' : 'h-4 w-4'
-              } ${
-                current
-                  ? 'border-violet-300 bg-violet-500/40 text-white shadow-[0_0_12px_rgba(139,92,246,0.8)]'
-                  : done
-                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                    : 'border-white/10 bg-white/[0.03] text-slate-600'
-              } rotate-45`}
-            >
-              <span className="-rotate-45">{boss ? <AbilityIcon icon="skull" size={12} /> : n}</span>
-            </div>
-          );
-          return record ? (
-            <Tooltip key={n} content={<RoomCard record={record} current={current} />} side="bottom" width="w-64">
-              {pip}
-            </Tooltip>
-          ) : (
-            <div key={n} title={boss ? `Room ${n}: Boss` : `Room ${n}`}>
-              {pip}
-            </div>
-          );
-        })}
-      </div>
+        <>
+          <div className="flex items-center gap-1.5" aria-label="Run progress">
+            {([1, 2, 3] as const).map((act) => {
+              const start = (act - 1) * ACT_FLOORS + 1;
+              const end = act * ACT_FLOORS;
+              const bossFloor = end;
+              const isPastAct = act < currentAct;
+              const isActiveAct = act === currentAct;
+              const actRecords = roomHistory.filter((r) => r.room >= start && r.room <= end);
+              const actBossId = act <= currentAct ? (runBosses[bossFloor] ?? BOSSES[bossFloor]) : null;
+              const actBoss = actBossId ? getEnemy(actBossId) : null;
 
-      <div className="ml-2 flex flex-col leading-tight">
-        <span className="panel-title">Room</span>
-        <span className="font-display text-base text-slate-100">
-          {room} <span className="text-slate-500">/ {FINAL_ROOM}</span>
-        </span>
-      </div>
-      </>
+              const actBadge = (
+                <div
+                  className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider transition-all ${
+                    isActiveAct
+                      ? 'border-violet-400/60 bg-violet-500/20 text-violet-100'
+                      : isPastAct
+                        ? 'cursor-help border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:brightness-125'
+                        : 'cursor-help border-white/10 bg-white/[0.03] text-slate-500'
+                  }`}
+                >
+                  <span>Act {ACT_LABELS[act].numeral}</span>
+                  {isPastAct && <span>✓</span>}
+                </div>
+              );
+
+              if (!isActiveAct) {
+                return (
+                  <Tooltip
+                    key={`act-${act}`}
+                    side="bottom"
+                    width="w-72"
+                    content={
+                      isPastAct ? (
+                        <ActSummaryCard act={act} start={start} end={end} records={actRecords} bossName={actBoss?.name} />
+                      ) : (
+                        <div className="space-y-1 text-[11px] text-slate-400">
+                          <div className="font-display text-sm text-slate-200">
+                            Act {ACT_LABELS[act].numeral} · {ACT_LABELS[act].title}
+                          </div>
+                          <p>
+                            Rooms {start}–{end}. Its Boss remains shrouded in darkness until you breach Room {start}.
+                          </p>
+                        </div>
+                      )
+                    }
+                  >
+                    {actBadge}
+                  </Tooltip>
+                );
+              }
+
+              return (
+                <div key={`act-${act}`} className="flex items-center gap-1.5">
+                  <Tooltip
+                    side="bottom"
+                    width="w-64"
+                    content={
+                      <div className="space-y-1 text-[11px] text-slate-300">
+                        <div className="font-display text-sm text-violet-200">
+                          Act {ACT_LABELS[act].numeral} · {ACT_LABELS[act].title}
+                        </div>
+                        <p>
+                          Rooms {start}–{end}
+                          {actBoss ? ` · Boss: ${actBoss.name}` : ''}.
+                        </p>
+                      </div>
+                    }
+                  >
+                    {actBadge}
+                  </Tooltip>
+                  {Array.from({ length: ACT_FLOORS }, (_, i) => {
+                    const n = actStartRoom + i;
+                    const boss = isBossRoom(n);
+                    const done = n < room;
+                    const current = n === room;
+                    const record = n <= room ? roomHistory.find((r) => r.room === n) : undefined;
+                    const futureBossId = boss ? (runBosses[n] ?? BOSSES[n]) : null;
+                    const futureBoss = futureBossId ? getEnemy(futureBossId) : null;
+                    const pip = (
+                      <div
+                        className={`flex items-center justify-center rounded-sm border text-[9px] font-bold transition-all ${
+                          record || boss ? 'cursor-help hover:brightness-150' : ''
+                        } ${boss ? 'h-6 w-6' : 'h-4 w-4'} ${
+                          current
+                            ? 'border-violet-300 bg-violet-500/40 text-white shadow-[0_0_12px_rgba(139,92,246,0.8)]'
+                            : done
+                              ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                              : boss
+                                ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                                : 'border-white/10 bg-white/[0.03] text-slate-600'
+                        } rotate-45`}
+                      >
+                        <span className="-rotate-45">{boss ? <AbilityIcon icon="skull" size={12} /> : n}</span>
+                      </div>
+                    );
+                    if (record) {
+                      return (
+                        <Tooltip key={n} content={<RoomCard record={record} current={current} />} side="bottom" width="w-64">
+                          {pip}
+                        </Tooltip>
+                      );
+                    }
+                    if (boss && futureBoss) {
+                      const bossTier = n === 10 ? 'Act I Boss' : n === 20 ? 'Act II Boss' : 'Final Boss';
+                      return (
+                        <Tooltip
+                          key={n}
+                          side="bottom"
+                          width="w-72"
+                          content={
+                            <div className="space-y-1.5 text-[11px] text-slate-300">
+                              <div className="flex items-center gap-2.5">
+                                <Portrait defId={futureBoss.id} size={34} />
+                                <div>
+                                  <div className="font-display text-sm text-rose-200">{futureBoss.name}</div>
+                                  <div className="text-[10px] uppercase tracking-wider text-amber-300">
+                                    Room {n} · {bossTier}
+                                  </div>
+                                </div>
+                              </div>
+                              <p className="leading-snug text-slate-300">{futureBoss.description}</p>
+                            </div>
+                          }
+                        >
+                          {pip}
+                        </Tooltip>
+                      );
+                    }
+                    return (
+                      <div key={n} title={`Room ${n}`}>
+                        {pip}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="ml-2 flex flex-col leading-tight">
+            <span className="panel-title">Room</span>
+            <span className="font-display text-base text-slate-100">
+              {room} <span className="text-slate-500">/ {FINAL_ROOM}</span>
+            </span>
+          </div>
+        </>
       )}
       <div className="flex flex-col leading-tight">
         <span className="panel-title">Round</span>
@@ -246,6 +364,48 @@ const ROOM_KIND_STYLE: Record<RoomRecord['kind'], { label: string; color: string
   merchant: { label: 'Merchant', color: '#fcd34d' },
   encounter: { label: 'Encounter', color: '#a78bfa' },
 };
+
+function ActSummaryCard({
+  act,
+  start,
+  end,
+  records,
+  bossName,
+}: {
+  act: ActNumber;
+  start: number;
+  end: number;
+  records: RoomRecord[];
+  bossName?: string;
+}) {
+  return (
+    <div className="space-y-1.5 text-[11px] text-slate-300">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-display text-sm text-emerald-300">
+          Act {ACT_LABELS[act].numeral} Cleared · {ACT_LABELS[act].title}
+        </span>
+        <span className="text-[10px] uppercase tracking-wider text-slate-400">
+          Rooms {start}–{end}
+        </span>
+      </div>
+      {bossName && <p className="text-rose-200">Boss felled: {bossName}</p>}
+      {records.length > 0 && (
+        <ul className="max-h-48 space-y-0.5 overflow-y-auto">
+          {records.map((r) => (
+            <li key={r.room} className="flex justify-between gap-2 text-[10px]">
+              <span className="truncate text-slate-200">
+                {r.room}. {r.title}
+              </span>
+              <span className="shrink-0 uppercase" style={{ color: ROOM_KIND_STYLE[r.kind].color }}>
+                {ROOM_KIND_STYLE[r.kind].label}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 /** What a past (or the current) room held and how it went. */
 function RoomCard({ record, current }: { record: RoomRecord; current: boolean }) {

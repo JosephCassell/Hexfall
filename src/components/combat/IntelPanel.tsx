@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { getAbility } from '../../engine/data/abilities';
-import { BUMP_DAMAGE, LAVA_DAMAGE, RUBBLE_EXTRA_MP, SPIKE_DAMAGE } from '../../engine/data/constants';
-import { BARREL_TEXT } from '../../engine/combos';
+import { BUMP_DAMAGE, LAVA_DAMAGE, LEY_CONDUIT_RESOURCE, LEY_CONDUIT_SHIELD, RUBBLE_EXTRA_MP, SPIKE_DAMAGE } from '../../engine/data/constants';
+import { BARREL_TEXT, BRAZIER_TEXT, STORM_PYLON_TEXT } from '../../engine/combos';
 import { getEnemy } from '../../engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { getStance } from '../../engine/data/stances';
@@ -262,7 +262,10 @@ function HoverInfo({ combat }: { combat: CombatState }) {
   if (tile?.terrain === 'lava')
     return (
       <p className="text-[11px] text-orange-200">
-        <b>Lava</b> — any unit entering takes {LAVA_DAMAGE} damage and Burns. Enemies avoid it… unless you push them in.
+        <b>{tile.tempTerrain ? 'Burning Embers' : 'Lava'}</b> — any unit entering takes {LAVA_DAMAGE} damage and Burns. Enemies avoid it… unless you push them in.
+        {tile.tempTerrain && (
+          <span className="text-orange-300/80"> (Cools in {tile.tempTerrain.turnsLeft} {tile.tempTerrain.turnsLeft === 1 ? 'round' : 'rounds'}.)</span>
+        )}
       </p>
     );
   if (tile?.terrain === 'rubble')
@@ -281,6 +284,24 @@ function HoverInfo({ combat }: { combat: CombatState }) {
     return (
       <p className="text-[11px] text-amber-200">
         <b>Oil barrel</b> — {BARREL_TEXT}
+      </p>
+    );
+  if (tile?.terrain === 'ley_conduit')
+    return (
+      <p className="text-[11px] text-sky-200">
+        <b>Ley Conduit</b> — walkable arcane nexus. Standing here at the end of a unit&apos;s turn grants +{LEY_CONDUIT_SHIELD} Shield and +{LEY_CONDUIT_RESOURCE} class resource (or +1 Empower).
+      </p>
+    );
+  if (tile?.terrain === 'storm_pylon')
+    return (
+      <p className="text-[11px] text-cyan-200">
+        <b>Storm Pylon</b> — {STORM_PYLON_TEXT}
+      </p>
+    );
+  if (tile?.terrain === 'brazier')
+    return (
+      <p className="text-[11px] text-orange-200">
+        <b>Toppleable Brazier</b> — {BRAZIER_TEXT}
       </p>
     );
   if (tile?.terrain === 'pit')

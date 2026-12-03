@@ -12,6 +12,47 @@ const ITEM_LIST: ItemDef[] = [
     flavor: 'A coal that never cools. If its bearer falls, it flares once and drags them back — then gutters out for good.',
     stats: {},
   },
+  // ---------------------------------------------------------------- tactical consumables
+  {
+    id: 'fire_bomb',
+    name: 'Fire Bomb',
+    kind: 'consumable',
+    icon: 'fire',
+    consumableAbility: 'item_fire_bomb',
+    price: 25,
+    flavor: 'A clay flask of naphtha and pitch. Deals 8 fire damage + Burn 3 in a 1-hex burst (1 AP, or 1 Prep for Archer).',
+    stats: {},
+  },
+  {
+    id: 'smoke_bomb',
+    name: 'Smoke Bomb',
+    kind: 'consumable',
+    icon: 'smoke',
+    consumableAbility: 'item_smoke_bomb',
+    price: 25,
+    flavor: 'Blinding alchemical ash: grants Elusive 1 and Veil to you and adjacent allies (1 AP, or 1 Prep for Archer).',
+    stats: {},
+  },
+  {
+    id: 'blink_shard',
+    name: 'Blink Shard',
+    kind: 'consumable',
+    icon: 'blink',
+    consumableAbility: 'item_blink_shard',
+    price: 30,
+    flavor: 'A fractured rift-crystal: teleport up to 4 hexes to an empty tile (1 AP, or 1 Prep for Archer).',
+    stats: {},
+  },
+  {
+    id: 'clarity_draught',
+    name: 'Clarity Draught',
+    kind: 'consumable',
+    icon: 'gem',
+    consumableAbility: 'item_clarity_draught',
+    price: 30,
+    flavor: 'Distilled starlight: gain +4 class resource immediately — or +10 Shield & +2 Empower for Guardians (1 AP, or 1 Prep for Archer).',
+    stats: {},
+  },
   { id: 'apprentice_staff', name: 'Apprentice Staff', kind: 'staff', icon: 'staff', starter: true, flavor: 'Hums faintly when spells are near.', stats: { intellect: 2 } },
   {
     id: 'kite_shield',
@@ -952,7 +993,10 @@ const ITEM_LIST: ItemDef[] = [
 export const ITEMS: Record<string, ItemDef> = Object.fromEntries(ITEM_LIST.map((i) => [i.id, i]));
 
 /** Items that can drop from treasure rooms. */
-export const TREASURE_POOL: string[] = ITEM_LIST.filter((i) => !i.starter && !i.rare && !i.boss).map((i) => i.id);
+export const TREASURE_POOL: string[] = ITEM_LIST.filter((i) => !i.starter && !i.rare && !i.boss && i.kind !== 'consumable').map((i) => i.id);
+
+/** Tactical backpack consumables sold by Merchants and dropped in the crypt. */
+export const CONSUMABLE_POOL: string[] = ITEM_LIST.filter((i) => !!i.consumableAbility).map((i) => i.id);
 
 /** Relics a boss can drop. */
 export const BOSS_RELIC_POOL: string[] = ITEM_LIST.filter((i) => i.boss).map((i) => i.id);
@@ -1029,14 +1073,14 @@ export function poolForClasses(pool: string[], classes?: readonly HeroClassId[],
   return anyFit.length > 0 ? anyFit : pool;
 }
 
-/** Item ids (never starter gear) a party owns, worn or in backpacks. */
+/** Item ids (never starter gear or repeatable consumables) a party owns, worn or in backpacks. */
 export function ownedItemIds(party: readonly { items: { defId: string }[]; backpack?: ({ defId: string } | null)[] }[]): string[] {
   const out: string[] = [];
   for (const h of party) {
     for (const it of h.items) out.push(it.defId);
     for (const it of h.backpack ?? []) if (it) out.push(it.defId);
   }
-  return out.filter((id) => !ITEMS[id]?.starter);
+  return out.filter((id) => !ITEMS[id]?.starter && ITEMS[id]?.kind !== 'consumable');
 }
 
 /** One-use revive every hero starts with (and recruits join with), carried in the backpack. */

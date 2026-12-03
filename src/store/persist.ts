@@ -46,6 +46,8 @@ export interface SavedRun {
   blessing?: ChosenBlessing | null;
   /** Item ids offered or owned this run, never offered again (missing in older saves). */
   seenItems?: string[];
+  /** Pre-rolled Act I (room 7) and Act II (room 15) boss ids for this run. */
+  runBosses?: Record<number, string>;
 }
 
 /** Everything needed to replay the current room from its first moment (same layout, same party). */
@@ -62,6 +64,7 @@ export interface RoomStart {
   stats: { kills: number; turns: number; damageDealt: number };
   /** Items seen before the room began (a restart re-rolls the same prizes). */
   seenItems?: string[];
+  runBosses?: Record<number, string>;
 }
 
 export type SavedScreen = 'blessing' | 'combat' | 'draft' | 'path' | 'encounter';
@@ -167,6 +170,11 @@ export function loadRun(store: KV | null = storage()): SavedRun | null {
     run.roomHistory ??= [];
     run.seenItems = (run.seenItems ?? []).filter((id) => typeof id === 'string');
     run.blessing ??= null;
+    if (run.runBosses && typeof run.runBosses === 'object') {
+      for (const id of Object.values(run.runBosses)) getEnemy(id);
+    } else {
+      run.runBosses = { 10: 'colossus', 20: 'bone_monarch', 30: 'lich' };
+    }
     if (run.combat?.vault) {
       // Saves from before vault chests and gold piles.
       run.combat.vault.chests ??= [];

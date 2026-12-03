@@ -21,13 +21,16 @@ export type UnitAttribute =
   | 'mage_purge'
   | 'phase_flicker'
   | 'shadow_cloak'
-  | 'steady_aim';
+  | 'steady_aim'
+  | 'loot_carrier';
 export type HeroClassId = 'guardian' | 'archer' | 'mage' | 'rogue' | 'cleric';
 /**
  * rubble: costs 1 extra MP to enter. spikes: 4 damage to whoever steps on it. barrel: an oil barrel that blocks
- * movement and explodes when a fire attack touches it.
+ * movement and explodes when a fire attack touches it. ley_conduit: contested rune floor granting Shield & resource
+ * at turn end. storm_pylon: conductive obelisk that discharges lightning AoE when struck by lightning.
+ * brazier: tall iron stand of burning coals that blocks movement and topples away from melee/push hits.
  */
-export type Terrain = 'floor' | 'pillar' | 'lava' | 'pit' | 'rubble' | 'spikes' | 'barrel';
+export type Terrain = 'floor' | 'pillar' | 'lava' | 'pit' | 'rubble' | 'spikes' | 'barrel' | 'ley_conduit' | 'storm_pylon' | 'brazier';
 export type Phase = 'DEPLOY' | 'COMBAT' | 'VICTORY' | 'DEFEAT';
 
 export type IconId =
@@ -204,6 +207,7 @@ export type Effect =
   | ({ type: 'status'; perLevel?: number; affects?: Affects; skipOnReaction?: boolean } & StatusApplication)
   | { type: 'cleanse'; affects?: Affects }
   | { type: 'resource'; mp?: number; ap?: number; mana?: number; malice?: number; prep?: number; zeal?: number; affects?: Affects }
+  | { type: 'clarity'; amount: number }
   | { type: 'stance'; stance: StanceId }
   | { type: 'teleport' }
   | { type: 'dash' }
@@ -217,10 +221,9 @@ export type Effect =
  */
 export type DamageType = 'physical' | 'magical' | 'both';
 /**
- * Elemental flavour a hit can carry on top of its kind (an ability can carry several). Holy is a new element of its
- * own; elements don't change resistances yet, but they ride along on every hit so later rules can key off them.
+ * Elemental flavour a hit can carry on top of its kind (an ability can carry several).
  */
-export type DamageElement = 'fire' | 'frost' | 'holy';
+export type DamageElement = 'fire' | 'frost' | 'holy' | 'lightning';
 /** The two pure damage kinds a unit can resist (90% reduction). */
 export type DamageKind = 'physical' | 'magical';
 /** Damage kinds or elements a unit can resist (-50%) or be weak to (+50%). */
@@ -229,7 +232,7 @@ export type DamageResistance = DamageKind | DamageElement;
 export type ProjectileKind = 'arrow' | 'fireball' | 'frost' | 'lightning' | 'holy' | 'dagger' | 'shadow' | 'void' | 'bone' | 'hook';
 export type VfxKind = 'slash' | 'smash' | 'pulse' | 'fire' | 'frost' | 'holy' | 'shadow' | 'arcane' | 'heal' | 'poison' | 'void' | 'lightning' | 'none';
 
-export type AbilityOwner = HeroClassId | 'universal' | 'enemy';
+export type AbilityOwner = HeroClassId | 'universal' | 'enemy' | 'consumable';
 
 /**
  * Always-on techniques that sit in a kit slot but are never cast. `bonus` / `perLevel` scale with the
@@ -552,6 +555,10 @@ export interface ItemDef {
   boss?: boolean;
   /** Consumed after a fight the carrier fell in to revive them (REVIVE_HP_PCT HP, no draft). Can't be sold. */
   revive?: boolean;
+  /** Castable backpack consumable: ability id resolved when used in combat (1 AP, or 1 Prep for Archer). */
+  consumableAbility?: string;
+  /** Explicit Merchant buy price override (defaults by rarity). */
+  price?: number;
   passives?: Passive[];
 }
 
@@ -605,6 +612,8 @@ export interface EnemyDef {
   description: string;
   maxHp: number;
   mp: number;
+  /** Action points per turn (defaults to 2; Bosses and Solo Elites carry 3 AP). */
+  ap?: number;
   /** Higher initiative acts earlier in the turn order. */
   initiative: number;
   abilities: string[];
@@ -732,11 +741,19 @@ export interface Unit {
   freeMoves?: number;
   /** True while resolving a Guard reaction attack. */
   reacting?: boolean;
+  /** Heroes only: usable backpack consumables carried into this combat (synced back to backpack afterward). */
+  consumables?: ItemInstance[];
+  /** Bosses only: true once their 50% HP phase shift has triggered. */
+  bloodied?: boolean;
+  /** Loot Carrier only: turns acted so far (slips into a rift after LOOT_CARRIER_TURNS). */
+  fleeTurns?: number;
 }
 
 export interface Tile {
   hex: Hex;
   terrain: Terrain;
+  /** Temporary terrain override (e.g. spilled brazier embers) that reverts after `turnsLeft` rounds. */
+  tempTerrain?: { revertTo: Terrain; turnsLeft: number };
 }
 
 export interface Trap {
@@ -908,6 +925,8 @@ export interface CombatState {
   goldMult?: number;
   /** Flat bonus gold awarded on victory (e.g. Trial by Fire). */
   bonusGold?: number;
+  /** Enemy ids (e.g. Loot Carrier) that escaped through a rift rather than being slain. */
+  escapedEnemyIds?: string[];
 }
 
 export type EdgeKind = 'wall' | 'chasm';
@@ -1056,7 +1075,7 @@ export interface BloodPact {
 /** Training costs: lose a share of max HP now, or skip the healing after the next fight. */
 export type TrainingCost = 'tax' | 'noHeal';
 
-export type MerchantTier = 'regular' | 'rare' | 'legendary';
+export type MerchantTier = 'regular' | 'rare' | 'legendary' | 'consumable';
 
 export interface MerchantOffer {
   item: ItemInstance;
@@ -1149,7 +1168,7 @@ export type CombatEvent =
   | { type: 'VAULT_PICKUP'; lootId: string; pos: Hex; unitId?: string; gold?: number; item?: ItemInstance; lost?: boolean }
   | { type: 'LOG'; text: string; tone?: LogTone };
 
-export type ComboId = 'shatter' | 'extinguish' | 'thaw' | 'rupture' | 'detonate' | 'uproot';
+export type ComboId = 'shatter' | 'extinguish' | 'thaw' | 'rupture' | 'detonate' | 'uproot' | 'purge' | 'conduit';
 
 /** Colour category for a Chronicle line. */
 export type LogTone =

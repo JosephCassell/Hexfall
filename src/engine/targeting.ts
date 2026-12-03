@@ -8,9 +8,21 @@ import {
   type Hex,
 } from './hex';
 import { abilityForClass, getAbility } from './data/abilities';
+import { getItem } from './data/items';
 import { getStatus } from './data/statuses';
-import { activeFeatureAt, areFoes, inBoard, isBarrel, isHazard, isObstacle, isPillar, isPit, livingUnits, statusFlags, unitAt } from './state';
+import { activeFeatureAt, areFoes, inBoard, isBarrel, isBrazier, isHazard, isObstacle, isPillar, isPit, isStormPylon, livingUnits, statusFlags, unitAt } from './state';
 import type { AbilityDef, AbilityInstance, AoEShape, CombatState, Effect, Unit } from './types';
+
+/** Resolve the ability definition for a tactical consumable item carried by `unit` (Archers may spend 1 Prep instead of 1 AP). */
+export function consumableAbilityFor(unit: Unit, itemDefId: string): AbilityDef | null {
+  const item = getItem(itemDefId);
+  if (!item.consumableAbility) return null;
+  const base = getAbility(item.consumableAbility);
+  if (unit.defId === 'archer' && ((unit.prep ?? 0) >= 1 || unit.ap < base.apCost)) {
+    return { ...base, apCost: 0, prepCost: 1 };
+  }
+  return base;
+}
 
 export function scaledAmount(amount: number, perLevel: number | undefined, level: number): number {
   const step = perLevel ?? Math.max(1, Math.ceil(amount * 0.4));
@@ -177,6 +189,8 @@ export function targetIssue(state: CombatState, caster: Unit, def: AbilityDef, t
     case 'emptyTile':
       if (occupant) return 'Occupied';
       if (isBarrel(state, target)) return 'Blocked by a barrel';
+      if (isStormPylon(state, target)) return 'Blocked by a pylon';
+      if (isBrazier(state, target)) return 'Blocked by a brazier';
       return isPit(state, target) ? 'Over a pit' : null;
   }
 }
@@ -193,19 +207,28 @@ export function validTargets(state: CombatState, caster: Unit, def: AbilityDef):
 function chainHexes(state: CombatState, caster: Unit, target: Hex, jumps: number, jumpRange: number): Hex[] {
   const hit: Unit[] = [];
   const first = unitAt(state, target);
-  if (!first) return [target];
-  hit.push(first);
-  let last = first;
+  const out: Hex[] = [];
+  let lastPos: Hex = target;
+  if (first) {
+    hit.push(first);
+    out.push(first.pos);
+    lastPos = first.pos;
+  } else if (isStormPylon(state, target)) {
+    out.push(target);
+  } else {
+    return [target];
+  }
   for (let i = 0; i < jumps; i++) {
     const candidates = livingUnits(state)
-      .filter((u) => areFoes(caster.team, u.team) && !hit.includes(u) && hexDistance(u.pos, last.pos) <= jumpRange)
-      .sort((a, b) => hexDistance(a.pos, last.pos) - hexDistance(b.pos, last.pos) || a.hp - b.hp || a.id.localeCompare(b.id));
+      .filter((u) => areFoes(caster.team, u.team) && !hit.includes(u) && hexDistance(u.pos, lastPos) <= jumpRange)
+      .sort((a, b) => hexDistance(a.pos, lastPos) - hexDistance(b.pos, lastPos) || a.hp - b.hp || a.id.localeCompare(b.id));
     const next = candidates[0];
     if (!next) break;
     hit.push(next);
-    last = next;
+    out.push(next.pos);
+    lastPos = next.pos;
   }
-  return hit.map((u) => u.pos);
+  return out;
 }
 
 /** Every hex the ability touches when aimed at `target` (in resolution order for chains). */
@@ -229,6 +252,7 @@ export function defaultAffects(effect: Effect): 'enemies' | 'allies' | 'caster' 
     case 'cleanse':
       return 'allies';
     case 'resource':
+    case 'clarity':
       return 'caster';
     case 'status':
       return getStatus(effect.status).harmful ? 'enemies' : 'allies';

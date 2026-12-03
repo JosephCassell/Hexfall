@@ -1,4 +1,7 @@
+import { FINAL_ROOM } from '../engine/data/constants';
+import { getEnemy } from '../engine/data/enemies';
 import { getHeroClass } from '../engine/data/heroes';
+import { BOSSES } from '../engine/data/rooms';
 import { useGame } from '../store/gameStore';
 import { Portrait } from './ui/Portrait';
 
@@ -7,8 +10,10 @@ export function EndScreen({ victory }: { victory: boolean }) {
   const room = useGame((s) => s.room);
   const stats = useGame((s) => s.stats);
   const back = useGame((s) => s.backToMenu);
+  const runBosses = useGame((s) => s.runBosses);
   const canRestart = useGame((s) => !victory && !s.devMode && s.restartsLeft > 0 && !!s.roomStart);
   const restartRoom = useGame((s) => s.restartRoom);
+  const finalBossName = getEnemy(runBosses[FINAL_ROOM] ?? BOSSES[FINAL_ROOM] ?? 'lich').name;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-6 px-6 text-center">
       <div className="anim-fade-up">
@@ -24,7 +29,7 @@ export function EndScreen({ victory }: { victory: boolean }) {
         </h1>
         <p className="mx-auto mt-3 max-w-md text-sm text-slate-400">
           {victory
-            ? 'The Void Lich is destroyed and its legions crumble to dust. Songs will be sung of this party.'
+            ? `The ${finalBossName} is destroyed and the Abyss falls silent. Songs will be sung of this company.`
             : 'The darkness claims another band of heroes. Perhaps a different party — or different choices — will fare better.'}
         </p>
       </div>

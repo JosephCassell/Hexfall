@@ -19,11 +19,14 @@ import {
   type ReachNode,
 } from './hex';
 import { getAbility } from './data/abilities';
+import { pick } from './rng';
 import { getEnemy } from './data/enemies';
-import { BUMP_DAMAGE, LAVA_DAMAGE, MAX_ENEMIES_ON_BOARD, SPIKE_DAMAGE } from './data/constants';
+import { BRAZIER_DAMAGE, bumpDamageForRoom, LAVA_DAMAGE, MAX_ENEMIES_ON_BOARD, SPIKE_DAMAGE, STORM_PYLON_DAMAGE, STORM_PYLON_RADIUS } from './data/constants';
+import { canToppleBrazier, isLightningAbility } from './combos';
 import { getStatus } from './data/statuses';
 import { abilityDamageType, computeDamage, damageBase, hitChance, isAreaAttack, isBackstab, recipients } from './formulas';
 import {
+  brazierSpillHexes,
   canEnterHex,
   canStopAt,
   cloneCombat,
@@ -33,15 +36,19 @@ import {
   isChasmFor,
   isHazard,
   isLava,
+  isLeyConduit,
   isObstacle,
   isPillar,
   isPit,
   isSpikes,
+  isBrazier,
+  isStormPylon,
   livingUnits,
   moveCost,
   statusFlags,
   unitAt,
 } from './state';
+import { hexesInRange } from './hex';
 import { affectedHexes, scaledAmount, validTargets } from './targeting';
 import type { AbilityDef, CombatState, Unit } from './types';
 
@@ -127,10 +134,11 @@ function pushScore(
   if (!stopped && blockedBy) {
     const occupant = unitAt(state, blockedBy);
     if (!(pull && occupant?.id === caster.id)) {
-      hazardValue += BUMP_DAMAGE;
+      const baseBump = bumpDamageForRoom(state.room);
+      hazardValue += baseBump;
       const bleed = u.statuses.find((st) => st.id === 'bleed' && st.potency > 0);
       if (bleed) hazardValue += bleed.potency;
-      if (occupant) hazardValue += occupant.team !== caster.team ? BUMP_DAMAGE : -BUMP_DAMAGE;
+      if (occupant) hazardValue += occupant.team !== caster.team ? baseBump : -baseBump;
     }
   }
 
@@ -209,6 +217,40 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
         break;
     }
   }
+  // Storm Pylon awareness for lightning casters: bonus for shocking heroes near a pylon, penalty for shocking allies.
+  if (isLightningAbility(def)) {
+    for (const h of affected) {
+      if (!isStormPylon(state, h)) continue;
+      for (const n of hexesInRange(h, STORM_PYLON_RADIUS)) {
+        const u = unitAt(state, n);
+        if (!u) continue;
+        if (u.team !== caster.team) {
+          value += Math.min(STORM_PYLON_DAMAGE, u.hp + u.shield);
+          hitsFoe = true;
+        } else {
+          value -= STORM_PYLON_DAMAGE * 1.5;
+        }
+      }
+    }
+  }
+  // Toppleable Brazier awareness: bonus for spilling coals onto foes, penalty for spilling onto allies.
+  if (canToppleBrazier(def)) {
+    for (const h of affected) {
+      if (!isBrazier(state, h)) continue;
+      const origin = def.aoe.kind === 'radius' && !hexEquals(h, target) ? target : caster.pos;
+      if (hexEquals(origin, h)) continue;
+      for (const sHex of brazierSpillHexes(state, h, origin)) {
+        const u = unitAt(state, sHex);
+        if (!u) continue;
+        if (u.team !== caster.team) {
+          value += Math.min(BRAZIER_DAMAGE, u.hp + u.shield) + 3;
+          hitsFoe = true;
+        } else {
+          value -= BRAZIER_DAMAGE * 1.5;
+        }
+      }
+    }
+  }
   // A wind-up can be dodged or interrupted: worth a bit less than a sure hit.
   if (def.telegraph) value *= 0.75;
   return hitsFoe || helps ? value : 0;
@@ -222,6 +264,7 @@ function positionalScore(state: CombatState, caster: Unit, dest: Hex, heroes: Un
 
   // Avoid ending on spikes or beside a pit/chasm edge when a hero is close enough to shove.
   if (isSpikes(state, dest)) score -= 2.5;
+  if (isLeyConduit(state, dest)) score += 1.8;
   if (!caster.stable && nearest <= 3) {
     const nearDrop = hexNeighbors(dest).some((n) => (!inBoard(state, n) && isChasmFor(state, n, caster)) || (isPit(state, n) && !hasAttr(caster, 'big') && !hasAttr(caster, 'flying')));
     if (nearDrop) score -= 1.5;
@@ -334,6 +377,21 @@ export function planTurn(state: CombatState, enemyId: string, opts: { stay?: boo
 
   const constraint = resolveConstraint(s, enemy);
   const heroes = livingUnits(s, 'hero');
+
+  // Loot Carriers never fight: they scurry around randomly to reachable tiles before escaping.
+  if (hasAttr(enemy, 'loot_carrier')) {
+    if (flags.preventsMove || opts.stay) {
+      return emptyPlan(flags.preventsAction ? 'stunned' : 'idle');
+    }
+    const moves = [...dests.entries()].filter(([k]) => k !== originKey);
+    const safeMoves = moves.filter(([, node]) => !isSpikes(s, node.hex));
+    const pool = safeMoves.length > 0 ? safeMoves : moves;
+    if (pool.length === 0) return emptyPlan('idle');
+    const seed = ((s.rng ^ (s.turn * 2654435761) ^ (origin.q * 73856093) ^ (origin.r * 19349663)) >>> 0) || 1;
+    const [chosenKey] = pick({ rng: seed }, pool);
+    return { kind: 'move', path: pathFromReach(reach, chosenKey) };
+  }
+
   let best: Candidate | null = null;
 
   if (!flags.preventsAction) {

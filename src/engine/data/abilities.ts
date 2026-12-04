@@ -4,7 +4,7 @@ import type { AbilityDef, DamageElement, DamageStat, DamageType, HeroClassId, St
 type AbilitySpec = Omit<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'> &
   Partial<Pick<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'>>;
 
-/** Subclass tags used to weight post-fight draft offers (starters, Cleric and neutral mobility stay untagged). */
+/** Subcass tags used to weight post-fight draft offers (starters, Cleric and neutral mobility stay untagged). */
 const ABILITY_SUBCLASSES: Record<string, SubclassId> = {
   // Guardian — Juggernaut (Push/Pull, Collision & Momentum Damage, Vanguard)
   g_charge: 'juggernaut',

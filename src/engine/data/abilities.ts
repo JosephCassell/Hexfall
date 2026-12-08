@@ -2752,7 +2752,7 @@ const CLERIC: AbilityDef[] = [
     aoe: SINGLE,
     damageType: 'both',
     effects: [
-      { type: 'damage', amount: 7, perLevel: 5c, perZealSpent: 2, zealOnHit: { amount: 1 } },
+      { type: 'damage', amount: 7, perLevel: 5, perZealSpent: 2, zealOnHit: { amount: 1 } },
       { type: 'heal', amount: 4, perLevel: 4, affects: 'caster' },
     ],
     vfx: 'holy',

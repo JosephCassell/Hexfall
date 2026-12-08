@@ -26,7 +26,7 @@ const RESOURCE_ROWS: { key: DevResourceKind; label: string; maxKey: 'maxMana' | 
   { key: 'mana', label: 'Mana', maxKey: 'maxMana', color: 'text-sky-300' },
   { key: 'malice', label: 'Malice', maxKey: 'maxMalice', color: 'text-rose-300' },
   { key: 'prep', label: 'Prep', maxKey: 'maxPrep', color: 'text-emerald-300' },
-  { key: 'zeal', label: 'Zeal', maxKey: 'maxZeal', color: 'text-amber-300' },
+  { key: 'zeal', label: 'Zeal', maxKey: 'maxZeal', color: 'text-purple-300' },
 ];
 
 const STANCES: { id: StanceId; label: string }[] = [

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   endHeroTurn,
   moveUnit,
+  nextHoverPath,
   previewAbility,
   startBattle,
   switchHero,
@@ -9,8 +10,9 @@ import {
   useAbility,
 } from '../src/engine/combat';
 import { BUMP_DAMAGE, LAVA_DAMAGE } from '../src/engine/data/constants';
+import { describeAbilityCard } from '../src/engine/describe';
 import { hexEquals, type Hex } from '../src/engine/hex';
-import { activeUnit, getUnit } from '../src/engine/state';
+import { activeUnit, getUnit, hasStatus } from '../src/engine/state';
 import type { CombatEvent, CombatState, Terrain, Unit } from '../src/engine/types';
 import { combatState, deployState, hex, makeUnit, withAbilities } from './helpers';
 
@@ -288,5 +290,88 @@ describe('undoing missed attacks', () => {
     const undoMoveToo = undoMove(undoMiss.state);
     expect(unit(undoMoveToo.state, 'a').pos).toEqual(hex(0, 3));
     expect(unit(undoMoveToo.state, 'a').ap).toBe(archer.ap);
+  });
+});
+
+describe('hover pathing', () => {
+  const far = () => makeUnit('x', 'thrall', hex(0, -4));
+  it('extends path across adjacent hexes, backtracks, and falls back when jumping', () => {
+    const hero = makeUnit('a', 'archer', hex(0, 0), { mp: 3, maxMp: 3 });
+    const s = combatState([hero, far()]);
+
+    // Hover adjacent (1,0) then adjacent (1,-1) — chooses 2-step route even though (1,-1) is adjacent to origin.
+    let path = nextHoverPath(s, 'a', [], hex(1, 0));
+    expect(path).toEqual([hex(1, 0)]);
+    path = nextHoverPath(s, 'a', path, hex(1, -1));
+    expect(path).toEqual([hex(1, 0), hex(1, -1)]);
+
+    // Extend to (0,-1) (3 steps).
+    path = nextHoverPath(s, 'a', path, hex(0, -1));
+    expect(path).toEqual([hex(1, 0), hex(1, -1), hex(0, -1)]);
+
+    // Backtrack onto (1,-1).
+    path = nextHoverPath(s, 'a', path, hex(1, -1));
+    expect(path).toEqual([hex(1, 0), hex(1, -1)]);
+
+    // Quickly jump directly to a non-adjacent reachable hex (-2, 1) -> system shortest path (length 2).
+    path = nextHoverPath(s, 'a', path, hex(-2, 1));
+    expect(path).toHaveLength(2);
+    expect(path[path.length - 1]).toEqual(hex(-2, 1));
+
+    // Hovering origin clears path.
+    expect(nextHoverPath(s, 'a', path, hex(0, 0))).toEqual([]);
+  });
+
+  it('executes custom hover path in moveUnit and falls back if invalid', () => {
+    const hero = makeUnit('a', 'archer', hex(0, 0), { mp: 3, maxMp: 3 });
+    const s = combatState([hero, far()]);
+    const custom = [hex(1, 0), hex(1, -1)];
+    const moved = moveUnit(s, 'a', hex(1, -1), custom);
+    expect(moved.ok).toBe(true);
+    const steps = moved.events.filter((e) => e.type === 'MOVE_STEP').map((e) => e.to);
+    expect(steps).toEqual(custom);
+
+    // Invalid custom path (exceeds MP) falls back to shortest path.
+    const invalid = [hex(1, 0), hex(1, -1), hex(0, -1), hex(-1, 0)];
+    const fallback = moveUnit(s, 'a', hex(-1, 0), invalid);
+    expect(fallback.ok).toBe(true);
+    const fallbackSteps = fallback.events.filter((e) => e.type === 'MOVE_STEP').map((e) => e.to);
+    expect(fallbackSteps).toEqual([hex(-1, 0)]);
+  });
+});
+
+describe('AoE friendly fire', () => {
+  it('Fireball and other offensive AoEs hurt and debuff allies in the blast, while Holy Nova spares them', () => {
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3), { mana: 4 }), 'm_fireball');
+    const ally = makeUnit('a', 'guardian', hex(1, 0), { hp: 40, maxHp: 40 });
+    const foe = makeUnit('e', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
+
+    const fb = useAbility(combatState([mage, ally, foe]), 'm', 0, hex(0, 0));
+    expect(fb.ok).toBe(true);
+    expect(unit(fb.state, 'e').hp).toBe(32);
+    // Fireball deals 8 damage (40 -> 32) and applies Burn (2), which ticks when ally's turn starts (32 -> 30).
+    expect(fb.events.find((ev) => ev.type === 'DAMAGE' && ev.unitId === 'a' && ev.source === 'attack')?.type === 'DAMAGE').toBe(true);
+    expect(unit(fb.state, 'a').hp).toBe(30);
+    expect(hasStatus(unit(fb.state, 'a'), 'burn')).toBe(true);
+    expect(describeAbilityCard('m_fireball').effects.every((e) => e.includes('to all units in the area'))).toBe(true);
+
+    // Caster-excluded AoE (Ground Slam) hits adjacent allies too, but never the caster.
+    const guard = withAbilities(makeUnit('g', 'guardian', hex(0, 1), { hp: 40, maxHp: 40 }), 'g_ground_slam');
+    const ally2 = makeUnit('a2', 'archer', hex(1, 1), { hp: 28, maxHp: 28 });
+    const foe2 = makeUnit('e2', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
+    const slam = useAbility(combatState([guard, ally2, foe2]), 'g', 0, hex(0, 1));
+    expect(slam.ok).toBe(true);
+    expect(unit(slam.state, 'g').hp).toBe(40);
+    expect(unit(slam.state, 'e2').hp).toBeLessThan(40);
+    expect(unit(slam.state, 'a2').hp).toBeLessThan(28);
+
+    // Holy Nova explicitly spares and heals allies.
+    const cleric = withAbilities(makeUnit('c', 'cleric', hex(0, 1), { zeal: 2 }), 'c_holy_nova');
+    const hurtAlly = makeUnit('ha', 'guardian', hex(1, 1), { hp: 20, maxHp: 42 });
+    const foe3 = makeUnit('e3', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
+    const nova = useAbility(combatState([cleric, hurtAlly, foe3]), 'c', 0, hex(0, 1));
+    expect(nova.ok).toBe(true);
+    expect(unit(nova.state, 'e3').hp).toBeLessThan(40);
+    expect(unit(nova.state, 'ha').hp).toBe(25);
   });
 });

@@ -12,7 +12,9 @@ import {
   manaSurgeHero,
   meditateHero,
   moveUnit,
+  nextHoverPath,
   setFacing,
+  shiftStanceHero,
   slipAwayHero,
   startBattle,
   switchHero,
@@ -229,6 +231,10 @@ export interface GameState {
   fx: Fx[];
   /** Barrels already gone in `combat` that the board keeps drawing until their explosion plays (hex keys). */
   ghostBarrels: string[];
+  /** Barrels already at a new hex in `combat` that are still sliding there during playback (hex keys). */
+  hiddenBarrels: string[];
+  /** Barrels currently sliding across hexes during playback. */
+  movingBarrels: { id: string; from: Hex; pos: Hex; rotY: number; tick: number }[];
   /** Vault features resolved in `combat` that the board keeps drawing until their event plays. */
   ghostFeatures: VaultFeature[];
   /** Vault chests/gold already picked up (or lost) in `combat`, still drawn until their event plays. */
@@ -248,7 +254,10 @@ export interface GameState {
   selectedConsumable: string | null;
   /** Extra Zeal chosen for a `variableZeal` ability (e.g. Smite). */
   selectedZeal: number;
+  /** Target stance chosen for a `variableStance` ability (e.g. Stalwart Strike). */
+  selectedStance: StanceId | null;
   hoverHex: Hex | null;
+  hoverPath: Hex[];
   inspectUnitId: string | null;
   draftOffers: DraftOffer[];
   draftChoices: Record<string, DraftChoice>;
@@ -314,6 +323,7 @@ export interface GameState {
   selectAbility: (index: number | null) => void;
   selectConsumable: (uid: string | null) => void;
   setSelectedZeal: (zeal: number) => void;
+  setSelectedStance: (stance: StanceId | null) => void;
   setHover: (h: Hex | null) => void;
   clickHex: (h: Hex) => void;
   /** Ends the active hero's turn, or starts the battle during deployment. */
@@ -326,6 +336,8 @@ export interface GameState {
   manaSurge: () => void;
   /** Rogue innate: spend 2 Malice (0 AP, once per turn) to reset Shadowstep's cooldown. */
   slipAway: () => void;
+  /** Guardian innate: spend 1 AP (once per turn) to shift into another stance. */
+  shiftStance: (stance: StanceId) => void;
   /** Revert the controlled hero's last move or missed attack (until an ability hits something). */
   undoMove: () => void;
   /** Turn the controlled hero to face a direction (0–5), when allowed. */
@@ -604,7 +616,7 @@ export const useGame = create<GameState>((set, get) => {
       combat,
       view: viewFromCombat(combat),
       fx: [],
-      ghostBarrels: [],
+      ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
       ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
       telegraphs: [],
       log: [{ id: nextLogId(), text: ambush ? `— Room ${room}: Ambush! —` : `— Room ${room} —`, tone: 'header' }],
@@ -614,7 +626,9 @@ export const useGame = create<GameState>((set, get) => {
       selectedAbility: null,
       selectedConsumable: null,
       selectedZeal: 0,
+    selectedStance: null,
       hoverHex: null,
+      hoverPath: [],
       inspectUnitId: null,
       banner: {
         text: ambush ? 'Ambush!' : combat.units.some((u) => u.boss) ? 'Boss Chamber' : `Room ${room}`,
@@ -641,7 +655,7 @@ export const useGame = create<GameState>((set, get) => {
       combat,
       view: viewFromCombat(combat),
       fx: [],
-      ghostBarrels: [],
+      ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
       ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
       telegraphs: [],
       log: [
@@ -654,7 +668,9 @@ export const useGame = create<GameState>((set, get) => {
       selectedAbility: null,
       selectedConsumable: null,
       selectedZeal: 0,
+    selectedStance: null,
       hoverHex: null,
+      hoverPath: [],
       inspectUnitId: null,
       banner: {
         text: 'Collapsing Vault',
@@ -724,7 +740,7 @@ export const useGame = create<GameState>((set, get) => {
         combat: null,
         view: {},
         fx: [],
-        ghostBarrels: [],
+        ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
         ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
       });
       return;
@@ -797,9 +813,23 @@ export const useGame = create<GameState>((set, get) => {
       if (fell) tutorialEvent('pitKill');
     }
     const before = get().combat;
+    const barrelPushHexes = new Set(
+      result.events
+        .filter((e): e is Extract<typeof e, { type: 'BARREL_PUSH' }> => e.type === 'BARREL_PUSH')
+        .flatMap((e) => [hexKey(e.from), hexKey(e.to)]),
+    );
     const ghostBarrels = before
       ? Object.values(before.tiles)
           .filter((t) => t.terrain === 'barrel' && result.state.tiles[hexKey(t.hex)]?.terrain !== 'barrel')
+          .map((t) => hexKey(t.hex))
+      : [];
+    const hiddenBarrels = before
+      ? Object.values(result.state.tiles)
+          .filter(
+            (t) =>
+              t.terrain === 'barrel' &&
+              (before.tiles[hexKey(t.hex)]?.terrain !== 'barrel' || barrelPushHexes.has(hexKey(t.hex))),
+          )
           .map((t) => hexKey(t.hex))
       : [];
     const ghostFeatures = before?.vault
@@ -812,7 +842,7 @@ export const useGame = create<GameState>((set, get) => {
     const lootAfter = lootOf(result.state);
     const ghostLoot = lootBefore.filter((l) => !lootAfter.some((a) => a.id === l.id));
     const hiddenLoot = lootAfter.filter((l) => !lootBefore.some((b) => b.id === l.id)).map((l) => l.id);
-    set({ combat: result.state, isAnimating: true, ghostBarrels, ghostFeatures, ghostLoot, hiddenLoot });
+    set({ combat: result.state, isAnimating: true, hoverPath: [], ghostBarrels, hiddenBarrels, movingBarrels: [], ghostFeatures, ghostLoot, hiddenLoot });
     const kills = result.events.filter((e) => e.type === 'DEATH' && getUnit(result.state, e.unitId)?.team === 'enemy').length;
     const dealt = result.events.reduce(
       (sum, e) => (e.type === 'DAMAGE' && getUnit(result.state, e.unitId)?.team === 'enemy' ? sum + e.amount + e.absorbed : sum),
@@ -831,7 +861,7 @@ export const useGame = create<GameState>((set, get) => {
         view: viewFromCombat(combat, get().view),
         isAnimating: false,
         activeUnitId: activeUnit(combat)?.id ?? null,
-        ghostBarrels: [],
+        ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
         ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
         telegraphs: combat.telegraphs ?? [],
       });
@@ -865,6 +895,8 @@ export const useGame = create<GameState>((set, get) => {
     view: {},
     fx: [],
     ghostBarrels: [],
+    hiddenBarrels: [],
+    movingBarrels: [],
     ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
     telegraphs: [],
     log: [],
@@ -876,7 +908,9 @@ export const useGame = create<GameState>((set, get) => {
     selectedAbility: null,
     selectedConsumable: null,
     selectedZeal: 0,
+    selectedStance: null,
     hoverHex: null,
+    hoverPath: [],
     inspectUnitId: null,
     draftOffers: [],
     draftChoices: {},
@@ -1067,7 +1101,7 @@ export const useGame = create<GameState>((set, get) => {
         encounterResult: run.encounterResult,
         view: combat ? viewFromCombat(combat) : {},
         fx: [],
-        ghostBarrels: [],
+        ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
         ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
         telegraphs: combat?.telegraphs ?? [],
         isAnimating: false,
@@ -1076,7 +1110,9 @@ export const useGame = create<GameState>((set, get) => {
         selectedAbility: null,
         selectedConsumable: null,
         selectedZeal: 0,
+    selectedStance: null,
         hoverHex: null,
+        hoverPath: [],
         inspectUnitId: null,
         banner: run.screen === 'combat' ? { text: `Room ${run.room}`, sub: 'Run resumed', tone: 'room', tick: Date.now() } : null,
       });
@@ -1126,13 +1162,13 @@ export const useGame = create<GameState>((set, get) => {
     backToMenu: () => {
       cancelPlayback();
       setMusicMood('menu');
-      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
+      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], hiddenBarrels: [], movingBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     openDev: () => {
       cancelPlayback();
       setMusicMood('calm');
-      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
+      set({ screen: 'dev', combat: null, view: {}, fx: [], isAnimating: false, ghostBarrels: [], hiddenBarrels: [], movingBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     setDevConfig: (config) => {
@@ -1158,7 +1194,7 @@ export const useGame = create<GameState>((set, get) => {
         combat,
         view: viewFromCombat(combat),
         fx: [],
-        ghostBarrels: [],
+        ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
         ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
         telegraphs: [],
         log: [{ id: nextLogId(), text: '— Dev Room —', tone: 'header' }],
@@ -1167,7 +1203,9 @@ export const useGame = create<GameState>((set, get) => {
         selectedUnitId: controlledHero(combat),
         selectedAbility: null,
         selectedZeal: 0,
+    selectedStance: null,
         hoverHex: null,
+        hoverPath: [],
         inspectUnitId: null,
         banner: { text: 'Dev Room', sub: 'Sandbox: nothing here is saved', tone: 'room', tick: Date.now() },
       });
@@ -1284,7 +1322,7 @@ export const useGame = create<GameState>((set, get) => {
         combat,
         view: viewFromCombat(combat),
         fx: [],
-        ghostBarrels: [],
+        ghostBarrels: [], hiddenBarrels: [], movingBarrels: [],
         ghostFeatures: [], ghostLoot: [], hiddenLoot: [],
         telegraphs: [],
         log: [{ id: nextLogId(), text: '— Tutorial —', tone: 'header' }],
@@ -1293,7 +1331,9 @@ export const useGame = create<GameState>((set, get) => {
         selectedUnitId: controlledHero(combat),
         selectedAbility: null,
         selectedZeal: 0,
+    selectedStance: null,
         hoverHex: null,
+        hoverPath: [],
         inspectUnitId: null,
         banner: { text: 'Tutorial', sub: 'Deploy your party in the bottom two rows', tone: 'room', tick: Date.now() },
       });
@@ -1315,23 +1355,23 @@ export const useGame = create<GameState>((set, get) => {
     selectUnit: (id) => {
       const combat = get().combat;
       if (deploying()) {
-        if (id) set({ selectedUnitId: id });
+        if (id) set({ selectedUnitId: id, inspectUnitId: id, hoverPath: [] });
         return;
       }
       if (!combat || id === null) {
-        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: null, hoverPath: [] });
         return;
       }
       // Heroes sharing the current initiative slot can be swapped between; anyone else is just inspected.
       if (id === controlledHero(combat)) {
-        set({ selectedUnitId: id, inspectUnitId: null });
+        set({ selectedUnitId: id, inspectUnitId: id, hoverPath: [] });
         return;
       }
       if (!locked() && combat.group.includes(id)) {
         const result = switchHero(combat, id);
         if (result.ok) {
           playSfx('select');
-          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: null, activeUnitId: id });
+          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: id, activeUnitId: id, hoverPath: [] });
           return;
         }
       }
@@ -1364,7 +1404,7 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       playSfx('select');
-      set({ selectedAbility: index, selectedConsumable: null, selectedZeal: 0 });
+      set({ selectedAbility: index, selectedConsumable: null, selectedZeal: 0, selectedStance: null, hoverPath: [] });
     },
 
     selectConsumable: (uid) => {
@@ -1390,7 +1430,7 @@ export const useGame = create<GameState>((set, get) => {
         return;
       }
       playSfx('select');
-      set({ selectedConsumable: uid, selectedAbility: null, selectedZeal: 0 });
+      set({ selectedConsumable: uid, selectedAbility: null, selectedZeal: 0, hoverPath: [] });
     },
 
     setSelectedZeal: (zeal) => {
@@ -1401,10 +1441,22 @@ export const useGame = create<GameState>((set, get) => {
       set({ selectedZeal: clamped });
     },
 
+    setSelectedStance: (stance) => set({ selectedStance: stance }),
+
     setHover: (h) => {
       const prev = get().hoverHex;
       if ((h === null && prev === null) || (h && prev && hexEquals(h, prev))) return;
-      set({ hoverHex: h });
+      const { combat, selectedUnitId, selectedAbility, selectedConsumable, hoverPath } = get();
+      const canWalkPreview =
+        h !== null &&
+        !locked() &&
+        !deploying() &&
+        !!combat &&
+        !!selectedUnitId &&
+        selectedAbility === null &&
+        selectedConsumable === null;
+      const nextPath = canWalkPreview ? nextHoverPath(combat, selectedUnitId, hoverPath, h) : [];
+      set({ hoverHex: h, hoverPath: nextPath });
     },
 
     clickHex: (h) => {
@@ -1412,8 +1464,8 @@ export const useGame = create<GameState>((set, get) => {
         const { combat, selectedUnitId, view } = get();
         if (!combat) return;
         const clicked = unitAt(combat, h);
-        if (clicked && clicked.team === 'hero' && clicked.id !== selectedUnitId) {
-          set({ selectedUnitId: clicked.id });
+        if (clicked && clicked.team === 'hero') {
+          set({ selectedUnitId: clicked.id, inspectUnitId: clicked.id });
           return;
         }
         if (selectedUnitId && isDeployHex(combat, h)) {
@@ -1469,11 +1521,14 @@ export const useGame = create<GameState>((set, get) => {
           return;
         }
         if (entry && isValidTarget(combat, selected, entry.def, h)) {
-          const zealBoost = entry.def.variableZeal ? Math.max(0, Math.min(selected.zeal ?? 0, get().selectedZeal)) : 0;
-          const result = useAbility(combat, selected.id, selectedAbility, h, zealBoost);
+          const zealBoost = entry.def.variableZeal
+            ? Math.max(0, Math.min(Math.max(0, (selected.zeal ?? 0) - (entry.def.zealCost ?? 0)), get().selectedZeal))
+            : 0;
+          const stanceChoice = entry.def.variableStance ? (get().selectedStance ?? undefined) : undefined;
+          const result = useAbility(combat, selected.id, selectedAbility, h, zealBoost, stanceChoice);
           tutorialSlayerHit(selected, h, result);
           applyResult(result);
-          set({ selectedAbility: null, selectedZeal: 0 });
+          set({ selectedAbility: null, selectedZeal: 0, selectedStance: null });
           if (result.ok) tutorialEvent('ability');
           return;
         }
@@ -1484,19 +1539,19 @@ export const useGame = create<GameState>((set, get) => {
           playSfx('error');
           return;
         }
-        set({ selectedAbility: null, selectedZeal: 0 });
+        set({ selectedAbility: null, selectedZeal: 0, selectedStance: null });
         return;
       }
 
       if (clicked) {
-        if (clicked.id !== selectedUnitId) get().selectUnit(clicked.id);
+        get().selectUnit(clicked.id);
         return;
       }
 
       if (selected && selected.alive) {
         const { destinations } = heroMoveOptions(combat, selected.id);
         if (destinations.has(hexKey(h))) {
-          const result = moveUnit(combat, selected.id, h);
+          const result = moveUnit(combat, selected.id, h, get().hoverPath);
           applyResult(result);
           if (result.ok) tutorialEvent('move');
           return;
@@ -1567,6 +1622,18 @@ export const useGame = create<GameState>((set, get) => {
       applyResult(result);
     },
 
+    shiftStance: (stance) => {
+      const combat = get().combat;
+      if (!combat || locked() || get().tutorial) return;
+      const result = shiftStanceHero(combat, stance);
+      if (!result.ok) {
+        playSfx('error');
+        return;
+      }
+      set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0 });
+      applyResult(result);
+    },
+
     undoMove: () => {
       const combat = get().combat;
       if (locked() || !combat || combat.undo.length === 0) return;
@@ -1578,6 +1645,7 @@ export const useGame = create<GameState>((set, get) => {
         view: viewFromCombat(result.state, get().view),
         selectedAbility: null,
         selectedZeal: 0,
+    selectedStance: null,
         log: [...get().log, { id: nextLogId(), text: 'Undone.', tone: 'info' as const }].slice(-150),
       });
     },

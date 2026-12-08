@@ -1,7 +1,7 @@
 /** Shared visual constants and the single hex → 3D-world mapping used by the board. */
 
 import { axialToPixel, HEX_DIRECTIONS, type Hex } from '../engine/hex';
-import type { ProjectileKind, Terrain, VfxKind } from '../engine/types';
+import type { EdgeKind, ProjectileKind, Terrain, VfxKind } from '../engine/types';
 
 export const VFX_COLORS: Record<VfxKind, string> = {
   slash: '#f8fafc',
@@ -72,4 +72,16 @@ export function tileTopY(terrain: Terrain, h: Hex): number {
   if (terrain === 'lava') return LAVA_Y;
   if (terrain === 'pit') return FLOOR_Y;
   return FLOOR_Y + hexNoise(h) * 0.07;
+}
+
+export const EDGE_WALL_HEIGHT = 0.75;
+
+/** Base y of a masonry edge wall block (slightly varied per hex). */
+export function edgeWallBaseY(h: Hex): number {
+  return -0.05 - hexNoise(h) * 0.12;
+}
+
+/** World y of an edge hex's top surface (top of wall block, or rim of chasm). */
+export function edgeTopY(kind: EdgeKind, h: Hex): number {
+  return kind === 'wall' ? edgeWallBaseY(h) + EDGE_WALL_HEIGHT : FLOOR_Y;
 }

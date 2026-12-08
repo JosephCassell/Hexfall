@@ -1,11 +1,19 @@
 import { abilityForClass, getAbility } from '../../engine/data/abilities';
-import { MAGE_MANA_TO_AP_COST, MAX_ABILITIES, MAX_PASSIVES, MEDITATE_AP_COST, MEDITATE_MANA_GAIN, ROGUE_SLIP_AWAY_COST } from '../../engine/data/constants';
+import {
+  GUARDIAN_STANCE_SHIFT_AP,
+  MAGE_MANA_TO_AP_COST,
+  MAX_ABILITIES,
+  MAX_PASSIVES,
+  MEDITATE_AP_COST,
+  MEDITATE_MANA_GAIN,
+  ROGUE_SLIP_AWAY_COST,
+} from '../../engine/data/constants';
 import { activeIndices, isPassiveAbility } from '../../engine/kit';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { getStance, STANCE_ORDER } from '../../engine/data/stances';
 import type { StanceId } from '../../engine/types';
 import { activeUnit, getUnit, statusFlags } from '../../engine/state';
-import { canUseConsumable, consumableAbilityFor, guardIssue, manaSurgeIssue, meditateIssue, slipAwayIssue } from '../../engine/combat';
+import { canUseConsumable, consumableAbilityFor, guardIssue, manaSurgeIssue, meditateIssue, shiftStanceIssue, slipAwayIssue } from '../../engine/combat';
 import { getItem } from '../../engine/data/items';
 import { reactionAbilityIndex } from '../../engine/formulas';
 import { passiveTotal } from '../../engine/stats';
@@ -13,6 +21,7 @@ import { canCast } from '../../engine/targeting';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { AbilityTooltipContent, ApPips, LevelStars, MalicePips, ManaPips, PrepBadge, StanceBadge, ZealPips } from '../ui/AbilityTooltip';
+import { InnateBadge } from '../ui/InnateBadge';
 import { Portrait } from '../ui/Portrait';
 import { Tooltip } from '../ui/Tooltip';
 import { tutorialCastIssue } from '../../tutorial/script';
@@ -23,15 +32,18 @@ export function ActionBar() {
   const selectedAbility = useGame((s) => s.selectedAbility);
   const selectedConsumable = useGame((s) => s.selectedConsumable);
   const selectedZeal = useGame((s) => s.selectedZeal);
+  const selectedStance = useGame((s) => s.selectedStance);
   const isAnimating = useGame((s) => s.isAnimating);
   const selectAbility = useGame((s) => s.selectAbility);
   const selectConsumable = useGame((s) => s.selectConsumable);
   const setSelectedZeal = useGame((s) => s.setSelectedZeal);
+  const setSelectedStance = useGame((s) => s.setSelectedStance);
   const undoMove = useGame((s) => s.undoMove);
   const guard = useGame((s) => s.guard);
   const meditate = useGame((s) => s.meditate);
   const manaSurge = useGame((s) => s.manaSurge);
   const slipAway = useGame((s) => s.slipAway);
+  const shiftStance = useGame((s) => s.shiftStance);
   const tutorial = useGame((s) => s.tutorial);
   const maxAbilities = useGame((s) => (s.devMode ? MAX_ABILITIES : (s.runModifiers.maxAbilities ?? MAX_ABILITIES)));
   if (!combat) return null;
@@ -58,7 +70,7 @@ export function ActionBar() {
     const check = canCast(unit, i);
     const active = selectedAbility === i;
     const passive = !!def.passive;
-    const variableZealReady = !!def.variableZeal && (unit.zeal ?? 0) > 0 && check.ok;
+    const variableZealReady = !!def.variableZeal && (unit.zeal ?? 0) > (def.zealCost ?? 0) && check.ok;
     const stanceEffect = def.effects.find((e): e is { type: 'stance'; stance: StanceId } => e.type === 'stance');
     const tutorialIssue = passive ? null : tutorialCastIssue(tutorial, combat, unit, i);
     const disabled = locked || !check.ok || !!tutorialIssue;
@@ -72,7 +84,7 @@ export function ActionBar() {
             active
               ? 'border-amber-300 bg-amber-400/15 shadow-[0_0_20px_-4px_rgba(251,191,36,0.8)]'
               : variableZealReady
-                ? 'border-yellow-300/70 bg-yellow-400/10 shadow-[0_0_16px_-4px_rgba(250,204,21,0.55)] hover:-translate-y-0.5 hover:border-yellow-200'
+                ? 'border-purple-400/70 bg-purple-500/15 shadow-[0_0_16px_-4px_rgba(192,132,252,0.6)] hover:-translate-y-0.5 hover:border-purple-300'
                 : 'border-white/10 bg-gradient-to-b from-white/[0.06] to-white/[0.01] hover:-translate-y-0.5 hover:border-violet-400/60'
           } ${passive ? 'cursor-default border-amber-300/40 bg-amber-300/[0.04]' : disabled ? 'opacity-45 grayscale' : ''}`}
         >
@@ -98,9 +110,9 @@ export function ActionBar() {
               {check.reason.replace('Needs ', 'Need ').replace(' stance', '')}
             </span>
           )}
-          {!passive && stanceEffect && (
+          {!passive && (stanceEffect || def.variableStance) && (
             <span className="pointer-events-none absolute bottom-1 right-1 z-10 flex">
-              <StanceBadge stance={stanceEffect.stance} compact />
+              <StanceBadge stance={def.variableStance ? undefined : stanceEffect?.stance} variable={def.variableStance} compact />
             </span>
           )}
           {!check.ok && check.reason === 'Not enough mana' && !locked && (
@@ -114,7 +126,7 @@ export function ActionBar() {
             </span>
           )}
           {!check.ok && check.reason === 'Not enough zeal' && !locked && (
-            <span className="pointer-events-none absolute left-7 top-1 text-[7px] font-bold uppercase leading-none text-yellow-300">
+            <span className="pointer-events-none absolute left-7 top-1 text-[7px] font-bold uppercase leading-none text-purple-300">
               Need zeal
             </span>
           )}
@@ -129,7 +141,7 @@ export function ActionBar() {
             </span>
           )}
           {variableZealReady && (
-            <span className="pointer-events-none absolute left-5 top-1 text-[7px] font-bold uppercase leading-none text-yellow-300">
+            <span className="pointer-events-none absolute left-5 top-1 text-[7px] font-bold uppercase leading-none text-purple-300">
               Infuse
             </span>
           )}
@@ -151,21 +163,69 @@ export function ActionBar() {
   };
 
   const activeDef = selectedAbility !== null && unit.abilities[selectedAbility] ? getAbility(unit.abilities[selectedAbility].id) : null;
-  const maxZeal = unit.zeal ?? 0;
+  const baseZealCost = activeDef?.zealCost ?? 0;
+  const maxExtraZeal = Math.max(0, (unit.zeal ?? 0) - baseZealCost);
   const smiteBonus = activeDef?.id === 'c_smite' || activeDef?.id === 'c_zealous_strike' ? passiveTotal(unit.passives, 'smiteZealBonus') : 0;
   const perZealDmg = (activeDef?.effects.reduce((sum, e) => (e.type === 'damage' ? sum + (e.perZealSpent ?? 0) : sum), 0) ?? 0) + smiteBonus;
-  const clampedZeal = Math.max(0, Math.min(maxZeal, selectedZeal));
+  const perZealHeal = activeDef?.effects.reduce((sum, e) => (e.type === 'heal' ? sum + (e.perZealSpent ?? 0) : sum), 0) ?? 0;
+  const clampedZeal = Math.max(0, Math.min(maxExtraZeal, selectedZeal));
+  const currentStance = unit.stance ?? 'sentinel';
+  const stanceChoices = STANCE_ORDER.filter((id) => id !== currentStance);
+  const activeStanceChoice = selectedStance && selectedStance !== currentStance ? selectedStance : stanceChoices[0];
 
   return (
     <div className="relative">
-      {!locked && activeDef?.variableZeal && maxZeal > 0 && (
-        <div className="panel absolute bottom-full left-1/2 z-20 mb-2 flex -translate-x-1/2 items-center gap-2 border-yellow-400/40 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-yellow-200">
+      {!locked && activeDef?.variableStance && (
+        <div className="panel absolute bottom-full left-1/2 z-20 mb-2 flex -translate-x-1/2 items-center gap-2 border-sky-400/40 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-200">Shift Stance</span>
+          <div className="flex items-center gap-1.5">
+            {stanceChoices.map((id) => {
+              const st = getStance(id);
+              const picked = activeStanceChoice === id;
+              return (
+                <Tooltip
+                  key={id}
+                  content={
+                    <div className="space-y-1 text-[11px] text-slate-300">
+                      <div className="font-display text-sm" style={{ color: st.color }}>
+                        {st.name}
+                      </div>
+                      <p>{st.description}</p>
+                    </div>
+                  }
+                  width="w-60"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStance(id)}
+                    style={
+                      picked
+                        ? { borderColor: st.color, backgroundColor: `${st.color}30`, color: st.color, boxShadow: `0 0 10px ${st.color}66` }
+                        : { borderColor: 'rgba(255,255,255,0.12)', color: st.color }
+                    }
+                    className={`inline-flex items-center gap-1 rounded border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                      picked ? '' : 'bg-white/[0.04] opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <AbilityIcon icon={st.icon} size={12} />
+                    {st.name}
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {!locked && activeDef?.variableZeal && maxExtraZeal > 0 && (
+        <div className="panel absolute bottom-full left-1/2 z-20 mb-2 flex -translate-x-1/2 items-center gap-2 border-purple-400/40 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-purple-200">
             Infuse Zeal <span className="text-slate-400">({unit.zeal ?? 0} avail)</span>
           </span>
           <div className="flex items-center gap-1">
-            {Array.from({ length: maxZeal + 1 }, (_, z) => {
+            {Array.from({ length: maxExtraZeal + 1 }, (_, z) => {
               const picked = clampedZeal === z;
+              const totalZeal = baseZealCost + z;
+              const bonusLabel = z > 0 && perZealDmg > 0 ? ` (+${z * perZealDmg})` : z > 0 && perZealHeal > 0 ? ` (+${z * perZealHeal} HP)` : '';
               return (
                 <button
                   key={z}
@@ -173,11 +233,11 @@ export function ActionBar() {
                   onClick={() => setSelectedZeal(z)}
                   className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
                     picked
-                      ? 'border-yellow-300 bg-yellow-400/25 text-yellow-100 shadow-[0_0_10px_rgba(253,224,71,0.45)]'
-                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-yellow-300/50 hover:text-yellow-200'
+                      ? 'border-purple-300 bg-purple-500/30 text-purple-100 shadow-[0_0_10px_rgba(192,132,252,0.5)]'
+                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-purple-300/50 hover:text-purple-200'
                   }`}
                 >
-                  {z}✦{z > 0 && perZealDmg > 0 ? ` (+${z * perZealDmg})` : ''}
+                  {totalZeal}✦{bonusLabel}
                 </button>
               );
             })}
@@ -190,19 +250,7 @@ export function ActionBar() {
         <div className="leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-base text-slate-100">{unit.name}</span>
-            <Tooltip
-              content={
-                <div className="space-y-1 text-[11px] text-slate-300">
-                  <div className="font-display text-sm text-amber-200">{cls.innate.name}</div>
-                  <p>{cls.innate.description}</p>
-                </div>
-              }
-              width="w-60"
-            >
-              <span className="cursor-help rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-200">
-                {cls.innate.name}
-              </span>
-            </Tooltip>
+            <InnateBadge classDef={cls} currentStance={unit.stance} />
           </div>
           <div className="text-[10px] uppercase tracking-wider" style={{ color: cls.color }}>
             {cls.name} · {cls.role}
@@ -229,7 +277,7 @@ export function ActionBar() {
                 Malice <b>{unit.malice ?? 0}</b>/{unit.maxMalice}
               </span>
             ) : (unit.maxZeal ?? 0) > 0 ? (
-              <span className="text-yellow-300" title="Zeal: persists between turns. Gain +1 per ally helped by non-Zeal abilities. Spent on sacred arts or infused into Smite.">
+              <span className="text-purple-300" title="Zeal: persists between turns. Gain +1 by hitting enemies with Smite (0 Zeal infused) and Templar attacks. Spent on Mend and sacred arts, or infused into Smite and Mend.">
                 Zeal <b>{unit.zeal ?? 0}</b>/{unit.maxZeal}
               </span>
             ) : (unit.maxPrep ?? 0) > 0 ? (
@@ -279,7 +327,7 @@ export function ActionBar() {
                       width="w-72"
                     >
                       <span
-                        className="inline-flex cursor-help items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
+                        className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
                         style={{ borderColor: `${st.color}66`, backgroundColor: `${st.color}18`, color: st.color }}
                       >
                         <AbilityIcon icon={st.icon} size={11} />
@@ -397,6 +445,54 @@ export function ActionBar() {
           <span className="text-[8px] font-normal text-cyan-300/70">Z</span>
         </button>
       )}
+
+      {!deploying && unit.defId === 'guardian' && (() => {
+        const currentId = unit.stance ?? 'sentinel';
+        const currentStance = getStance(currentId);
+        const options = STANCE_ORDER.filter((id) => id !== currentId);
+        return (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {options.map((targetId) => {
+              const st = getStance(targetId);
+              const issue = locked
+                ? 'Not your turn'
+                : tutorial
+                  ? 'Locked during tutorial'
+                  : shiftStanceIssue(combat, unit.id, targetId);
+              return (
+                <Tooltip
+                  key={targetId}
+                  content={
+                    <div className="space-y-1 text-[11px] text-slate-300">
+                      <div className="font-display text-sm" style={{ color: st.color }}>
+                        Shift: {st.name}
+                      </div>
+                      <p>{st.description}</p>
+                      <p className="border-t border-white/10 pt-1 text-[10px] text-slate-400">
+                        From <span style={{ color: currentStance.color }}>{currentStance.name}</span> · {GUARDIAN_STANCE_SHIFT_AP} AP · Once per turn
+                      </p>
+                      {issue && <p className="text-rose-300">{issue}</p>}
+                    </div>
+                  }
+                  width="w-64"
+                >
+                  <button
+                    type="button"
+                    onClick={() => shiftStance(targetId)}
+                    disabled={!!issue}
+                    style={{ borderColor: `${st.color}4d`, backgroundColor: `${st.color}12`, color: st.color }}
+                    className="flex h-[68px] w-[78px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border text-[10px] font-semibold transition-all enabled:hover:-translate-y-0.5 enabled:hover:brightness-125 disabled:opacity-35"
+                  >
+                    <AbilityIcon icon={st.icon} size={18} />
+                    <span>{st.name}</span>
+                    <span className="text-[8px] font-normal text-slate-300/80">{GUARDIAN_STANCE_SHIFT_AP} AP · 1/turn</span>
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {!deploying && unit.defId === 'mage' && (() => {
         const issue = locked ? 'Not your turn' : manaSurgeIssue(combat, unit.id);

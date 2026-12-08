@@ -129,6 +129,16 @@ export function LabelLayer({ combat, o, heightOf }: { combat: CombatState; o: Bo
           );
         })}
 
+      {o.preview?.barrelPushes?.map((bp, i) => {
+        if (!bp.bumped) return null;
+        const end = bp.path[bp.path.length - 1] ?? bp.from;
+        return (
+          <ScreenLabel key={`bb-${i}`} at={at(end, heightOf(end))} lift={0.5}>
+            <span className="text-lg font-black text-yellow-300 [text-shadow:0_0_4px_#92400e]">✸</span>
+          </ScreenLabel>
+        );
+      })}
+
       {o.hoverIssue && hoverHex && (
         <>
           {o.hoverIssue.blocker && (

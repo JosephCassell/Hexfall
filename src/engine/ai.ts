@@ -24,7 +24,7 @@ import { getEnemy } from './data/enemies';
 import { BRAZIER_DAMAGE, bumpDamageForRoom, LAVA_DAMAGE, MAX_ENEMIES_ON_BOARD, SPIKE_DAMAGE, STORM_PYLON_DAMAGE, STORM_PYLON_RADIUS } from './data/constants';
 import { canToppleBrazier, isLightningAbility } from './combos';
 import { getStatus } from './data/statuses';
-import { abilityDamageType, computeDamage, damageBase, hitChance, isAreaAttack, isBackstab, recipients } from './formulas';
+import { abilityDamageType, computeDamage, damageBase, effectiveArmor, hitChance, isAreaAttack, isBackstab, recipients } from './formulas';
 import {
   brazierSpillHexes,
   canEnterHex,
@@ -165,7 +165,12 @@ function evaluateAction(state: CombatState, caster: Unit, def: AbilityDef, level
           if (u.team !== caster.team) {
             const effective = Math.min(dmg, u.hp + u.shield);
             const flankBonus = !isAreaAttack(def) && isBackstab(caster, u) ? (hasAttr(caster, 'shadow_cloak') ? 10 : 3) : 0;
-            value += (effective + (dmg >= u.hp + u.shield ? 10 : 0) + flankBonus) * chance + (u.hp < u.maxHp * 0.4 ? 1 : 0);
+            const armorVal = effectiveArmor(u);
+            const squishyBonus =
+              u.team === 'hero'
+                ? Math.max(0, 6 - armorVal * 2) + (u.maxHp <= 28 ? 4 : 0) + (u.hp < u.maxHp * 0.5 ? 3 : 0)
+                : 0;
+            value += (effective + (dmg >= u.hp + u.shield ? 10 : 0) + flankBonus) * chance + squishyBonus + (u.hp < u.maxHp * 0.4 ? 1 : 0);
             hitsFoe = true;
           } else {
             value -= dmg * chance * 1.5;
@@ -278,6 +283,7 @@ function positionalScore(state: CombatState, caster: Unit, dest: Hex, heroes: Un
       const rel = (dir - h.facing + 6) % 6;
       if (rel === 3) score += hasAttr(caster, 'shadow_cloak') ? 7.5 : 2.5;
       else if (rel === 2 || rel === 4) score += hasAttr(caster, 'shadow_cloak') ? 3 : 1.2;
+      if (effectiveArmor(h) <= 1) score += 1.5;
       // Flanking: bonus if another enemy is already adjacent to this hero on a different angle.
       if (allies.some((a) => hexDistance(a.pos, h.pos) === 1 && !hexEquals(a.pos, dest))) score += 1.0;
     }
@@ -402,7 +408,7 @@ export function planTurn(state: CombatState, enemyId: string, opts: { stay?: boo
         enemy.pos = node.hex;
         for (const target of validTargets(s, enemy, def)) {
           const affected = affectedHexes(s, enemy, def, target);
-          if (constraint.kind === 'unit') {
+          if (constraint.kind === 'unit' && !(enemy.boss && def.aoe.kind !== 'single')) {
             const locked = getUnit(s, constraint.unitId);
             if (!locked || !affected.some((h) => hexEquals(h, locked.pos))) continue;
           }

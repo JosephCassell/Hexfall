@@ -39,6 +39,13 @@ export function inBoard(state: CombatState, h: Hex): boolean {
   return hexDistance(h, ORIGIN) <= state.radius && tileAt(state, h) !== undefined;
 }
 
+/** True when `h` is in the 1-hex border ring just outside the board (wall or chasm). */
+export function isBoardEdge(state: CombatState, h: Hex): boolean {
+  if (inBoard(state, h)) return false;
+  if (state.edges) return hexKey(h) in state.edges;
+  return hexDistance(h, ORIGIN) === state.radius + 1;
+}
+
 export function isPillar(state: CombatState, h: Hex): boolean {
   return tileAt(state, h)?.terrain === 'pillar';
 }

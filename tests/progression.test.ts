@@ -9,7 +9,7 @@ import { applyBoon, corruptItem, drinkSpring, equipItem, generateEncounter, gene
 import { blockChance, computeDamage, damageBase, hitChance, reactionAbilityIndex } from '../src/engine/formulas';
 import { directionBetween, HEX_DIRECTIONS, hexDistance, ORIGIN } from '../src/engine/hex';
 import { isDeployHex } from '../src/engine/state';
-import { createCombat, guardHero, guardIssue, previewAbility, useAbility } from '../src/engine/combat';
+import { createCombat, endHeroTurn, guardHero, guardIssue, previewAbility, useAbility } from '../src/engine/combat';
 import { applyDraftChoice, createParty, generateDraftOffers, generatePath } from '../src/engine/run';
 import { heroStats, makeItem } from '../src/engine/stats';
 import type { Effect } from '../src/engine/types';
@@ -395,10 +395,57 @@ describe('boss and elite balance', () => {
     expect(spawnedBoss.ap).toBe(3);
     expect(spawnedBoss.maxAp).toBe(3);
 
-    // Act III Final Bosses stay at 1.5x HP (not 3x damage sponges).
-    expect(getEnemy('lich').maxHp).toBe(420);
-    expect(getEnemy('architect_of_ruin').maxHp).toBe(465);
-    expect(getEnemy('abyssal_maw').maxHp).toBe(495);
+    // Act III Final Bosses stay scaled for 3-hero/4-hero endgame pressure.
+    expect(getEnemy('lich').maxHp).toBe(490);
+    expect(getEnemy('architect_of_ruin').maxHp).toBe(540);
+    expect(getEnemy('abyssal_maw').maxHp).toBe(575);
+  });
+
+  it('caps Taunt at 1 turn with 1-turn cooldown immunity on Bosses & Elites, halves Weaken, and enforces Heavy 1-hex push resistance', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_provoke', 'g_shield_bash', 'g_battering_ram');
+    const c = makeUnit('c', 'colossus', hex(0, 0), {
+      hp: 245,
+      maxHp: 245,
+      boss: true,
+      attributes: ['big', 'heavy'],
+      abilities: [{ id: 'e_crush', level: 1, cooldown: 0 }],
+    });
+    const tg = { id: 'w1', unitId: 'c', abilityId: 'e_seismic_slam', target: hex(0, 3), hexes: [hex(0, 3)], from: hex(0, 0), breakHp: 80 };
+    const baseState = { ...combatState([g, c]), sureHits: true, telegraphs: [tg] };
+
+    // 1-hex push (g_shield_bash) does NOT displace Heavy Colossus or break its telegraph
+    const bash = useAbility(baseState, 'g', 1, hex(0, 0));
+    expect(bash.ok).toBe(true);
+    expect(bash.state.units.find((u) => u.id === 'c')!.pos).toEqual(hex(0, 0));
+    expect(bash.state.telegraphs).toHaveLength(1);
+
+    // 2-hex push (g_battering_ram) DOES shove Heavy Colossus and interrupt its telegraph
+    const ram = useAbility(baseState, 'g', 2, hex(0, 0));
+    expect(ram.ok).toBe(true);
+    expect(ram.state.units.find((u) => u.id === 'c')!.pos).not.toEqual(hex(0, 0));
+    expect(ram.state.telegraphs).toHaveLength(0);
+
+    // Taunt + Weaken on Colossus: Taunt lasts 1 turn; Weaken reduces attack by half (0.8x instead of 0.6x)
+    const provoke = useAbility(combatState([g, c]), 'g', 0, hex(0, 0));
+    expect(provoke.ok).toBe(true);
+    const bossAfter = provoke.state.units.find((u) => u.id === 'c')!;
+    expect(bossAfter.statuses.find((st) => st.id === 'taunt')?.duration).toBe(1);
+    expect(computeDamage(bossAfter, g, 10, 'attack')).toBe(8);
+    const afterBossTurn = endHeroTurn(provoke.state);
+    const bossRound2 = afterBossTurn.state.units.find((u) => u.id === 'c')!;
+    expect(bossRound2.statuses.some((st) => st.id === 'taunt')).toBe(false);
+    expect(bossRound2.tauntImmuneTurns).toBe(1);
+
+    // Cannot immediately re-Taunt during immunity turn (even if cooldown is cleared)
+    const readyState = {
+      ...afterBossTurn.state,
+      units: afterBossTurn.state.units.map((u) =>
+        u.id === 'g' ? { ...u, abilities: u.abilities.map((a) => ({ ...a, cooldown: 0 })) } : u,
+      ),
+    };
+    const retry = useAbility(readyState, 'g', 0, bossRound2.pos);
+    expect(retry.ok).toBe(true);
+    expect(retry.state.units.find((u) => u.id === 'c')!.statuses.some((st) => st.id === 'taunt')).toBe(false);
   });
 
   it('converts Freeze into Chill on Bosses and Elites while resisting Root and Stun', () => {

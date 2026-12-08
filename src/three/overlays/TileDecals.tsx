@@ -84,7 +84,11 @@ export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { comba
   const moveHexes = useMemo(() => (o.moveOpts ? keys(o.moveOpts.destinations) : []), [o.moveOpts]);
   const targetHexes = useMemo(() => keys(o.targetKeys), [o.targetKeys]);
   const blockedHexes = useMemo(() => keys(o.blockedKeys), [o.blockedKeys]);
-  const hoverHexes = useMemo(() => (hoverHex && combat.tiles[hexKey(hoverHex)] ? [hoverHex] : []), [hoverHex, combat.tiles]);
+  const hoverHexes = useMemo(() => {
+    if (!hoverHex) return [];
+    const k = hexKey(hoverHex);
+    return combat.tiles[k] || o.targetKeys.has(k) || o.blockedKeys.includes(k) ? [hoverHex] : [];
+  }, [hoverHex, combat.tiles, o.targetKeys, o.blockedKeys]);
 
   const pathPoints = useMemo(() => {
     if (!o.movePath || !o.selected) return null;

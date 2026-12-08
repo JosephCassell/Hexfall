@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { useAbility } from '../src/engine/combat';
-import { abilityForClass, getAbility, UNIVERSAL_GUARDIAN_STANCE, UNIVERSAL_POOL } from '../src/engine/data/abilities';
+import { abilityForClass, getAbility, UNIVERSAL_GUARDIAN_STANCE, UNIVERSAL_POOL, universalCostNote } from '../src/engine/data/abilities';
+import { describeAbilityCard } from '../src/engine/describe';
 import { canCast } from '../src/engine/targeting';
 import { combatState, hex, makeUnit, withAbilities } from './helpers';
 
@@ -52,5 +53,14 @@ describe('universal techniques use class resources', () => {
     const res = useAbility(combatState([caster('guardian', { stance: 'sentinel', hp: 5 })]), 'h', 0, hex(0, 2));
     expect(res.ok).toBe(true);
     expect(res.state.units[0].hp).toBeGreaterThan(5);
+  });
+
+  it('uses concise universal note and compact card descriptions', () => {
+    expect(universalCostNote('rogue')).toBe('Uses class resource to pay ability cost.');
+    expect(universalCostNote()).toBe('Uses class resource to pay ability cost.');
+
+    const entangle = describeAbilityCard('m_entangle');
+    expect(entangle.effects).toEqual(['Deal 8 damage.', 'Apply Rooted (1 turn, not on Guard).']);
+    expect(entangle.tags).toEqual(['spellFocus']);
   });
 });

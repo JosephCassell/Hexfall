@@ -56,11 +56,14 @@ export function isImmuneTo(target: Unit, type: DamageType): boolean {
   return immune.includes(type);
 }
 
-/** True when any entry in `list` matches the hit's damage kind or elemental tags. */
-function matchesResistance(list: DamageResistance[] | undefined, type: DamageType, elements?: DamageElement[]): boolean {
+/** True when any entry in `list` matches the hit's damage kind or elemental tags. For resistances (`requireAll`), `both` requires resisting both physical and magical. */
+function matchesResistance(list: DamageResistance[] | undefined, type: DamageType, elements?: DamageElement[], requireAll = false): boolean {
   if (!list || list.length === 0) return false;
   if (type === 'both') {
-    if (list.includes('physical') || list.includes('magical')) return true;
+    const matchesKind = requireAll
+      ? list.includes('physical') && list.includes('magical')
+      : list.includes('physical') || list.includes('magical');
+    if (matchesKind) return true;
   } else if (list.includes(type)) {
     return true;
   }
@@ -375,13 +378,15 @@ export function computeDamage(
   let amount = base;
   if (source && kind === 'attack') {
     const f = statusFlags(source);
+    const dealtMult =
+      (source.boss || source.elite) && f.damageDealtMult < 1 ? 1 - (1 - f.damageDealtMult) * 0.5 : f.damageDealtMult;
     const stanceMult =
       source.stance === 'vanguard' ? VANGUARD_DAMAGE_MULT : source.stance === 'bastion' ? BASTION_DAMAGE_MULT : 1;
     const executeMult =
       (source.malice ?? 0) > 0 && target.maxHp > 0
         ? 1 + source.malice! * ROGUE_MALICE_EXECUTE_PCT * Math.max(0, 1 - target.hp / target.maxHp)
         : 1;
-    amount = (amount + f.damageDealtFlat) * f.damageDealtMult * source.damageMult * stanceMult * executeMult;
+    amount = (amount + f.damageDealtFlat) * dealtMult * source.damageMult * stanceMult * executeMult;
     const backstab = !area && isBackstab(source, target);
     if (backstab) amount *= backstabMult(source, target);
     if (crit) amount *= critMult(source);
@@ -395,8 +400,9 @@ export function computeDamage(
   if (kind === 'attack' && hasStatus(target, 'freeze')) amount *= SHATTER_MULT;
   const mist = area ? activeMistForm(target) : null;
   if (mist) amount *= 1 - mist.areaReduction;
+  if (area && hasStatus(target, 'veil')) amount *= 0.75;
   if (matchesResistance(target.weak, type, elements)) amount *= WEAK_MULT;
-  if (matchesResistance(target.resist, type, elements)) amount *= RESIST_MULT;
+  if (matchesResistance(target.resist, type, elements, true)) amount *= RESIST_MULT;
   amount = Math.round(amount);
   // Armor blocks a flat amount per attack, but a hit always does at least 1.
   // Misericorde / Bodkin Bow: backstabs or crits slip between the plates.

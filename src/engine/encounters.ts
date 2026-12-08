@@ -556,7 +556,7 @@ export function train(
 export type CampfireChoice = 'rest' | 'sharpen' | 'train';
 
 export const CAMPFIRE_INFO: Record<CampfireChoice, { title: string; text: (restPct: number, sharpen: number) => string }> = {
-  rest: { title: 'Rest', text: () => `Everyone recovers 100% of their max HP. Fallen heroes are revived.` },
+  rest: { title: 'Rest', text: (restPct) => `Everyone recovers ${Math.round(restPct * 100)}% of their max HP. Fallen heroes are revived.` },
   sharpen: { title: 'Sharpen', text: (_p, n) => `Whetstones and oil: the whole party is Empowered (+${n} damage per hit) for the next fight.` },
   train: { title: 'Train', text: () => 'Drill by the fire: each hero chooses one ability to upgrade by +1 level.' },
 };

@@ -65,7 +65,7 @@ export const COMBOS: Record<ComboId, ComboInfo> = {
 };
 
 /** Oil barrel rules text (shared by the inspect panel and docs). */
-export const BARREL_TEXT = `Blocks movement. Any fire attack that touches it makes it explode: ${BARREL_DAMAGE} damage and Burn to everything adjacent, setting off other barrels.`;
+export const BARREL_TEXT = `Blocks movement. Can be pushed or pulled. Any fire attack that touches it makes it explode: ${BARREL_DAMAGE} damage and Burn to everything adjacent, setting off other barrels.`;
 
 /** Storm pylon rules text (shared by the inspect panel and docs). */
 export const STORM_PYLON_TEXT = `Blocks movement. Any lightning attack that touches it makes it discharge: ${STORM_PYLON_DAMAGE} magical lightning damage to everything adjacent, chaining to nearby Storm Pylons.`;

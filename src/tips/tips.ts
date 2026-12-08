@@ -67,8 +67,8 @@ export const TIPS: Record<TipId, TipDef> = {
   'class:guardian': {
     title: 'Guardian: stances',
     body: [
-      'The Guardian starts every fight with 5 Shield and fights in one of three **stances**: **Sentinel** guards on its own when its turn ends; **Bastion** adds Armor and Shield; **Vanguard** hits and pushes harder but takes more damage.',
-      'Leaving a stance grants a bonus, and some abilities switch stance or only work in one. The badge on the bar shows the current stance.',
+      'The Guardian starts every fight with 3 Shield and fights in one of three **stances**: **Sentinel** guards on its own when its turn ends; **Bastion** adds Armor and Shield; **Vanguard** hits and pushes harder but takes more damage.',
+      'Leaving a stance grants a bonus, and some abilities switch stance or only work in one. Once per turn, spend 1 AP to shift to any stance directly (even while keeping Guard available).',
     ],
   },
   'class:archer': {
@@ -95,8 +95,8 @@ export const TIPS: Record<TipId, TipDef> = {
   'class:cleric': {
     title: 'Cleric: Zeal',
     body: [
-      'Healing, shielding, cleansing or buffing an ally (with a non-Zeal skill) earns +1 **Zeal**. The Cleric holds up to 6, and it carries over between turns.',
-      'Spend Zeal on miracles, or **infuse** Smite for +2 damage per Zeal: pick the amount when you cast it.',
+      'Hitting an enemy with **Smite** (without infusing Zeal) earns +1 **Zeal**. The Cleric holds up to 6, and it carries over between turns.',
+      'Spend 1+ Zeal on **Mend** (+3 HP per extra Zeal) and miracles, or **infuse** Smite for +2 damage per Zeal: pick the amount when you cast.',
     ],
   },
 };

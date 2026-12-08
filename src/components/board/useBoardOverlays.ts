@@ -7,9 +7,9 @@ import { useMemo } from 'react';
 import { consumableAbilityFor, heroMoveOptions, previewAbility, previewConsumable, type AbilityPreview, type MoveOptions } from '../../engine/combat';
 import { getStatus } from '../../engine/data/statuses';
 import { hexEquals, hexesInRange, hexKey, hexLine, pathFromReach, type Hex } from '../../engine/hex';
-import { activeFeatureAt, activeUnit, deployHexes, getUnit, inBoard, isPillar, unitAt } from '../../engine/state';
+import { activeFeatureAt, activeUnit, deployHexes, getUnit, inBoard, isBoardEdge, isPillar, unitAt } from '../../engine/state';
 import { threatZone, type ThreatZone } from '../../engine/threat';
-import { abilityAt, effectiveRange, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
+import { abilityAt, canAimAtEdge, effectiveRange, geometryIssue, targetIssue, validTargets } from '../../engine/targeting';
 import type { AbilityDef, AbilityInstance, CombatState, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 import { tutorialCastOnly } from '../../tutorial/script';
@@ -56,7 +56,9 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   const selectedAbility = useGame((s) => s.selectedAbility);
   const selectedConsumable = useGame((s) => s.selectedConsumable);
   const selectedZeal = useGame((s) => s.selectedZeal);
+  const selectedStance = useGame((s) => s.selectedStance);
   const hoverHex = useGame((s) => s.hoverHex);
+  const hoverPath = useGame((s) => s.hoverPath);
   const isAnimating = useGame((s) => s.isAnimating);
   const inspectUnitId = useGame((s) => s.inspectUnitId);
   const tutorial = useGame((s) => s.tutorial);
@@ -75,7 +77,10 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
     }
     return null;
   }, [selected, selectedAbility, selectedConsumable]);
-  const zealBoost = entry?.def.variableZeal ? Math.max(0, Math.min(selected?.zeal ?? 0, selectedZeal)) : 0;
+  const zealBoost = entry?.def.variableZeal
+    ? Math.max(0, Math.min(Math.max(0, (selected?.zeal ?? 0) - (entry.def.zealCost ?? 0)), selectedZeal))
+    : 0;
+  const stanceChoice = entry?.def.variableStance && selectedStance && selectedStance !== (selected?.stance ?? 'sentinel') ? selectedStance : undefined;
   const hoverKey = hoverHex ? hexKey(hoverHex) : null;
 
   const moveOpts = useMemo(
@@ -90,15 +95,16 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
   }, [canInteract, combat, selected, entry, selectedAbility, tutorial]);
   const preview = useMemo(() => {
     if (!canInteract || !selected || !hoverHex || !hoverKey || !targetKeys.has(hoverKey)) return null;
-    if (selectedAbility !== null) return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost);
+    if (selectedAbility !== null) return previewAbility(combat, selected.id, selectedAbility, hoverHex, zealBoost, stanceChoice);
     if (selectedConsumable !== null) return previewConsumable(combat, selected.id, selectedConsumable, hoverHex);
     return null;
-  }, [canInteract, combat, selected, selectedAbility, selectedConsumable, zealBoost, hoverHex, hoverKey, targetKeys]);
+  }, [canInteract, combat, selected, selectedAbility, selectedConsumable, zealBoost, stanceChoice, hoverHex, hoverKey, targetKeys]);
   /** In-range hexes the ability can't reach because of terrain (line of sight / blocked path). */
   const blockedKeys = useMemo(() => {
     if (!canInteract || !selected || !entry || entry.def.target === 'self') return [] as string[];
+    const edgeOk = canAimAtEdge(entry.def, selected);
     return hexesInRange(selected.pos, effectiveRange(entry.def, selected).max)
-      .filter((hx) => inBoard(combat, hx) && !isPillar(combat, hx) && !targetKeys.has(hexKey(hx)))
+      .filter((hx) => (inBoard(combat, hx) || (edgeOk && isBoardEdge(combat, hx))) && !isPillar(combat, hx) && !targetKeys.has(hexKey(hx)))
       .filter((hx) => {
         const why = geometryIssue(combat, selected.pos, entry.def, hx, selected);
         return why === 'No line of sight' || why === 'Path is blocked';
@@ -106,8 +112,9 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
       .map(hexKey);
   }, [canInteract, combat, selected, entry, targetKeys]);
   const hoverIssue = useMemo((): HoverIssue | null => {
-    if (!canInteract || !selected || !entry || !hoverHex || !hoverKey || !combat.tiles[hoverKey] || targetKeys.has(hoverKey)) return null;
-    if (hexEquals(hoverHex, selected.pos)) return null;
+    if (!canInteract || !selected || !entry || !hoverHex || !hoverKey || targetKeys.has(hoverKey)) return null;
+    const onKnownHex = !!combat.tiles[hoverKey] || (canAimAtEdge(entry.def, selected) && isBoardEdge(combat, hoverHex));
+    if (!onKnownHex || hexEquals(hoverHex, selected.pos)) return null;
     const why = targetIssue(combat, selected, entry.def, hoverHex);
     // Far-away empty hexes are obviously out of range; only explain it when pointing at a unit or vault feature.
     if (!why || (why === 'Out of range' && !unitAt(combat, hoverHex) && !activeFeatureAt(combat, hoverHex))) return null;
@@ -119,7 +126,12 @@ export function useBoardOverlays(combat: CombatState): BoardOverlays {
       : undefined;
     return { text: why, blocker, sight };
   }, [canInteract, combat, selected, entry, hoverHex, hoverKey, targetKeys]);
-  const movePath = moveOpts && hoverKey && moveOpts.destinations.has(hoverKey) ? pathFromReach(moveOpts.reach, hoverKey) : null;
+  const movePath =
+    moveOpts && hoverHex && hoverKey && moveOpts.destinations.has(hoverKey)
+      ? hoverPath.length > 0 && hexEquals(hoverPath[hoverPath.length - 1], hoverHex)
+        ? hoverPath
+        : pathFromReach(moveOpts.reach, hoverKey)
+      : null;
 
   const hoveredUnit = hoverHex ? unitAt(combat, hoverHex) : undefined;
   const focusEnemyId = deploying ? null : hoveredUnit?.team === 'enemy' ? hoveredUnit.id : inspectUnitId;

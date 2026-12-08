@@ -4,7 +4,7 @@ import { getAbility } from '../src/engine/data/abilities';
 import { MAX_ZEAL, ZEAL_CEILING } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
 import { BOSS_RELIC_POOL, getItem, RARE_POOL, TREASURE_POOL } from '../src/engine/data/items';
-import { describeAbility } from '../src/engine/describe';
+import { describeAbility, describeAbilityCard } from '../src/engine/describe';
 import { effectiveArmor, reactionAbilityIndex } from '../src/engine/formulas';
 import { hex } from '../src/engine/hex';
 import { applyDraftChoice, createParty, generateDraftOffers, orderStartingKit } from '../src/engine/run';
@@ -71,40 +71,75 @@ describe('cleric zeal & subclasses', () => {
     expect(nextC.mana).toBe(0);
   });
 
-  it('generates +1 Zeal per ally helped by non-Zeal abilities, caps at maxZeal, and Zeal-spending abilities do not refund Zeal', () => {
-    const c = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: 0 }), 'c_mend', 'c_purify', 'c_blessing', 'c_sanctuary');
-    const a1 = makeUnit('a1', 'guardian', hex(1, 2), { hp: 20, maxHp: 42 });
+  it('uninfused Smite generates Zeal, Mend spends 1+ Zeal to heal more with extra Zeal, and Zeal-spending casts do not refund Zeal', () => {
+    const c = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: 0 }), 'c_mend', 'c_smite', 'c_purify', 'c_sanctuary');
+    const a1 = makeUnit('a1', 'guardian', hex(1, 2), { hp: 15, maxHp: 42 });
     const a2 = makeUnit('a2', 'mage', hex(-1, 2), { hp: 10, maxHp: 24 });
-    const e = makeUnit('e', 'thrall', hex(0, -2), { dormant: true });
+    const foe = makeUnit('e', 'ghoul', hex(0, 0), { hp: 80, maxHp: 80 });
 
-    // c_mend on ally -> +1 Zeal
-    const r1 = useAbility(combatState([c, a1, a2, e]), 'c', 0, hex(1, 2));
-    expect(r1.ok).toBe(true);
-    expect(r1.state.units.find((u) => u.id === 'c')!.zeal).toBe(1);
+    // Mend requires at least 1 Zeal
+    expect(canCast(c, 0, 0).ok).toBe(false);
+    expect(canCast(c, 0, 0).reason).toBe('Not enough zeal');
 
-    // c_purify on ally -> +1 Zeal (now 2)
-    const r2 = useAbility(r1.state, 'c', 1, hex(-1, 2));
-    expect(r2.ok).toBe(true);
-    expect(r2.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
+    // Uninfused Smite on enemy -> +1 Zeal
+    const s1 = useAbility({ ...combatState([c, a1, a2, foe]), sureHits: true }, 'c', 1, hex(0, 0), 0);
+    expect(s1.ok).toBe(true);
+    expect(s1.state.units.find((u) => u.id === 'c')!.zeal).toBe(1);
 
-    // c_blessing on self does NOT generate Zeal
-    const rSelf = useAbility(
-      { ...r2.state, units: r2.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2 } : u)) },
+    // Mend spending 1 Zeal -> heals 4 HP (15 -> 19) and spends 1 Zeal
+    const m1 = useAbility({ ...s1.state, units: s1.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2 } : u)) }, 'c', 0, hex(1, 2), 0);
+    expect(m1.ok).toBe(true);
+    expect(m1.state.units.find((u) => u.id === 'a1')!.hp).toBe(19);
+    expect(m1.state.units.find((u) => u.id === 'c')!.zeal).toBe(0);
+
+    // Infusing +2 extra Zeal into Mend (total 3 Zeal) -> heals 2 + 3*2 = 8 HP (19 -> 27)
+    const m3 = useAbility(
+      { ...m1.state, units: m1.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2, zeal: 4 } : u)) },
+      'c',
+      0,
+      hex(1, 2),
+      2,
+    );
+    expect(m3.ok).toBe(true);
+    expect(m3.state.units.find((u) => u.id === 'a1')!.hp).toBe(27);
+    expect(m3.state.units.find((u) => u.id === 'c')!.zeal).toBe(1);
+    // Cannot infuse more extra Zeal than remaining after base cost (1 Zeal left -> max extra is 0)
+    expect(canCast(m3.state.units.find((u) => u.id === 'c')!, 0, 1).ok).toBe(false);
+
+    // Infusing Zeal into Smite deals extra damage and does NOT refund Zeal
+    const sInfuse = useAbility(
+      { ...m3.state, sureHits: true, units: m3.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2, zeal: 3 } : u)) },
+      'c',
+      1,
+      hex(0, 0),
+      2,
+    );
+    expect(sInfuse.ok).toBe(true);
+    expect(sInfuse.state.units.find((u) => u.id === 'c')!.zeal).toBe(1);
+
+    // c_purify costs 1 Zeal and does not refund Zeal (1 -> 0)
+    const rPurify = useAbility(
+      { ...sInfuse.state, units: sInfuse.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2 } : u)) },
       'c',
       2,
-      hex(0, 2),
+      hex(-1, 2),
     );
-    expect(rSelf.ok).toBe(true);
-    expect(rSelf.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
+    expect(rPurify.ok).toBe(true);
+    expect(rPurify.state.units.find((u) => u.id === 'c')!.zeal).toBe(0);
 
     // c_sanctuary costs 2 Zeal and hits a1 & a2; must NOT refund Zeal.
-    const rSanc = useAbility({ ...rSelf.state, units: rSelf.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2 } : u)) }, 'c', 3, hex(0, 2));
+    const rSanc = useAbility(
+      { ...rPurify.state, units: rPurify.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2, zeal: 2 } : u)) },
+      'c',
+      3,
+      hex(0, 2),
+    );
     expect(rSanc.ok).toBe(true);
     expect(rSanc.state.units.find((u) => u.id === 'c')!.zeal).toBe(0);
 
-    // Cap at maxZeal
-    const capped = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: MAX_ZEAL }), 'c_mend');
-    const rCap = useAbility(combatState([capped, a1, e]), 'c', 0, hex(1, 2));
+    // Cap at maxZeal when Smiting
+    const capped = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: MAX_ZEAL }), 'c_smite');
+    const rCap = useAbility({ ...combatState([capped, foe]), sureHits: true }, 'c', 0, hex(0, 0), 0);
     expect(rCap.ok).toBe(true);
     expect(rCap.state.units.find((u) => u.id === 'c')!.zeal).toBe(MAX_ZEAL);
   });
@@ -130,8 +165,8 @@ describe('cleric zeal & subclasses', () => {
     const guarded = guardHero(combatState([g, ghoul]));
     expect(guarded.ok).toBe(true);
     expect(guarded.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'c')).toBe(true);
-    // Reaction does not spend the cleric's Zeal
-    expect(guarded.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
+    // Reaction does not spend the cleric's Zeal (and uninfused Smite hit generates +1 Zeal)
+    expect(guarded.state.units.find((u) => u.id === 'c')!.zeal).toBe(3);
   });
 
   it('Luminary abilities: dual AoE damages enemies and heals allies, Benediction boosts heals/shields, Eternal Grace heals on Zeal spend', () => {
@@ -272,7 +307,7 @@ describe('cleric zeal & subclasses', () => {
     // healShieldBonus (Prayer Beads +1) + shieldOnZealSpend + smiteZealBonus (Sunfire Chalice)
     const c = withAbilities(
       makeUnit('c', 'cleric', hex(0, 2), {
-        zeal: 2,
+        zeal: 3,
         passives: [
           { kind: 'healShieldBonus', amount: 1 },
           { kind: 'shieldOnZealSpend', amount: 2 },
@@ -287,16 +322,17 @@ describe('cleric zeal & subclasses', () => {
 
     const healed = useAbility(combatState([c, ally, foe]), 'c', 0, hex(1, 2));
     expect(healed.ok).toBe(true);
-    // c_mend heals 5 + 1 (healShieldBonus) = 6 -> 26 HP, and +1 Zeal -> 3 Zeal
-    expect(healed.state.units.find((u) => u.id === 'a')!.hp).toBe(26);
-    expect(healed.state.units.find((u) => u.id === 'c')!.zeal).toBe(3);
+    // c_mend spends 1 Zeal (3 -> 2), heals 4 + 1 (healShieldBonus) = 5 -> 25 HP, and grants +2 Shield from shieldOnZealSpend
+    expect(healed.state.units.find((u) => u.id === 'a')!.hp).toBe(25);
+    expect(healed.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
+    expect(healed.state.units.find((u) => u.id === 'c')!.shield).toBe(2);
 
-    // Smite infusing 2 Zeal: 5 base + 2*(2 + 1 smiteZealBonus) = 11 dmg, and +4 Shield from shieldOnZealSpend
+    // Smite infusing 2 Zeal: 5 base + 2*(2 + 1 smiteZealBonus) = 11 dmg, and +4 more Shield (6 total) from shieldOnZealSpend
     const smite = useAbility({ ...healed.state, rng: 7 }, 'c', 1, hex(0, 0), 2);
     expect(smite.ok).toBe(true);
     expect(smite.state.units.find((u) => u.id === 'e')!.hp).toBe(29);
-    expect(smite.state.units.find((u) => u.id === 'c')!.shield).toBe(4);
-    expect(smite.state.units.find((u) => u.id === 'c')!.zeal).toBe(1);
+    expect(smite.state.units.find((u) => u.id === 'c')!.shield).toBe(6);
+    expect(smite.state.units.find((u) => u.id === 'c')!.zeal).toBe(0);
 
     // zealOnBlock (Vowkeeper Shield) grants +1 Zeal when blocking an enemy attack
     const blocker = makeUnit('c', 'cleric', hex(0, 1), {
@@ -347,5 +383,38 @@ describe('cleric zeal & subclasses', () => {
     expect(res.state.units.find((u) => u.id === 'p')!.hp).toBe(30);
     expect(res.state.units.find((u) => u.id === 'c')!.hp).toBe(24);
     expect(res.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
+  });
+
+  it('1-hex AOE abilities like Smite omit "in the area" and "per hit" wording in descriptions', () => {
+    const full = describeAbility('c_smite');
+    const card = describeAbilityCard('c_smite');
+    expect(card.area).toBe('1-hex burst');
+    expect(full.effects[0]).not.toContain('in the area');
+    expect(full.effects[0]).toContain('on a hit');
+    expect(card.effects[0]).not.toContain('in the area');
+    expect(card.effects[0]).toContain('on hit');
+    expect(card.effects[0]).not.toContain('per hit');
+
+    // Multi-hex AOEs still mention the area.
+    expect(describeAbilityCard('c_sunburst').effects[0]).toContain('in the area');
+  });
+
+  it('Physical + Magical attacks (Zealous Strike) ignore single-sided magical or physical 50% resistance', () => {
+    const c = withAbilities(makeUnit('c', 'cleric', hex(0, 1), { zeal: 0 }), 'c_zealous_strike');
+    const hexCaster = makeUnit('hc', 'hex_caster', hex(0, 0), { hp: 30, maxHp: 30, facing: facingToward(hex(0, 0), hex(0, 1), 0) });
+    const bloater = makeUnit('bl', 'bloater', hex(1, 1), { hp: 30, maxHp: 30, facing: facingToward(hex(1, 1), hex(0, 1), 0) });
+
+    // Hex Caster has resist: ['magical'] + frail (1.5x melee): 6 * 1.5 = 9 (ignores magical resist).
+    const hcPrev = previewAbility(combatState([c, hexCaster]), 'c', 0, hex(0, 0), 0);
+    expect(hcPrev.outcomes.hc.damage).toBe(Math.round(6 * 1.5));
+
+    // Cinder Bloat has resist: ['physical']: takes full 6 damage (ignores physical resist).
+    const blPrev = previewAbility(combatState([c, bloater]), 'c', 0, hex(1, 1), 0);
+    expect(blPrev.outcomes.bl.damage).toBe(6);
+
+    // Target resistant to BOTH physical and magical still resists 50% (6 * 0.5 = 3).
+    const bothRes = makeUnit('br', 'ghoul', hex(0, 0), { hp: 30, maxHp: 30, resist: ['physical', 'magical'], facing: facingToward(hex(0, 0), hex(0, 1), 0) });
+    const brPrev = previewAbility(combatState([c, bothRes]), 'c', 0, hex(0, 0), 0);
+    expect(brPrev.outcomes.br.damage).toBe(3);
   });
 });

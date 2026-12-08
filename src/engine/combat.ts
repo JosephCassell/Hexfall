@@ -40,6 +40,7 @@ import {
   EXPLOSION_RADIUS,
   GUARDIAN_GUARD_SHIELD,
   GUARDIAN_PUSH_SHIELD,
+  GUARDIAN_STANCE_SHIFT_AP,
   GUARDIAN_START_SHIELD,
   LAVA_BURN,
   LAVA_DAMAGE,
@@ -81,7 +82,7 @@ import {
 import { getEnemy } from './data/enemies';
 import { getHeroClass } from './data/heroes';
 import { buildRoomSpec, roomScaling } from './data/rooms';
-import { getStance } from './data/stances';
+import { getStance, STANCE_ORDER } from './data/stances';
 import { canToppleBrazier, comboName, isFireAbility, isLightningAbility } from './combos';
 import { getStatus } from './data/statuses';
 import { heroBlock, heroPassives, heroStats, NO_BLOCK, passiveTotal, unitStatsOf, ZERO_UNIT_STATS } from './stats';
@@ -128,6 +129,7 @@ import {
   canStopAt,
   activeUnit,
   cloneCombat,
+  edgeAt,
   facingToward,
   getUnit,
   hasAttr,
@@ -746,6 +748,8 @@ function toppleBrazier(ctx: Ctx, at: Hex, origin: Hex): void {
 /** One-time 50% HP phase shift for bosses. */
 function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
   boss.bloodied = true;
+  // Bloodied surge shakes off weakening and chilling hexes.
+  boss.statuses = boss.statuses.filter((st) => st.id !== 'weaken' && st.id !== 'chill');
   const s = ctx.s;
   const openFloorNear = (minDist: number, maxDist: number): Hex[] =>
     Object.values(s.tiles)
@@ -766,20 +770,24 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         p.terrain = 'lava';
         emit(ctx, { type: 'TERRAIN', at: p.hex, terrain: 'lava' });
       }
-      shieldUnit(ctx, boss, 24);
-      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
+      for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) <= 1)) {
+        dealDamage(ctx, boss, h, 12, 'attack', 'physical', true);
+        if (h.alive) pushUnit(ctx, boss, h, boss.pos, 1, false);
+      }
+      shieldUnit(ctx, boss, 28);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 4 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 1).filter((h) => inBoard(s, h)), vfx: 'smash' });
-      log(ctx, `${boss.name} roars at half health — pillars shatter into magma and its core surges (+24 Shield, +3 Empower)!`, 'enemy');
+      log(ctx, `${boss.name} roars at half health — pillars shatter into magma, nearby foes are thrown back, and its core surges (+28 Shield, +4 Empower)!`, 'enemy');
       break;
     }
     case 'crypt_weaver': {
       const nearHeroes = livingUnits(s, 'hero').filter((h) => hexDistance(boss.pos, h.pos) <= 2);
       for (const h of nearHeroes) applyStatus(ctx, h, { status: 'root', duration: 1 }, boss.id);
-      placeSummons(ctx, boss, 'thrall', boss.pos, 2);
-      shieldUnit(ctx, boss, 20);
+      placeSummons(ctx, boss, 'blight_hound', boss.pos, 2);
+      shieldUnit(ctx, boss, 26);
       applyStatus(ctx, boss, { status: 'haste', duration: 2, potency: 2 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'frost' });
-      log(ctx, `${boss.name} shrieks in frenzy — ossified webs snare nearby foes and broodlings burst forth!`, 'enemy');
+      log(ctx, `${boss.name} shrieks in frenzy — ossified webs snare nearby foes and ravenous hounds surge forth!`, 'enemy');
       break;
     }
     case 'ashen_hierophant': {
@@ -798,9 +806,13 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
           emit(ctx, { type: 'TERRAIN', at: h, terrain: 'barrel' });
         }
       }
-      shieldUnit(ctx, boss, 22);
+      for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) <= 2)) {
+        applyStatus(ctx, h, { status: 'burn', duration: 2, potency: 3 }, boss.id);
+      }
+      shieldUnit(ctx, boss, 28);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'fire' });
-      log(ctx, `${boss.name}'s censer overflows — the sanctum floor cracks into lava and volatile oil barrels!`, 'enemy');
+      log(ctx, `${boss.name}'s censer overflows — the sanctum cracks into lava, volatile barrels erupt, and nearby foes catch fire (+28 Shield, +3 Empower)!`, 'enemy');
       break;
     }
     case 'lich': {
@@ -809,10 +821,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         for (let i = 0; i < wallKeys.length; i += 2) s.edges[wallKeys[i]] = 'chasm';
       }
       placeSummons(ctx, boss, 'essence_devourer', boss.pos, 2);
-      shieldUnit(ctx, boss, 60);
+      shieldUnit(ctx, boss, 70);
       applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 5 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'void' });
-      log(ctx, `${boss.name} shatters the sanctum walls into open chasm and calls Essence Devourers (+60 Shield, +5 Empower)!`, 'enemy');
+      log(ctx, `${boss.name} shatters the sanctum walls into open chasm and calls Essence Devourers (+70 Shield, +5 Empower)!`, 'enemy');
       break;
     }
     case 'drowned_leviathan': {
@@ -827,10 +839,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         applyStatus(ctx, h, { status: 'chill', duration: 2, potency: 2 }, boss.id);
       }
       placeSummons(ctx, boss, 'drowned_templar', boss.pos, 1);
-      shieldUnit(ctx, boss, 45);
-      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 4 }, boss.id);
+      shieldUnit(ctx, boss, 38);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'frost' });
-      log(ctx, `${boss.name} surges from the flooded abyss — freezing surf batters the floor and a Drowned Templar rises (+45 Shield)!`, 'enemy');
+      log(ctx, `${boss.name} surges from the flooded abyss — freezing surf batters the floor and a Drowned Templar rises (+38 Shield)!`, 'enemy');
       break;
     }
     case 'architect_of_ruin': {
@@ -849,10 +861,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
           emit(ctx, { type: 'TERRAIN', at: h, terrain: 'ley_conduit' });
         }
       }
-      shieldUnit(ctx, boss, 65);
+      shieldUnit(ctx, boss, 75);
       applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 5 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'arcane' });
-      log(ctx, `${boss.name} reconfigures the sanctum — Storm Pylons and Ley Conduits erupt from the stone (+65 Shield, +5 Empower)!`, 'enemy');
+      log(ctx, `${boss.name} reconfigures the sanctum — Storm Pylons and Ley Conduits erupt from the stone (+75 Shield, +5 Empower)!`, 'enemy');
       break;
     }
     case 'abyssal_maw': {
@@ -864,10 +876,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         }
       }
       placeSummons(ctx, boss, 'essence_devourer', boss.pos, 2);
-      shieldUnit(ctx, boss, 55);
+      shieldUnit(ctx, boss, 65);
       applyStatus(ctx, boss, { status: 'haste', duration: 2, potency: 2 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'void' });
-      log(ctx, `${boss.name} splits the abyss wide — bottomless pits yawn open and Essence Devourers swarm forth (+55 Shield, +2 Haste)!`, 'enemy');
+      log(ctx, `${boss.name} splits the abyss wide — bottomless pits yawn open and Essence Devourers swarm forth (+65 Shield, +2 Haste)!`, 'enemy');
       break;
     }
     case 'bone_monarch': {
@@ -875,10 +887,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         pushUnit(ctx, boss, h, boss.pos, 1, false);
       }
       placeSummons(ctx, boss, 'shieldbearer', boss.pos, 1);
-      shieldUnit(ctx, boss, 42);
-      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 4 }, boss.id);
+      shieldUnit(ctx, boss, 36);
+      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 1).filter((h) => inBoard(s, h)), vfx: 'smash' });
-      log(ctx, `${boss.name} raises the Royal Banner — honor guards march forth (+42 Shield, +4 Empower)!`, 'enemy');
+      log(ctx, `${boss.name} raises the Royal Banner — honor guards march forth (+36 Shield, +3 Empower)!`, 'enemy');
       break;
     }
     case 'fallen_seraph': {
@@ -892,10 +904,10 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
       for (const h of livingUnits(s, 'hero').filter((u) => hexDistance(boss.pos, u.pos) <= 2)) {
         applyStatus(ctx, h, { status: 'vulnerable', duration: 2 }, boss.id);
       }
-      shieldUnit(ctx, boss, 38);
+      shieldUnit(ctx, boss, 32);
       applyStatus(ctx, boss, { status: 'elusive', duration: 2, potency: 2 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'fire' });
-      log(ctx, `${boss.name} unfurls six eclipse wings — shadow and hellfire sweep the sanctum (+2 Elusive, +38 Shield)!`, 'enemy');
+      log(ctx, `${boss.name} unfurls six eclipse wings — shadow and hellfire sweep the sanctum (+2 Elusive, +32 Shield)!`, 'enemy');
       break;
     }
     default: {
@@ -1001,13 +1013,19 @@ function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: strin
     emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
     return;
   }
-  // Bosses and Elites never lose turns or movement to hard CC; Freeze downgrades to Chill instead.
+  // Bosses and Elites never lose turns or movement to hard CC; Freeze downgrades to Chill, and Taunt caps at 1 turn with 1-turn immunity afterward.
   if (u.boss || u.elite) {
     if (app.status === 'freeze' && !u.statusImmune?.includes('chill')) {
       app = { status: 'chill', duration: app.duration, potency: 1 };
     } else if (getStatus(app.status).preventsAction || getStatus(app.status).preventsMove) {
       emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
       return;
+    } else if (app.status === 'taunt') {
+      if ((u.tauntImmuneTurns ?? 0) > 0 || hasStatus(u, 'taunt')) {
+        emit(ctx, { type: 'SKIP', unitId: u.id, reason: 'Immune' });
+        return;
+      }
+      app = { ...app, duration: 1 };
     }
   }
   const def = getStatus(app.status);
@@ -1156,6 +1174,10 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
     emit(ctx, { type: 'SKIP', unitId: target.id, reason: 'Stable' });
     return;
   }
+  if (hasAttr(target, 'heavy') && distance < 2) {
+    emit(ctx, { type: 'SKIP', unitId: target.id, reason: 'Heavy' });
+    return;
+  }
   const away = directionBetween(origin, target.pos);
   const dir = pull ? (away + 3) % 6 : away;
   const steps = pull ? Math.min(distance, hexDistance(target.pos, origin)) : distance;
@@ -1209,6 +1231,63 @@ function pushUnit(ctx: Ctx, source: Unit, target: Unit, origin: Hex, distance: n
   }
   if (occupant) dealDamage(ctx, null, occupant, bumpDmg, 'bump');
   if (isBrazier(s, blockedBy)) toppleBrazier(ctx, blockedBy, target.pos);
+}
+
+/** Push or pull an oil barrel along a line; lava ignites it, pits/chasms swallow it, and unit collisions deal bump damage. */
+function pushBarrel(ctx: Ctx, source: Unit, barrelHex: Hex, origin: Hex, distance: number, pull: boolean): Hex | null {
+  const s = ctx.s;
+  if (!isBarrel(s, barrelHex) || hexEquals(origin, barrelHex)) return null;
+  const away = directionBetween(origin, barrelHex);
+  const dir = pull ? (away + 3) % 6 : away;
+  const steps = pull ? Math.min(distance, hexDistance(barrelHex, origin)) : distance;
+  const { path, blockedBy } = pushPath(
+    barrelHex,
+    dir,
+    steps,
+    (h) => (!inBoard(s, h) && edgeAt(s, h) !== 'chasm') || isObstacle(s, h) || !!unitAt(s, h),
+  );
+  let cur = barrelHex;
+  for (const step of path) {
+    const fromTile = tileAt(s, cur);
+    if (fromTile && fromTile.terrain === 'barrel') {
+      fromTile.terrain = 'floor';
+      emit(ctx, { type: 'TERRAIN', at: cur, terrain: 'floor' });
+    }
+    emit(ctx, { type: 'BARREL_PUSH', from: cur, to: step });
+    if (!inBoard(s, step)) {
+      log(ctx, 'An oil barrel plunges into the chasm!', 'hazard');
+      return null;
+    }
+    const destTile = tileAt(s, step);
+    if (!destTile) return null;
+    if (destTile.terrain === 'pit') {
+      log(ctx, 'An oil barrel plunges into a pit!', 'hazard');
+      return null;
+    }
+    if (destTile.terrain === 'lava') {
+      log(ctx, 'An oil barrel rolls into the lava and explodes!', 'hazard');
+      explode(ctx, step, BARREL_DAMAGE);
+      return null;
+    }
+    destTile.terrain = 'barrel';
+    emit(ctx, { type: 'TERRAIN', at: step, terrain: 'barrel' });
+    cur = step;
+  }
+  if (blockedBy) {
+    const occupant = unitAt(s, blockedBy);
+    const selfPullStop = pull && occupant?.id === source.id;
+    if (!selfPullStop) {
+      emit(ctx, { type: 'BARREL_BUMP', at: cur });
+      if (occupant) {
+        const bumpDmg = bumpDamageForRoom(s.room) + bumpDamageBonus(source);
+        emit(ctx, { type: 'BUMP', unitId: occupant.id, at: blockedBy });
+        dealDamage(ctx, null, occupant, bumpDmg, 'bump');
+      } else if (isBrazier(s, blockedBy)) {
+        toppleBrazier(ctx, blockedBy, cur);
+      }
+    }
+  }
+  return cur;
 }
 
 function tickStartOfTurn(ctx: Ctx, u: Unit): void {
@@ -1323,7 +1402,13 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
       // Checked before the blow lands, in case it kills or changes the target.
       const manaGain = effect.manaOnHit && foe && (!effect.manaOnHit.ifStatus || hasStatus(u, effect.manaOnHit.ifStatus)) ? effect.manaOnHit.amount : 0;
       const maliceGain = effect.maliceOnHit && foe && (!effect.maliceOnHit.ifStatus || hasStatus(u, effect.maliceOnHit.ifStatus)) ? effect.maliceOnHit.amount : 0;
-      const zealGain = effect.zealOnHit && foe && (!effect.zealOnHit.ifStatus || hasStatus(u, effect.zealOnHit.ifStatus)) ? effect.zealOnHit.amount : 0;
+      const zealGain =
+        effect.zealOnHit &&
+        foe &&
+        (!effect.zealOnHit.ifStatus || hasStatus(u, effect.zealOnHit.ifStatus)) &&
+        (!effect.zealOnHit.ifNoZealSpent || zealSpent === 0)
+          ? effect.zealOnHit.amount
+          : 0;
       const smiteBonus = def.id === 'c_smite' || def.id === 'c_zealous_strike' ? passiveTotal(caster.passives, 'smiteZealBonus') : 0;
       const maliceSpendBonus = maliceSpent > 0 ? passiveTotal(caster.passives, 'maliceSpendDamageBonus') * maliceSpent : 0;
       const base =
@@ -1526,6 +1611,7 @@ function resolveAbility(
   forced?: Hex[],
   zealBoost = 0,
   customDef?: AbilityDef,
+  stanceChoice?: StanceId,
 ): void {
   const s = ctx.s;
   const entry = customDef ? { inst: { id: customDef.id, level: 1, cooldown: 0 }, def: customDef } : abilityAt(caster, index);
@@ -1619,7 +1705,6 @@ function resolveAbility(
   // Each unit rolls once per attack; a miss, dodge or block shrugs off every harmful part of it.
   const attack = isAttack(def);
   const hits = new Map<string, boolean>();
-  const zealHelpedAllies = new Set<string>();
   const connects = (effect: Effect, u: Unit): boolean => {
     if (!attack || u.id === caster.id || !isHarmful(effect)) return true;
     let hit = hits.get(u.id);
@@ -1633,9 +1718,17 @@ function resolveAbility(
   for (const effect of def.effects) {
     if (!caster.alive) break;
     switch (effect.type) {
-      case 'stance':
-        enterStance(ctx, caster, effect.stance);
+      case 'stance': {
+        if (def.variableStance) {
+          if (free) break;
+          const current = caster.stance ?? 'sentinel';
+          const next = stanceChoice && stanceChoice !== current ? stanceChoice : STANCE_ORDER.find((id) => id !== current);
+          if (next) enterStance(ctx, caster, next);
+        } else {
+          enterStance(ctx, caster, effect.stance);
+        }
         break;
+      }
       case 'teleport': {
         const from = caster.pos;
         caster.pos = target;
@@ -1688,17 +1781,9 @@ function resolveAbility(
       default: {
         present();
         const inArea = unitIds.map((id) => getUnit(s, id)).filter((u): u is Unit => !!u && u.alive);
-        const helpfulEffect =
-          effect.type === 'heal' ||
-          effect.type === 'shield' ||
-          effect.type === 'cleanse' ||
-          (effect.type === 'status' && !getStatus(effect.status).harmful);
         for (const u of recipients(effect, caster, inArea, def)) {
           if (connects(effect, u)) {
             applyUnitEffect(ctx, caster, def, inst.level, effect, u, center, manaSpent, maliceSpent, zealSpent);
-            if (!free && (caster.maxZeal ?? 0) > 0 && helpfulEffect && u.id !== caster.id && u.team === caster.team) {
-              zealHelpedAllies.add(u.id);
-            }
           }
         }
       }
@@ -1719,6 +1804,39 @@ function resolveAbility(
   }
   // Fire sets off any oil barrel it touches.
   if (isFireAbility(def)) for (const h of affected) if (isBarrel(s, h)) igniteBarrel(ctx, h);
+  // Hero push/pull abilities (and meleePush passives) shove oil barrels unless fire already exploded them.
+  if (caster.team === 'hero' && caster.alive && !isFireAbility(def)) {
+    const pushEffects = def.effects.filter((e): e is Extract<Effect, { type: 'push' }> => e.type === 'push');
+    if (pushEffects.length > 0) {
+      const barrelHexes = affected.filter((h) => isBarrel(s, h));
+      for (const eff of pushEffects) {
+        const keepsReactionPush = (caster.passives ?? []).some(
+          (p) => p.kind === 'reactionPush' && p.abilityId === def.id && (caster.stance ?? 'sentinel') === p.stance,
+        );
+        if (caster.reacting && eff.skipOnReaction && !keepsReactionPush) continue;
+        const itemPush = (isMelee(def) && !eff.pull ? passiveTotal(caster.passives, 'meleePush') : 0) + passiveTotal(caster.passives, 'pushDistanceBonus');
+        const stancePush = !eff.pull && caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+        const dist = eff.distance + itemPush + stancePush;
+        for (let i = 0; i < barrelHexes.length; i++) {
+          const bh = barrelHexes[i];
+          if (!isBarrel(s, bh)) continue;
+          const origin = def.aoe.kind === 'radius' && !hexEquals(bh, center) ? center : caster.pos;
+          if (def.aoe.kind === 'radius' && hexEquals(bh, center) && eff.pull) continue;
+          present();
+          const nextHex = pushBarrel(ctx, caster, bh, origin, dist, !!eff.pull);
+          if (nextHex) barrelHexes[i] = nextHex;
+        }
+      }
+    } else if (shove > 0) {
+      const stancePush = caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+      for (const h of affected) {
+        if (!isBarrel(s, h)) continue;
+        const origin = def.aoe.kind === 'radius' && !hexEquals(h, center) ? center : caster.pos;
+        present();
+        pushBarrel(ctx, caster, h, origin, shove + stancePush, false);
+      }
+    }
+  }
   // Lightning discharges any Storm Pylon it touches (chaining to adjacent pylons once per cast).
   if (isLightningAbility(def)) {
     const triggeredPylons = new Set<string>();
@@ -1758,11 +1876,6 @@ function resolveAbility(
       const p = getAbility(a.id).passive;
       if (p?.kind === 'areaPrep' && foeHits >= p.minHits) gainPrep(ctx, caster, p.amount);
     }
-  }
-  // Cleric innate: helping an ally with a non-Zeal ability generates +1 Zeal per ally helped.
-  const spendsZeal = (def.zealCost ?? 0) > 0 || !!def.spendsAllZeal || zealSpent > 0;
-  if (!free && !spendsZeal && zealHelpedAllies.size > 0 && caster.alive) {
-    gainZeal(ctx, caster, zealHelpedAllies.size);
   }
   // Eternal Grace & Sunfire Chalice / Thurible of Grace: spending Zeal heals allies and/or shields caster.
   if (!free && zealSpent > 0 && caster.alive) {
@@ -1920,6 +2033,7 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
   }
   u.pushesThisTurn = 0;
   u.freeMoves = 0;
+  u.stanceShiftUsed = false;
   u.manaToApUsed = false;
   u.slipAwayUsed = false;
   if ((u.maxMalice ?? 0) > 0) {
@@ -1949,7 +2063,16 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
 function endUnitTurn(u: Unit): void {
   u.canTurn = false;
   u.freeMoves = 0;
-  if (u.alive) decrementStatuses(u);
+  if (!u.alive) return;
+  const hadTaunt = hasStatus(u, 'taunt');
+  decrementStatuses(u);
+  if (u.boss || u.elite) {
+    if (hadTaunt && !hasStatus(u, 'taunt')) {
+      u.tauntImmuneTurns = 1;
+    } else if ((u.tauntImmuneTurns ?? 0) > 0) {
+      u.tauntImmuneTurns = (u.tauntImmuneTurns ?? 0) - 1;
+    }
+  }
 }
 
 /** Ley Conduit: standing on an arcane conduit at the end of your turn grants Shield + class resource / Empower. */
@@ -1993,37 +2116,50 @@ function runEnemyTurn(ctx: Ctx, e: Unit): void {
     }
     return;
   }
-  let attacks = 0;
+  let hostileAttacks = 0;
   let moved = false;
   for (let guard = 0; guard < 6 && e.alive && e.ap > 0 && !checkEnd(ctx); guard++) {
     const here = planTurn(s, e.id, { stay: true });
+    const hereDef = here.abilityId ? getAbility(here.abilityId) : null;
+    const hereIsSelfBuff = !!hereDef && hereDef.target === 'self' && !isAttack(hereDef);
+    if (here.kind === 'attack' && here.abilityId && here.target && (!hereIsSelfBuff || moved)) {
+      const index = e.abilities.findIndex((a) => a.id === here.abilityId);
+      if (index >= 0 && canCast(e, index).ok && isValidTarget(s, e, getAbility(here.abilityId), here.target)) {
+        resolveAbility(ctx, e, index, here.target);
+        if (!hereIsSelfBuff) hostileAttacks++;
+        continue;
+      }
+    }
+    if ((e.maxAp <= 2 && hostileAttacks > 0) || moved || e.ap < MOVE_AP_COST) break;
+    const plan = planTurn(s, e.id);
+    if (plan.path.length > 0) {
+      e.ap -= MOVE_AP_COST;
+      moved = true;
+      const reacted = new Set<string>();
+      for (const step of plan.path) {
+        const from = e.pos;
+        e.pos = step;
+        faceUnit(ctx, e, facingToward(from, step, e.facing));
+        emit(ctx, { type: 'MOVE_STEP', unitId: e.id, from, to: step });
+        if (enterTile(ctx, e, step)) break;
+        triggerReactions(ctx, e, reacted);
+        // A reaction may kill, knock back, root or stun the mover mid-path.
+        if (!e.alive || !hexEquals(e.pos, step) || statusFlags(e).preventsMove) break;
+      }
+      continue;
+    }
     if (here.kind === 'attack' && here.abilityId && here.target) {
       const index = e.abilities.findIndex((a) => a.id === here.abilityId);
       if (index >= 0 && canCast(e, index).ok && isValidTarget(s, e, getAbility(here.abilityId), here.target)) {
         resolveAbility(ctx, e, index, here.target);
-        attacks++;
+        if (!hereIsSelfBuff) hostileAttacks++;
         continue;
       }
     }
-    if ((e.maxAp <= 2 && attacks > 0) || moved || e.ap < MOVE_AP_COST) break;
-    const plan = planTurn(s, e.id);
-    if (plan.path.length === 0) break;
-    e.ap -= MOVE_AP_COST;
-    moved = true;
-    const reacted = new Set<string>();
-    for (const step of plan.path) {
-      const from = e.pos;
-      e.pos = step;
-      faceUnit(ctx, e, facingToward(from, step, e.facing));
-      emit(ctx, { type: 'MOVE_STEP', unitId: e.id, from, to: step });
-      if (enterTile(ctx, e, step)) break;
-      triggerReactions(ctx, e, reacted);
-      // A reaction may kill, knock back, root or stun the mover mid-path.
-      if (!e.alive || !hexEquals(e.pos, step) || statusFlags(e).preventsMove) break;
-    }
+    break;
   }
   // An enemy that only moved ends its turn facing the closest hero (guarding its back).
-  if (attacks === 0 && moved && e.alive) {
+  if (hostileAttacks === 0 && moved && e.alive) {
     const foe = nearestFoe(s, e);
     if (foe) faceUnit(ctx, e, facingToward(e.pos, foe.pos, e.facing));
   }
@@ -2480,7 +2616,51 @@ function isHeroTurn(state: CombatState, unitId: string): boolean {
   return !!u && u.id === unitId && u.team === 'hero' && u.alive;
 }
 
-export function moveUnit(state: CombatState, unitId: string, dest: Hex): ActionResult {
+/** Sum of MP costs along `path` for `unit`. */
+function pathMoveCost(state: CombatState, path: Hex[], unit: Unit): number {
+  let cost = 0;
+  for (const h of path) cost += moveCost(state, h, unit);
+  return cost;
+}
+
+/** Whether `path` is a valid step-by-step walk for `unit` from its current position to `dest`. */
+function isValidMovePath(state: CombatState, unit: Unit, dest: Hex, path: Hex[], reach: Map<string, ReachNode>): boolean {
+  if (path.length === 0 || !hexEquals(path[path.length - 1], dest)) return false;
+  let prev = unit.pos;
+  let cost = 0;
+  for (const step of path) {
+    if (hexDistance(prev, step) !== 1 || !canEnterHex(state, step, unit, true)) return false;
+    cost += moveCost(state, step, unit);
+    if (cost > unit.mp) return false;
+    prev = step;
+  }
+  return reach.has(hexKey(dest));
+}
+
+/**
+ * Update the player's hovered movement path when the cursor moves to `hover`.
+ * Hovering a hex adjacent to the current path tip extends the path if within MP;
+ * hovering a hex already in the path backtracks to it; jumping directly to a
+ * non-adjacent hex falls back to the shortest reachable path.
+ */
+export function nextHoverPath(state: CombatState, unitId: string, prevPath: Hex[], hover: Hex | null): Hex[] {
+  if (!hover) return [];
+  const u = getUnit(state, unitId);
+  if (!u || !u.alive || !isHeroTurn(state, unitId)) return [];
+  if (hexEquals(hover, u.pos)) return [];
+  const idx = prevPath.findIndex((p) => hexEquals(p, hover));
+  if (idx !== -1) return prevPath.slice(0, idx + 1);
+  const { reach } = heroMoveOptions(state, unitId);
+  if (reach.size === 0) return [];
+  const tip = prevPath.length > 0 ? prevPath[prevPath.length - 1] : u.pos;
+  if (hexDistance(tip, hover) === 1 && canEnterHex(state, hover, u, true)) {
+    const next = [...prevPath, hover];
+    if (pathMoveCost(state, next, u) <= u.mp) return next;
+  }
+  return reach.has(hexKey(hover)) ? pathFromReach(reach, hexKey(hover)) : [];
+}
+
+export function moveUnit(state: CombatState, unitId: string, dest: Hex, customPath?: Hex[]): ActionResult {
   if (!isHeroTurn(state, unitId)) return fail(state, 'Not your turn');
   const s = cloneCombat(state);
   const u = getUnit(s, unitId);
@@ -2488,6 +2668,7 @@ export function moveUnit(state: CombatState, unitId: string, dest: Hex): ActionR
   const { reach, destinations } = heroMoveOptions(s, unitId);
   const key = hexKey(dest);
   if (!destinations.has(key)) return fail(state, 'Unreachable');
+  const steps = customPath && isValidMovePath(s, u, dest, customPath, reach) ? customPath : pathFromReach(reach, key);
   const snapshot = cloneCombat(state);
   snapshot.undo = [];
   s.undo = [...state.undo, snapshot];
@@ -2507,7 +2688,7 @@ export function moveUnit(state: CombatState, unitId: string, dest: Hex): ActionR
     }
   }
   u.canTurn = true;
-  for (const step of pathFromReach(reach, key)) {
+  for (const step of steps) {
     const from = u.pos;
     u.pos = step;
     faceUnit(ctx, u, facingToward(from, step, u.facing));
@@ -2554,18 +2735,25 @@ export function switchHero(state: CombatState, heroId: string): ActionResult {
   return { ok: true, state: s, events: [{ type: 'TURN', unitId: heroId }] };
 }
 
-export function useAbility(state: CombatState, unitId: string, index: number, target: Hex, zealBoost = 0): ActionResult {
+export function useAbility(
+  state: CombatState,
+  unitId: string,
+  index: number,
+  target: Hex,
+  zealBoost = 0,
+  stanceChoice?: StanceId,
+): ActionResult {
   if (!isHeroTurn(state, unitId)) return fail(state, 'Not your turn');
   const s = cloneCombat(state);
   const u = getUnit(s, unitId);
   if (!u || u.team !== 'hero') return fail(state, 'Invalid unit');
-  const check = canCast(u, index, zealBoost);
+  const check = canCast(u, index, zealBoost, stanceChoice);
   if (!check.ok) return fail(state, check.reason ?? 'Cannot cast');
   const entry = abilityAt(u, index);
   if (!entry || !isValidTarget(s, u, entry.def, target)) return fail(state, 'Invalid target');
   const ctx: Ctx = { s, events: [] };
   s.undo = [];
-  resolveAbility(ctx, u, index, target, false, undefined, zealBoost);
+  resolveAbility(ctx, u, index, target, false, undefined, zealBoost, undefined, stanceChoice);
   // A missed attack (nothing touched, nothing placed, caster didn't move) can be taken back like a move.
   if (isWhiff(ctx.events)) {
     const snapshot = cloneCombat(state);
@@ -2710,6 +2898,38 @@ export function slipAwayHero(state: CombatState): ActionResult {
   return { ok: true, state: s, events: ctx.events };
 }
 
+/** Why the active Guardian can't manually shift stances right now, or null if they can. */
+export function shiftStanceIssue(state: CombatState, unitId: string, stance?: StanceId): string | null {
+  const u = getUnit(state, unitId);
+  if (!u || !isHeroTurn(state, unitId)) return 'Not your turn';
+  if (u.defId !== 'guardian') return 'Guardian only';
+  if (statusFlags(u).preventsAction) return "Can't act";
+  if (u.stanceShiftUsed) return 'Already shifted this turn';
+  if (u.ap < GUARDIAN_STANCE_SHIFT_AP) return 'No AP left';
+  if (stance && (u.stance ?? 'sentinel') === stance) return 'Already in this stance';
+  return null;
+}
+
+/** Guardian innate: spend 1 AP (once per turn) to shift into any other stance. */
+export function shiftStanceHero(state: CombatState, stance: StanceId): ActionResult {
+  const u = activeUnit(state);
+  if (!u || u.team !== 'hero') return fail(state, 'Not your turn');
+  const issue = shiftStanceIssue(state, u.id, stance);
+  if (issue) return fail(state, issue);
+  const s = cloneCombat(state);
+  const ctx: Ctx = { s, events: [] };
+  const hero = getUnit(s, u.id);
+  if (hero) {
+    s.undo = [];
+    hero.ap -= GUARDIAN_STANCE_SHIFT_AP;
+    hero.stanceShiftUsed = true;
+    hero.canTurn = false;
+    enterStance(ctx, hero, stance);
+    afterHeroAction(ctx, hero.id);
+  }
+  return { ok: true, state: s, events: ctx.events };
+}
+
 export interface VaultPreviewOutcome {
   featureId: string;
   pos: Hex;
@@ -2718,10 +2938,33 @@ export interface VaultPreviewOutcome {
   damage?: number;
 }
 
+export interface BarrelPushPreview {
+  from: Hex;
+  path: Hex[];
+  bumped?: boolean;
+}
+
+function summarizeBarrelPushes(events: CombatEvent[]): BarrelPushPreview[] {
+  const out: BarrelPushPreview[] = [];
+  for (const e of events) {
+    if (e.type === 'BARREL_PUSH') {
+      const existing = out.find((b) => hexEquals(b.path[b.path.length - 1] ?? b.from, e.from));
+      if (existing) existing.path.push(e.to);
+      else out.push({ from: e.from, path: [e.to] });
+    } else if (e.type === 'BARREL_BUMP') {
+      const existing = out.find((b) => hexEquals(b.path[b.path.length - 1] ?? b.from, e.at));
+      if (existing) existing.bumped = true;
+      else out.push({ from: e.at, path: [], bumped: true });
+    }
+  }
+  return out;
+}
+
 export interface AbilityPreview {
   valid: boolean;
   affected: Hex[];
   outcomes: Record<string, Outcome>;
+  barrelPushes?: BarrelPushPreview[];
   casterTo?: Hex;
   trapAt?: Hex;
   summonAt: Hex[];
@@ -2729,19 +2972,27 @@ export interface AbilityPreview {
 }
 
 /** Dry-run an ability on a copy of the state to preview AoE, pushes and numbers. */
-export function previewAbility(state: CombatState, unitId: string, index: number, target: Hex, zealBoost = 0): AbilityPreview {
+export function previewAbility(
+  state: CombatState,
+  unitId: string,
+  index: number,
+  target: Hex,
+  zealBoost = 0,
+  stanceChoice?: StanceId,
+): AbilityPreview {
   const none: AbilityPreview = { valid: false, affected: [], outcomes: {}, summonAt: [] };
   const sim = cloneCombat(state);
   const u = getUnit(sim, unitId);
-  if (!u || !canCast(u, index, zealBoost).ok) return none;
+  if (!u || !canCast(u, index, zealBoost, stanceChoice).ok) return none;
   const entry = abilityAt(u, index);
   if (!entry || !isValidTarget(sim, u, entry.def, target)) return none;
   const start = u.pos;
   const affected = affectedHexes(sim, u, entry.def, target);
   const ctx: Ctx = { s: sim, events: [], assumeHit: true };
-  resolveAbility(ctx, u, index, target, false, undefined, zealBoost);
+  resolveAbility(ctx, u, index, target, false, undefined, zealBoost, undefined, stanceChoice);
   const trap = ctx.events.find((e) => e.type === 'TRAP_PLACED');
   const outcomes = summarizeOutcomes(ctx.events);
+  const barrelPushes = summarizeBarrelPushes(ctx.events);
   const vaultOutcomes: VaultPreviewOutcome[] = ctx.events.flatMap((e) =>
     e.type === 'VAULT_FEATURE' && (e.outcome === 'claimed' || e.outcome === 'smashed') && e.item
       ? [
@@ -2785,6 +3036,7 @@ export function previewAbility(state: CombatState, unitId: string, index: number
     valid: true,
     affected: previewAffected,
     outcomes,
+    ...(barrelPushes.length > 0 ? { barrelPushes } : {}),
     casterTo: hexEquals(start, u.pos) ? undefined : u.pos,
     trapAt: trap && trap.type === 'TRAP_PLACED' ? trap.trap.pos : undefined,
     summonAt: ctx.events.flatMap((e) => (e.type === 'SUMMON' ? [e.unit.pos] : [])),
@@ -2837,6 +3089,7 @@ export function previewConsumable(state: CombatState, unitId: string, itemUid: s
   u.consumables = (u.consumables ?? []).filter((c) => c.uid !== itemUid);
   resolveAbility(ctx, u, -1, target, false, undefined, 0, def);
   const outcomes = summarizeOutcomes(ctx.events);
+  const barrelPushes = summarizeBarrelPushes(ctx.events);
   const affectedSet = new Set(affected.map(hexKey));
   const previewAffected = [...affected];
   for (const e of ctx.events) {
@@ -2849,6 +3102,7 @@ export function previewConsumable(state: CombatState, unitId: string, itemUid: s
     valid: true,
     affected: previewAffected,
     outcomes,
+    ...(barrelPushes.length > 0 ? { barrelPushes } : {}),
     casterTo: hexEquals(start, u.pos) ? undefined : u.pos,
     summonAt: ctx.events.flatMap((e) => (e.type === 'SUMMON' ? [e.unit.pos] : [])),
   };

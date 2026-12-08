@@ -50,6 +50,9 @@ export function ActionPreview3D({ combat, o, hoverHex, heightOf }: { combat: Com
             const u = getUnit(combat, id);
             return u && out.pushPath.length > 0 ? <PushArrow key={id} from={u.pos} path={out.pushPath} heightOf={heightOf} /> : null;
           })}
+          {(preview.barrelPushes ?? []).map((bp, i) =>
+            bp.path.length > 0 ? <PushArrow key={`bp-${i}`} from={bp.from} path={bp.path} heightOf={heightOf} /> : null,
+          )}
           {preview.casterTo && (
             <mesh position={at(preview.casterTo, heightOf(preview.casterTo) + 0.05)} rotation={[-Math.PI / 2, 0, 0]} raycast={noRaycast} renderOrder={20}>
               <ringGeometry args={[0.5, 0.6, 40]} />

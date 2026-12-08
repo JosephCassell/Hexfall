@@ -40,6 +40,7 @@ describe('collapsing vault', () => {
     const c = clearGuards(createVaultCombat(party, 2, 42));
     const cleric = c.units.find((u) => u.defId === 'cleric')!;
     const guardian = c.units.find((u) => u.defId === 'guardian')!;
+    cleric.zeal = 1;
 
     // Place a reliquary and a frozenChest adjacent to the heroes for deterministic testing.
     c.vault!.features = [

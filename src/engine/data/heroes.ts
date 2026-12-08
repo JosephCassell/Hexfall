@@ -46,8 +46,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     ],
     innate: {
       name: 'Bulwark Born',
-      description:
-        'Start every combat with 5 Shield. Gain +4 Shield when you Guard, and +3 Shield when you push an enemy. Shifts between Sentinel (auto-Guard 1 on turn end; leaving grants +1 free move), Bastion (+2 Armor, +4 Shield on turn end; leaving grants +1 AP & +2 MP), and Vanguard (+50% attack damage & +1 Push; take +50% damage & half Shield gained; leaving heals 6 HP and Taunts adjacent foes).',
+      description: 'Start every combat with 3 Shield. Gain +4 Shield when you Guard, and +3 Shield when you push an enemy. Once per turn, spend 1 AP to shift to any stance.',
     },
     names: ['Brann', 'Helga', 'Torvald', 'Ysolde'],
   },
@@ -113,7 +112,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     color: '#c084fc',
     accent: '#e9d5ff',
     maxHp: 22,
-    mp: 4,
+    mp: 3,
     ap: 2,
     initiative: 4,
     starting: ['m_entangle', 'm_fireball'],
@@ -245,7 +244,7 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassDef> = {
     innate: {
       name: 'Righteous Zeal',
       description:
-        'Hold up to 6 Zeal (persists between turns). Healing, shielding, cleansing or buffing an ally with a non-Zeal skill generates +1 Zeal. Spend Zeal on miracles, or infuse Smite (+2 damage per Zeal added).',
+        'Hold up to 6 Zeal (persists between turns). Hitting an enemy with Smite (without infusing Zeal) generates +1 Zeal. Spend Zeal on Mend (1+ Zeal, +2 HP per Zeal) and miracles, or infuse Smite (+2 damage per Zeal).',
     },
     names: ['Aurelia', 'Benedikt', 'Solenne', 'Osric'],
   },

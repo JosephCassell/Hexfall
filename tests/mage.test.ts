@@ -114,7 +114,7 @@ describe('mage leyline AoE & unbound focus', () => {
     expect(dmgHigh - dmgLow).toBe(8); // 2 extra mana * 4 perManaSpent
   });
 
-  it('Arcane Tempest pulls enemies, deals AoE damage, and weakens them', () => {
+  it('Arcane Tempest pulls all units in the area (including allies), deals AoE damage, and weakens them', () => {
     const mage = withAbilities(makeUnit('m', 'mage', hex(0, 3), { mana: 3 }), 'm_arcane_tempest');
     const ally = makeUnit('a', 'guardian', hex(0, 1), { hp: 40, maxHp: 40 });
     const foe = makeUnit('e', 'thrall', hex(0, -1), { hp: 30, maxHp: 30 });
@@ -125,7 +125,8 @@ describe('mage leyline AoE & unbound focus', () => {
     expect(foeAfter.hp).toBeLessThan(30);
     expect(foeAfter.pos).toEqual(hex(0, 0));
     expect(foeAfter.statuses.some((st) => st.id === 'weaken')).toBe(true);
-    expect(allyAfter.hp).toBe(40); // affects: 'enemies' spares allies
+    expect(allyAfter.hp).toBeLessThan(40);
+    expect(allyAfter.statuses.some((st) => st.id === 'weaken')).toBe(true);
   });
 
   it('AoE mage item passives boost area damage and restore mana on multi-hits', () => {
@@ -169,7 +170,8 @@ describe('mage hexbinder CC & combo setup', () => {
     const ally = withAbilities(makeUnit('a', 'guardian', hex(0, 1)), 'g_shield_bash');
     const foe = makeUnit('e', 'thrall', hex(0, 0), { hp: 50, maxHp: 50 });
 
-    const s1 = useAbility(combatState([mage, ally, foe]), 'm', 0, hex(0, 0)).state;
+    // Aim behind the foe at (0, -1) so radius 1 catches foe (0, 0) without freezing ally at (0, 1).
+    const s1 = useAbility(combatState([mage, ally, foe]), 'm', 0, hex(0, -1)).state;
     const frozenFoe = s1.units.find((u) => u.id === 'e')!;
     expect(frozenFoe.statuses.some((st) => st.id === 'freeze')).toBe(true);
     expect(frozenFoe.statuses.some((st) => st.id === 'vulnerable')).toBe(true);

@@ -25,13 +25,14 @@ export const ARCHER_PREP = 1;
 export const STEADY_CRIT_BONUS = 20;
 export const MAGE_BONUS_MAX_MANA = 1;
 export const MAGE_MANA_TO_AP_COST = 4;
-export const GUARDIAN_START_SHIELD = 5;
+export const GUARDIAN_START_SHIELD = 3;
 export const GUARDIAN_GUARD_SHIELD = 4;
 export const GUARDIAN_PUSH_SHIELD = 3;
+export const GUARDIAN_STANCE_SHIFT_AP = 1;
 /** Guardian Stances. */
-export const BASTION_ARMOR = 2;
+export const BASTION_ARMOR = 1;
 export const BASTION_DAMAGE_MULT = 0.75;
-export const BASTION_END_SHIELD = 4;
+export const BASTION_END_SHIELD = 2;
 export const BASTION_EXIT_AP = 1;
 export const BASTION_EXIT_MP = 2;
 export const VANGUARD_DAMAGE_MULT = 1.5;
@@ -41,7 +42,7 @@ export const SENTINEL_END_GUARD = 1;
 export const SENTINEL_EXIT_FREE_MOVES = 1;
 export const VANGUARD_EXIT_HEAL = 6;
 export const VANGUARD_EXIT_TAUNT_DURATION = 1;
-/** Cleric Zeal: starts at 0, +1 when helping an ally with a non-Zeal skill, persists across turns. */
+/** Cleric Zeal: starts at 0, gained by striking foes with Smite (uninfused) and Templar attacks, persists across turns. */
 export const MAX_ZEAL = 6;
 export const ZEAL_CEILING = 8;
 /** Meditate: spend 2 AP (from round 2 onward) to gain +1 Mana and end the turn. */
@@ -115,7 +116,7 @@ export const FRAIL_MELEE_MULT = 1.5;
 export const FRAIL_BLEED_MULT = 1.5;
 export const EXPOSED_CORE_MULT = 1.5;
 
-export const POST_ROOM_HEAL_PCT = 0.2;
+export const POST_ROOM_HEAL_PCT = 0.1;
 export const REVIVE_HP_PCT = 0.25;
 export const BOSS_REVIVE_HP_PCT = 0.5;
 export const DRAFT_CHOICES = 3;
@@ -151,11 +152,11 @@ export const AMBUSH_CHANCE = 0.05;
 /** Spaces in a hero's backpack (one item each); worn items sit in equipment slots instead. */
 export const BACKPACK_SIZE = 10;
 /** Fraction of max HP a healing spring restores to living heroes (it no longer revives the fallen). */
-export const SPRING_HEAL_PCT = 0.5;
+export const SPRING_HEAL_PCT = 0.35;
 /** Doors offered at each fork in the path. */
 export const PATH_CHOICES = 3;
-/** Campfire: Rest heals all of max HP; Sharpen empowers the next fight by this much. */
-export const CAMPFIRE_REST_PCT = 1;
+/** Campfire: Rest heals a share of max HP; Sharpen empowers the next fight by this much. */
+export const CAMPFIRE_REST_PCT = 0.6;
 export const CAMPFIRE_SHARPEN = 2;
 /** Blood shrine: share of max HP a blood pact costs. */
 export const BLOOD_PACT_PCT = 0.4;

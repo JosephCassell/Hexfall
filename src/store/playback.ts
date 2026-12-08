@@ -5,12 +5,12 @@ import { getAbility } from '../engine/data/abilities';
 import { getStance } from '../engine/data/stances';
 import { getStatus } from '../engine/data/statuses';
 import { COMBOS } from '../engine/combos';
-import { hexDistance, hexKey, type Hex } from '../engine/hex';
+import { hexDistance, hexEquals, hexKey, type Hex } from '../engine/hex';
 import { getUnit } from '../engine/state';
 import { getEnemy } from '../engine/data/enemies';
 import { speedBonusGold } from '../engine/run';
 import type { ComboId, CombatEvent, DamageSource, StatusId, VfxKind } from '../engine/types';
-import { hexToWorld } from '../ui/layout';
+import { hexNoise, hexToWorld } from '../ui/layout';
 import type { Fx, GameState, LogEntry, UnitView } from './gameStore';
 
 type Get = () => GameState;
@@ -105,8 +105,10 @@ function delayFor(e: CombatEvent, next: CombatEvent | undefined): number {
     case 'AOE':
       return 200;
     case 'PUSH':
+    case 'BARREL_PUSH':
       return 130;
     case 'BUMP':
+    case 'BARREL_BUMP':
       return 140;
     case 'DEATH':
       return 380;
@@ -231,6 +233,7 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
     case 'TRAP_TRIGGERED':
       return 'trap';
     case 'BUMP':
+    case 'BARREL_BUMP':
       return 'bump';
     case 'MOVE_STEP': {
       const u = unitOf(e.unitId);
@@ -239,6 +242,7 @@ function soundFor(e: CombatEvent, get: Get): Sfx | null {
       return 'step';
     }
     case 'PUSH':
+    case 'BARREL_PUSH':
       return 'step';
     case 'RESOURCE':
       return 'buff';
@@ -505,7 +509,35 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
     case 'REACTION':
       floatAt(get, set, e.unitId, 'Reaction!', 'ability', '#38bdf8', 34);
       break;
+    case 'BARREL_PUSH': {
+      const fromKey = hexKey(e.from);
+      const list = get().movingBarrels;
+      const idx = list.findIndex((b) => hexEquals(b.pos, e.from));
+      const next =
+        idx !== -1
+          ? list.map((b, i) => (i === idx ? { ...b, from: e.from, pos: e.to, tick: b.tick + 1 } : b))
+          : [
+              ...list,
+              {
+                id: `mb-${fromKey}-${Date.now()}-${Math.random()}`,
+                from: e.from,
+                pos: e.to,
+                rotY: hexNoise(e.from) * Math.PI * 2,
+                tick: 1,
+              },
+            ];
+      set({
+        ghostBarrels: get().ghostBarrels.filter((g) => g !== fromKey),
+        movingBarrels: next,
+      });
+      break;
+    }
+    case 'BARREL_BUMP': {
+      addFx(get, set, { kind: 'poof', at: e.at, color: '#fbbf24' }, 450);
+      break;
+    }
     case 'EXPLODE': {
+      set({ movingBarrels: get().movingBarrels.filter((b) => !hexEquals(b.pos, e.at)) });
       e.hexes.forEach((h) => {
         const d = floorDir(e.at, h);
         const angle = hexDistance(h, e.at) === 0 ? 0 : Math.atan2(d.z, d.x);

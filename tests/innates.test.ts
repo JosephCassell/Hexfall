@@ -163,18 +163,31 @@ describe('innate class passives', () => {
     expect(unit(guarded.state, 'g').shield).toBe(GUARDIAN_PUSH_SHIELD + GUARDIAN_GUARD_SHIELD);
   });
 
-  it('Cleric: helping an ally generates Zeal, and Smite can infuse chosen Zeal for +2 damage each', () => {
+  it('Cleric: uninfused Smite generates Zeal, Mend spends 1+ Zeal to heal, and Smite can infuse Zeal for +2 damage each', () => {
     const c = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: 0 }), 'c_mend', 'c_smite');
     const ally = makeUnit('a', 'guardian', hex(1, 2), { hp: 20, maxHp: 42 });
     const foe = makeUnit('e', 'ghoul', hex(0, 0), { hp: 40, maxHp: 40 });
     const s = combatState([c, ally, foe]);
 
-    const healed = useAbility(s, 'c', 0, hex(1, 2));
-    expect(healed.ok).toBe(true);
-    expect(unit(healed.state, 'c').zeal).toBe(1);
+    // Uninfused Smite generates +1 Zeal.
+    const smiteGain = useAbility({ ...s, sureHits: true }, 'c', 1, hex(0, 0), 0);
+    expect(smiteGain.ok).toBe(true);
+    expect(unit(smiteGain.state, 'c').zeal).toBe(1);
 
-    // Cast Smite infusing 1 Zeal -> 5 base + 2 = 7 damage, and spends 1 Zeal.
-    const smite = useAbility({ ...healed.state, rng: 7 }, 'c', 1, hex(0, 0), 1);
+    // Mend spends 1 Zeal to heal 4 HP (20 -> 24).
+    const healed = useAbility({ ...smiteGain.state, units: smiteGain.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2 } : u)) }, 'c', 0, hex(1, 2), 0);
+    expect(healed.ok).toBe(true);
+    expect(unit(healed.state, 'c').zeal).toBe(0);
+    expect(unit(healed.state, 'a').hp).toBe(24);
+
+    // Cast Smite infusing 1 Zeal -> 5 base + 2 = 7 damage, and spends 1 Zeal without refunding.
+    const smite = useAbility(
+      { ...healed.state, rng: 7, units: healed.state.units.map((u) => (u.id === 'c' ? { ...u, ap: 2, zeal: 1 } : u)) },
+      'c',
+      1,
+      hex(0, 0),
+      1,
+    );
     expect(smite.ok).toBe(true);
     expect(unit(smite.state, 'c').zeal).toBe(0);
     const dmg = smite.events.find((e) => e.type === 'DAMAGE');

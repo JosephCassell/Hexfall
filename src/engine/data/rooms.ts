@@ -123,7 +123,7 @@ const ACT_ENCOUNTERS: Record<ActNumber, ActEncounterPools> = {
       // Phalanx formation
       { item: ['dread_centurion', 'shieldbearer', 'bone_pikeman', 'skeleton_archer'], weight: 2 },
       // Siege shrine + undead swarm
-      { item: ['plague_cauldron', 'zombie', 'zombie', 'zombie', 'bloater', 'ghoul', 'thrall'], weight: 1.8 },
+      { item: ['plague_cauldron', 'bone_pikeman', 'ghoul', 'ghoul', 'zombie', 'zombie', 'hex_caster'], weight: 1.8 },
     ],
   },
   2: {
@@ -223,7 +223,7 @@ const ACT_ENCOUNTERS: Record<ActNumber, ActEncounterPools> = {
 /** Bespoke starting retinue for each Boss (ranging from 0 solo titans up to 6-unit legions). */
 export const BOSS_RETINUES: Record<string, readonly string[]> = {
   // Act I Bosses (Floor 10)
-  colossus: ['skeleton_archer', 'skeleton_archer'],
+  colossus: ['bone_pikeman', 'skeleton_archer', 'skeleton_archer'],
   crypt_weaver: ['blight_hound', 'ghoul', 'thrall', 'thrall'],
   ashen_hierophant: ['shieldbearer', 'ash_initiate', 'ash_initiate', 'bloater'],
   // Act II Bosses (Floor 20)
@@ -311,14 +311,18 @@ export const MAX_RADIUS = 7;
  * Board radius from encounter footprint: solo/small skirmishes stay tight (radius 4–5),
  * medium groups and bosses open up (radius 5–6), and large warbands/legions use radius 6–7.
  */
-export function roomRadius(enemies: string[], boss: string | null): number {
+export function roomRadius(enemies: string[], boss: string | null, room?: number): number {
   let footprint = boss ? 3.8 : 0;
+  let hasElite = false;
   for (const id of enemies) {
     const def = getEnemy(id);
+    if (def.elite) hasElite = true;
     const bulk = Math.min(0.6, Math.max(0, (def.maxHp - 18) / 40));
     footprint += 1 + bulk + (def.elite ? 1.5 : 0) + (def.attributes?.includes('big') ? 0.35 : 0);
   }
-  return footprint >= 8.0 ? 7 : footprint >= 4.8 ? 6 : footprint >= 3.4 ? 5 : MIN_RADIUS;
+  const radius = footprint >= 8.0 ? 7 : footprint >= 4.8 ? 6 : footprint >= 3.4 ? 5 : MIN_RADIUS;
+  if (!boss && hasElite && (room ?? 1) <= ACT_FLOORS) return Math.min(6, radius);
+  return radius;
 }
 
 /** Hex count of a board of radius r, relative to the smallest board (scales terrain counts). */
@@ -374,7 +378,7 @@ export function buildRoomSpec(room: number, rng: RngHolder, theme: RoomTheme = '
   const enemies = chosen.slice(0, MAX_ENEMIES_ON_BOARD - (boss ? 1 : 0));
 
   const hazard = theme === 'hazard';
-  const radius = roomRadius(enemies, boss);
+  const radius = roomRadius(enemies, boss, room);
   const area = areaFactor(radius);
   const scaled = (n: number) => Math.round(n * area);
   // The first room is walled in; later rooms may open onto a chasm (hazard rooms usually do).

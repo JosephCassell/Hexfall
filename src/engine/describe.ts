@@ -39,6 +39,7 @@ export function describeStatus(id: StatusId, potency: number, duration?: number)
 export const ATTRIBUTE_INFO: Record<UnitAttribute, { name: string; text: string }> = {
   flying: { name: 'Flying', text: 'Glides over lava, pits and traps without harm, and can stop on them. Knockback into a pit does nothing.' },
   big: { name: 'Big', text: 'Too big to fall into a pit: pushing it into one is like hitting a wall. Lava still burns it.' },
+  heavy: { name: 'Heavy', text: 'Too massive for light shoves: resists 1-hex pushes and pulls (requires push distance 2+).' },
   volatile: { name: 'Volatile', text: 'Bursts when set on fire, dealing damage and Burn to every unit next to it — its allies included.' },
   mindless: { name: 'Mindless', text: 'Always takes the shortest path to a hero — straight through lava and spikes, and even into pits.' },
   object: { name: 'Structure', text: 'Never moves, cannot be pushed or backstabbed, and is immune to Bleed, Burn, Freeze, Stun, Root and Taunt.' },
@@ -95,13 +96,22 @@ export function targetLabel(def: AbilityDef): string {
   }
 }
 
+/** True when `aoe` can hit multiple hexes (excludes single-target, chains, 0-radius bursts, and 1-hex lines). */
+function isMultiHexArea(aoe: AoEShape): boolean {
+  if (aoe.kind === 'single' || aoe.kind === 'chain') return false;
+  if (aoe.kind === 'radius' && aoe.radius === 0) return false;
+  if (aoe.kind === 'line' && aoe.length <= 1) return false;
+  return true;
+}
+
 function affectsSuffix(effect: Effect, def: AbilityDef): string {
   const affects = 'affects' in effect ? effect.affects : undefined;
   if (affects === 'caster') return ' to yourself';
-  const area = def.aoe.kind !== 'single' && def.aoe.kind !== 'chain';
+  const area = isMultiHexArea(def.aoe);
   if (affects === 'all') return area ? ' to all units in the area' : '';
   if (!area) return '';
   const harmful = effect.type === 'damage' || effect.type === 'push' || (effect.type === 'status' && getStatus(effect.status).harmful);
+  if (!affects && harmful && hasFriendlyFire(def)) return ' to all units in the area';
   if (affects === 'allies' || (!affects && !harmful)) return ' to allies in the area';
   return ' to enemies in the area';
 }
@@ -123,7 +133,6 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
   switch (effect.type) {
     case 'damage': {
       let text = `Deal ${scaledAmount(effect.amount, effect.perLevel, level)} damage${affectsSuffix(effect, def)}`;
-      if (hasFriendlyFire(def) && !effect.affects) text += ' — allies in the area are hit too';
       if (def.aoe.kind === 'chain') text += `, arcing to ${plural(def.aoe.jumps, 'more enemy')}`.replace('enemys', 'enemies');
       if (effect.bonusVsStatus) text += ` (+${effect.bonusVsStatus.amount} vs ${getStatus(effect.bonusVsStatus.status).name})`;
       if (effect.bonusInStance) text += ` (+${effect.bonusInStance.amount} in ${getStance(effect.bonusInStance.stance).name})`;
@@ -143,7 +152,7 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
         const mana = `+${effect.manaOnHit.amount} Mana`;
         text += effect.manaOnHit.ifStatus
           ? `. ${mana} if the target is ${getStatus(effect.manaOnHit.ifStatus).name}`
-          : def.aoe.kind === 'single'
+          : !isMultiHexArea(def.aoe)
             ? `. ${mana} on a hit`
             : `. ${mana} per enemy hit`;
       }
@@ -151,17 +160,18 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
         const malice = `+${effect.maliceOnHit.amount} Malice`;
         text += effect.maliceOnHit.ifStatus
           ? `. ${malice} if the target is ${getStatus(effect.maliceOnHit.ifStatus).name}`
-          : def.aoe.kind === 'single'
+          : !isMultiHexArea(def.aoe)
             ? `. ${malice} on a hit`
             : `. ${malice} per enemy hit`;
       }
       if (effect.zealOnHit) {
         const zeal = `+${effect.zealOnHit.amount} Zeal`;
+        const uninfused = effect.zealOnHit.ifNoZealSpent ? ' (if no Zeal is infused)' : '';
         text += effect.zealOnHit.ifStatus
-          ? `. ${zeal} if the target is ${getStatus(effect.zealOnHit.ifStatus).name}`
-          : def.aoe.kind === 'single'
-            ? `. ${zeal} on a hit`
-            : `. ${zeal} per enemy hit`;
+          ? `. ${zeal} if the target is ${getStatus(effect.zealOnHit.ifStatus).name}${uninfused}`
+          : !isMultiHexArea(def.aoe)
+            ? `. ${zeal} on a hit${uninfused}`
+            : `. ${zeal} per enemy hit${uninfused}`;
       }
       return `${text}.`;
     }
@@ -175,7 +185,7 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
     case 'push': {
       const note = effect.skipOnReaction ? ' (not on Guard reactions)' : '';
       return `${effect.pull ? 'Pull' : 'Push'} ${plural(effect.distance, 'hex').replace('hexs', 'hexes')}${
-        def.aoe.kind === 'radius' && def.target !== 'self' ? (effect.pull ? ' toward the center' : ' away from the center') : ''
+        def.aoe.kind === 'radius' && def.aoe.radius > 0 && def.target !== 'self' ? (effect.pull ? ' toward the center' : ' away from the center') : ''
       }${note}. Collisions deal ${BUMP_DAMAGE} / ${ACT2_BUMP_DAMAGE} / ${ACT3_BUMP_DAMAGE} damage (Acts I–III).`;
     }
     case 'status': {
@@ -199,6 +209,7 @@ export function describeEffect(effect: Effect, def: AbilityDef, level: number): 
     case 'clarity':
       return `Gain +${effect.amount} class resource (+${effect.amount} Mana, Malice, Zeal, or Prep this turn; Guardians gain +10 Shield and +2 Empower).`;
     case 'stance': {
+      if (def.variableStance) return 'Shift into another stance of your choice.';
       const st = getStance(effect.stance);
       return `Shift into ${st.name} stance (${st.summary}).`;
     }
@@ -384,11 +395,164 @@ export function describeAbility(id: string, level = 1): AbilityDescription {
       ...(def.spendsAllMana ? [`Spends all your Mana (at least ${def.manaCost}).`] : []),
       ...(def.spendsAllMalice ? [`Spends all your Malice (at least ${def.maliceCost ?? 1}).`] : []),
       ...(def.spendsAllZeal ? [`Spends all your Zeal (at least ${def.zealCost ?? 1}).`] : []),
-      ...(def.variableZeal ? ['Infuse: you may spend any amount of Zeal to empower this attack before casting.'] : []),
+      ...(def.variableZeal
+        ? [
+            def.zealCost
+              ? `Infuse: costs at least ${def.zealCost} Zeal; you may spend extra Zeal to empower this ability.`
+              : 'Infuse: you may spend any amount of Zeal to empower this ability before casting.',
+          ]
+        : []),
       ...(def.replaces?.length ? [`Can replace ${def.replaces.map((id) => getAbility(id).name).join(' / ')} as your basic attack (also used on Guard).`] : []),
       ...(isFireAbility(def) ? [`Fire: ignites oil barrels${allowsEmptyTarget(def) ? ' (you can aim straight at one)' : ''} and detonates Volatile foes.`] : []),
       ...(isLightningAbility(def) ? [`Lightning: discharges Storm Pylons${allowsEmptyTarget(def) ? ' (you can aim straight at one)' : ''} and triggers Conduit on Chilled or Frozen foes.`] : []),
     ],
+  };
+}
+
+export type AbilityKeywordTag = 'spellFocus' | 'areaAttack' | 'infuse' | 'fire' | 'lightning';
+
+export interface AbilityCardDescription extends AbilityDescription {
+  tags: AbilityKeywordTag[];
+}
+
+function describeStatusBrief(id: StatusId, potency: number, duration?: number, suffix = '', skipOnReaction = false): string {
+  const def = getStatus(id);
+  const showPotency =
+    potency > 0 &&
+    (def.damagePerTurn ||
+      def.healPerTurn ||
+      def.damageDealtFlat ||
+      def.mpBonus ||
+      def.mpPenalty ||
+      def.critBonus ||
+      ((def.guard || def.elusive) && potency > 1));
+  const potText = showPotency ? (def.critBonus ? ` +${potency}%` : ` ${potency}`) : '';
+  const notes: string[] = [];
+  if (duration !== undefined) notes.push(plural(duration, 'turn'));
+  if (skipOnReaction) notes.push('not on Guard');
+  const paren = notes.length > 0 ? ` (${notes.join(', ')})` : '';
+  return `Apply ${def.name}${potText}${paren}${suffix}.`;
+}
+
+/** Concise effect line for ability cards (hoverable terms carry full definitions). */
+export function describeEffectCompact(effect: Effect, def: AbilityDef, level: number): string {
+  switch (effect.type) {
+    case 'damage': {
+      let text = `Deal ${scaledAmount(effect.amount, effect.perLevel, level)} damage${affectsSuffix(effect, def)}`;
+      if (def.aoe.kind === 'chain') text += `, chains ${plural(def.aoe.jumps, 'time')}`;
+      if (effect.bonusVsStatus) text += ` (+${effect.bonusVsStatus.amount} vs ${getStatus(effect.bonusVsStatus.status).name})`;
+      if (effect.bonusInStance) text += ` (+${effect.bonusInStance.amount} in ${getStance(effect.bonusInStance.stance).name})`;
+      if (effect.perPushThisTurn) text += ` (+${effect.perPushThisTurn} per Push/Pull this turn)`;
+      if (effect.shieldRatio) text += ` (+${Math.round(effect.shieldRatio * 100)}% Shield)`;
+      if (effect.backstabBonus) text += ` (+${effect.backstabBonus} on Backstab)`;
+      if (effect.bonusVsShield) text += ` (+${effect.bonusVsShield} vs Shielded)`;
+      if (effect.bonusVsMage) text += ` (+${effect.bonusVsMage} vs Mages)`;
+      if (effect.critBonus) text += effect.critBonus >= 100 ? ' (always Crits)' : ` (+${effect.critBonus}% Crit)`;
+      if (effect.critBonusVsStatus) text += ` (+${effect.critBonusVsStatus.amount}% Crit vs ${getStatus(effect.critBonusVsStatus.status).name})`;
+      if (effect.perManaSpent) text += ` (+${effect.perManaSpent} per Mana)`;
+      if (effect.perMaliceSpent) text += ` (+${effect.perMaliceSpent} per Malice)`;
+      if (effect.perZealSpent) text += ` (+${effect.perZealSpent} per Zeal)`;
+      if (effect.refundApOnKill) text += `. Kill: +${effect.refundApOnKill} AP`;
+      if (effect.lifesteal) text += `, ${Math.round(effect.lifesteal * 100)}% Lifesteal`;
+      if (effect.manaOnHit) {
+        text += effect.manaOnHit.ifStatus
+          ? `. +${effect.manaOnHit.amount} Mana if ${getStatus(effect.manaOnHit.ifStatus).name}`
+          : `. +${effect.manaOnHit.amount} Mana ${!isMultiHexArea(def.aoe) ? 'on hit' : 'per hit'}`;
+      }
+      if (effect.maliceOnHit) {
+        text += effect.maliceOnHit.ifStatus
+          ? `. +${effect.maliceOnHit.amount} Malice if ${getStatus(effect.maliceOnHit.ifStatus).name}`
+          : `. +${effect.maliceOnHit.amount} Malice ${!isMultiHexArea(def.aoe) ? 'on hit' : 'per hit'}`;
+      }
+      if (effect.zealOnHit) {
+        const uninfused = effect.zealOnHit.ifNoZealSpent ? ' (0 Zeal infused)' : '';
+        text += effect.zealOnHit.ifStatus
+          ? `. +${effect.zealOnHit.amount} Zeal if ${getStatus(effect.zealOnHit.ifStatus).name}${uninfused}`
+          : `. +${effect.zealOnHit.amount} Zeal ${!isMultiHexArea(def.aoe) ? 'on hit' : 'per hit'}${uninfused}`;
+      }
+      return `${text}.`;
+    }
+    case 'heal': {
+      let text = `Restore ${scaledAmount(effect.amount, effect.perLevel, level)} HP${affectsSuffix(effect, def)}`;
+      if (effect.perZealSpent) text += ` (+${effect.perZealSpent} per Zeal)`;
+      return `${text}.`;
+    }
+    case 'shield':
+      return `Grant ${scaledAmount(effect.amount, effect.perLevel, level)} Shield${affectsSuffix(effect, def)}.`;
+    case 'push': {
+      const dir = def.aoe.kind === 'radius' && def.aoe.radius > 0 && def.target !== 'self' ? (effect.pull ? ' toward center' : ' away from center') : '';
+      const note = effect.skipOnReaction ? ' (not on Guard)' : '';
+      return `${effect.pull ? 'Pull' : 'Push'} ${plural(effect.distance, 'hex').replace('hexs', 'hexes')}${dir}${affectsSuffix(effect, def)}${note}.`;
+    }
+    case 'status': {
+      const potency = effect.potency !== undefined ? scaledAmount(effect.potency, effect.perLevel, level) : 0;
+      return describeStatusBrief(effect.status, potency, effect.duration, affectsSuffix(effect, def), !!effect.skipOnReaction);
+    }
+    case 'cleanse':
+      return 'Remove all harmful effects.';
+    case 'resource': {
+      const parts = [
+        effect.mp ? `+${effect.mp} MP` : '',
+        effect.ap ? `+${effect.ap} AP` : '',
+        effect.mana ? `+${effect.mana} Mana` : '',
+        effect.malice ? `+${effect.malice} Malice` : '',
+        effect.prep ? `+${effect.prep} Prep` : '',
+        effect.zeal ? `+${effect.zeal} Zeal` : '',
+      ].filter(Boolean);
+      return `Gain ${parts.join(' and ')}${effect.affects === 'allies' ? ' (target)' : ''}.`;
+    }
+    case 'clarity':
+      return `Gain +${effect.amount} class resource (Guardian: +10 Shield & +2 Empower).`;
+    case 'stance':
+      return def.variableStance ? 'Shift to chosen stance.' : `Shift to ${getStance(effect.stance).name}.`;
+    case 'teleport':
+      return 'Teleport to target hex.';
+    case 'dash':
+      return 'Dash along a clear line to target.';
+    case 'swap':
+      return 'Swap places with target.';
+    case 'trap': {
+      const dmg = scaledAmount(effect.damage, effect.perLevel, level);
+      const st = effect.status ? ` and ${getStatus(effect.status.status).name} (${plural(effect.status.duration, 'turn')})` : '';
+      const area = effect.radius ? ` in ${effect.radius}-hex radius` : '';
+      return `Place Trap: ${dmg} damage${st}${area}.`;
+    }
+    case 'summon':
+      return `Raise ${effect.count} ${getEnemy(effect.enemyId).name}${effect.count > 1 ? 's' : ''}.`;
+  }
+}
+
+/** Concise card description for tooltips: short bullets + hoverable keyword tags. */
+export function describeAbilityCard(id: string, level = 1): AbilityCardDescription {
+  const def = getAbility(id);
+  const tags: AbilityKeywordTag[] = [];
+  if (isAttack(def) && isAreaAttack(def)) tags.push('areaAttack');
+  if (def.spendsAllAp) tags.push('spellFocus');
+  if (def.variableZeal) tags.push('infuse');
+  if (isFireAbility(def)) tags.push('fire');
+  if (isLightningAbility(def)) tags.push('lightning');
+  return {
+    name: def.name,
+    level,
+    flavor: def.flavor,
+    apCost: def.apCost,
+    cooldown: def.cooldown,
+    range: rangeLabel(def),
+    target: targetLabel(def),
+    area: shapeLabel(def.aoe),
+    los: def.los,
+    effects: [
+      ...(def.telegraph
+        ? [`Wind-up: strikes next turn (interrupt: push or ${Math.round(def.telegraph.breakPct * 100)}% max HP dmg).`]
+        : []),
+      ...(def.passive ? [describePassive(def.passive, level)] : []),
+      ...def.effects.map((e) => describeEffectCompact(e, def, level)),
+      ...(def.spendsAllMana ? [`Spends all Mana (min ${def.manaCost}).`] : []),
+      ...(def.spendsAllMalice ? [`Spends all Malice (min ${def.maliceCost ?? 1}).`] : []),
+      ...(def.spendsAllZeal ? [`Spends all Zeal (min ${def.zealCost ?? 1}).`] : []),
+      ...(def.replaces?.length ? [`Replaces ${def.replaces.map((r) => getAbility(r).name).join(' / ')} (Basic Attack).`] : []),
+    ],
+    tags,
   };
 }
 

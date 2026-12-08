@@ -59,7 +59,7 @@ function HeroCard({ unit }: { unit: Unit }) {
             {(unit.maxMalice ?? 0) > 0 ? (
               <Pips value={unit.malice ?? 0} max={unit.maxMalice ?? 0} color="#fb7185" label="Malice" />
             ) : (unit.maxZeal ?? 0) > 0 ? (
-              <Pips value={unit.zeal ?? 0} max={unit.maxZeal ?? 0} color="#fde047" label="Zeal" />
+              <Pips value={unit.zeal ?? 0} max={unit.maxZeal ?? 0} color="#c084fc" label="Zeal" />
             ) : (unit.maxPrep ?? 0) > 0 ? (
               <Pips value={unit.prep ?? 0} max={unit.maxPrep ?? 0} color="#34d399" label="Prep" />
             ) : unit.stance ? (

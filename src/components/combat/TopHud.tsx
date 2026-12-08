@@ -92,8 +92,8 @@ export function TopHud() {
                     isActiveAct
                       ? 'border-violet-400/60 bg-violet-500/20 text-violet-100'
                       : isPastAct
-                        ? 'cursor-help border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:brightness-125'
-                        : 'cursor-help border-white/10 bg-white/[0.03] text-slate-500'
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:brightness-125'
+                        : 'border-white/10 bg-white/[0.03] text-slate-500'
                   }`}
                 >
                   <span>Act {ACT_LABELS[act].numeral}</span>
@@ -157,7 +157,7 @@ export function TopHud() {
                     const pip = (
                       <div
                         className={`flex items-center justify-center rounded-sm border text-[9px] font-bold transition-all ${
-                          record || boss ? 'cursor-help hover:brightness-150' : ''
+                          record || boss ? 'hover:brightness-150' : ''
                         } ${boss ? 'h-6 w-6' : 'h-4 w-4'} ${
                           current
                             ? 'border-violet-300 bg-violet-500/40 text-white shadow-[0_0_12px_rgba(139,92,246,0.8)]'
@@ -456,7 +456,7 @@ function BlessingChip({ id, summary }: { id: keyof typeof BLESSINGS; summary: st
         </div>
       }
     >
-      <div className="flex cursor-help flex-col leading-tight">
+      <div className="flex flex-col leading-tight">
         <span className="panel-title">Blessing</span>
         <span className={`flex items-center gap-1 text-[12px] font-semibold ${pact ? 'text-rose-200' : 'text-amber-200'}`}>
           <AbilityIcon icon={def.icon} size={13} />
@@ -488,7 +488,7 @@ function SpeedBonus({ par, pct, round }: { par: number; pct: number; round: numb
         </div>
       }
     >
-      <div className="flex cursor-help flex-col leading-tight">
+      <div className="flex flex-col leading-tight">
         <span className="panel-title">Speed</span>
         <span className={`font-display text-base ${pct > 0 ? 'text-emerald-300' : 'text-slate-500'}`}>
           {pct > 0 ? `+${Math.round(pct * 100)}%` : '—'}

@@ -1,12 +1,15 @@
 /** Props standing on tiles: rubble heaps, iron spikes and oil barrels. All instanced; positions from hexNoise. */
 
-import { useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import type { InstancedMesh } from 'three';
+import type { Group, InstancedMesh } from 'three';
 import { hexKey, keyToHex, type Hex } from '../../engine/hex';
+import { inBoard, tileAt } from '../../engine/state';
 import type { CombatState } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
-import { hexNoise, hexToWorld, tileTopY } from '../../ui/layout';
+import { EDGE_WALL_HEIGHT, edgeWallBaseY, hexNoise, hexToWorld, tileTopY } from '../../ui/layout';
+import { clamp01, easeOutCubic, moveSeconds } from '../units/motion';
 import { useInstances, type InstanceXform } from '../instancing';
 import { noRaycast, shared } from '../resources';
 import { hexFillGeometry, pitWellGeometry } from './geometry';
@@ -21,7 +24,7 @@ const spikeGeometry = () =>
     g.translate(0, 0.16, 0);
     return g;
   });
-const barrelGeometry = () =>
+export const barrelGeometry = () =>
   shared('geo:barrel', () => {
     const profile: [number, number][] = [
       [0, 0],
@@ -130,25 +133,105 @@ const brazierFlameGeometry = () =>
     return g;
   });
 
-const WALL_HEIGHT = 0.75;
 /**
  * Kept shallower than the plinth top (y = -TILE_DEPTH - 0.1 = -0.6): a chasm floor at the same height as the plinth
  * z-fights with it and flickers as the camera moves.
  */
 const CHASM_DEPTH = 0.56;
 /** A squat hex block of masonry; the ring of them reads as a wall. Base at y = 0, pointy-top like the tiles. */
-const wallGeometry = () =>
+export const wallGeometry = () =>
   shared('geo:edgewall', () => {
-    const g = new THREE.CylinderGeometry(0.9, 0.97, WALL_HEIGHT, 6);
-    g.translate(0, WALL_HEIGHT / 2, 0);
+    const g = new THREE.CylinderGeometry(0.9, 0.97, EDGE_WALL_HEIGHT, 6);
+    g.translate(0, EDGE_WALL_HEIGHT / 2, 0);
     return g;
   });
 
 /** Deterministic jitter in [-0.5, 0.5) for prop `i` on hex `h`. */
 const jitter = (h: Hex, i: number, salt: number) => hexNoise({ q: h.q * 7 + i * 13 + salt, r: h.r * 5 - i * 3 + salt }) - 0.5;
 
+/** Single oil barrel sliding between hexes during push/pull playback. */
+function MovingBarrel({
+  barrel,
+  combat,
+}: {
+  barrel: { id: string; from: Hex; pos: Hex; rotY: number; tick: number };
+  combat: CombatState;
+}) {
+  const gRef = useRef<Group>(null);
+  const posRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const animRef = useRef<{
+    fromX: number;
+    fromY: number;
+    fromZ: number;
+    toX: number;
+    toY: number;
+    toZ: number;
+    start: number;
+    duration: number;
+    falling: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const startW = hexToWorld(barrel.from);
+    const startY = tileTopY('barrel', barrel.from);
+    const cur = posRef.current ?? { x: startW.x, y: startY, z: startW.z };
+    const destW = hexToWorld(barrel.pos);
+    const destTile = tileAt(combat, barrel.pos);
+    const falling = !inBoard(combat, barrel.pos) || destTile?.terrain === 'pit';
+    const destY = falling ? -0.4 : tileTopY(destTile?.terrain ?? 'floor', barrel.pos);
+    animRef.current = {
+      fromX: cur.x,
+      fromY: cur.y,
+      fromZ: cur.z,
+      toX: destW.x,
+      toY: destY,
+      toZ: destW.z,
+      start: performance.now() / 1000,
+      duration: moveSeconds('push', 1, useGame.getState().speed),
+      falling,
+    };
+  }, [barrel.tick, barrel.pos, barrel.from, combat]);
+
+  useFrame(() => {
+    const g = gRef.current;
+    const anim = animRef.current;
+    if (!g || !anim) return;
+    const t = clamp01((performance.now() / 1000 - anim.start) / Math.max(0.001, anim.duration));
+    const e = easeOutCubic(t);
+    const x = anim.fromX + (anim.toX - anim.fromX) * e;
+    const z = anim.fromZ + (anim.toZ - anim.fromZ) * e;
+    const y = anim.falling
+      ? anim.fromY + (anim.toY - anim.fromY) * (t * t)
+      : anim.fromY + (anim.toY - anim.fromY) * e;
+    posRef.current = { x, y, z };
+    g.position.set(x, y, z);
+    g.rotation.set(anim.falling ? t * 0.7 : 0, barrel.rotY, 0);
+  });
+
+  const initW = hexToWorld(barrel.from);
+  const initY = tileTopY('barrel', barrel.from);
+  return (
+    <group ref={gRef} position={[initW.x, initY, initW.z]} rotation={[0, barrel.rotY, 0]}>
+      <mesh geometry={barrelGeometry()} castShadow receiveShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#7a3d1c" roughness={0.75} />
+      </mesh>
+      <mesh geometry={hoopGeometry()} position={[0, 0.14, 0]} castShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#2c2f36" roughness={0.4} metalness={0.8} />
+      </mesh>
+      <mesh geometry={hoopGeometry()} position={[0, 0.52, 0]} castShadow raycast={noRaycast}>
+        <meshStandardMaterial color="#2c2f36" roughness={0.4} metalness={0.8} />
+      </mesh>
+      <mesh geometry={capGeometry()} position={[0, 0.665, 0]} raycast={noRaycast}>
+        <meshStandardMaterial color="#1a1208" emissive="#7c2d12" emissiveIntensity={0.5} roughness={0.3} />
+      </mesh>
+    </group>
+  );
+}
+
 export function TerrainProps({ combat }: { combat: CombatState }) {
   const ghostBarrels = useGame((s) => s.ghostBarrels);
+  const hiddenBarrels = useGame((s) => s.hiddenBarrels);
+  const movingBarrels = useGame((s) => s.movingBarrels);
   const tiles = useMemo(() => Object.values(combat.tiles), [combat.tiles]);
   const max = tiles.length;
 
@@ -188,12 +271,16 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
   );
 
   const barrels = useMemo<InstanceXform[]>(() => {
-    const keys = new Set([...tiles.filter((t) => t.terrain === 'barrel').map((t) => hexKey(t.hex)), ...ghostBarrels]);
+    const hiddenSet = new Set(hiddenBarrels);
+    const keys = new Set([
+      ...tiles.filter((t) => t.terrain === 'barrel' && !hiddenSet.has(hexKey(t.hex))).map((t) => hexKey(t.hex)),
+      ...ghostBarrels,
+    ]);
     return [...keys].map((k) => {
       const h = keyToHex(k);
       return { ...hexToWorld(h), y: tileTopY('barrel', h), rotY: hexNoise(h) * Math.PI * 2 };
     });
-  }, [tiles, ghostBarrels]);
+  }, [tiles, ghostBarrels, hiddenBarrels]);
   const hoops = useMemo<InstanceXform[]>(() => barrels.flatMap((b) => [{ ...b, y: b.y + 0.14 }, { ...b, y: b.y + 0.52 }]), [barrels]);
   const caps = useMemo<InstanceXform[]>(() => barrels.map((b) => ({ ...b, y: b.y + 0.665 })), [barrels]);
 
@@ -233,7 +320,7 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
     () =>
       edgeHexes
         .filter((e) => e.kind === 'wall')
-        .map((e) => ({ ...hexToWorld(e.h), y: -0.05 - hexNoise(e.h) * 0.12, color: hexNoise({ q: e.h.r, r: e.h.q }) < 0.5 ? '#3d4357' : '#454b60' })),
+        .map((e) => ({ ...hexToWorld(e.h), y: edgeWallBaseY(e.h), color: hexNoise({ q: e.h.r, r: e.h.q }) < 0.5 ? '#3d4357' : '#454b60' })),
     [edgeHexes],
   );
   const chasms = useMemo<InstanceXform[]>(() => edgeHexes.filter((e) => e.kind === 'chasm').map((e) => ({ ...hexToWorld(e.h), y: 0 })), [edgeHexes]);
@@ -334,6 +421,9 @@ export function TerrainProps({ combat }: { combat: CombatState }) {
       <instancedMesh ref={brazierFlameRef} args={[brazierFlameGeometry(), undefined, max]} raycast={noRaycast}>
         <meshBasicMaterial color="#fb923c" transparent opacity={0.82} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </instancedMesh>
+      {movingBarrels.map((mb) => (
+        <MovingBarrel key={mb.id} barrel={mb} combat={combat} />
+      ))}
     </group>
   );
 }

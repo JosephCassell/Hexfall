@@ -4,7 +4,7 @@ import type { AbilityDef, DamageElement, DamageStat, DamageType, HeroClassId, St
 type AbilitySpec = Omit<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'> &
   Partial<Pick<AbilityDef, 'los' | 'cooldown' | 'rarity' | 'flavor' | 'vfx' | 'manaCost'>>;
 
-/** Subcass tags used to weight post-fight draft offers (starters, Cleric and neutral mobility stay untagged). */
+/** Subclass tags used to weight post-fight draft offers (starters, Cleric and neutral mobility stay untagged). */
 const ABILITY_SUBCLASSES: Record<string, SubclassId> = {
   // Guardian — Juggernaut (Push/Pull, Collision & Momentum Damage, Vanguard)
   g_charge: 'juggernaut',
@@ -264,7 +264,7 @@ const GUARDIAN: AbilityDef[] = [
     aoe: SINGLE,
     effects: [
       { type: 'stance', stance: 'bastion' },
-      { type: 'shield', amount: 8, perLevel: 4 },
+      { type: 'shield', amount: 6, perLevel: 3 },
     ],
     vfx: 'holy',
   }),
@@ -302,8 +302,8 @@ const GUARDIAN: AbilityDef[] = [
     target: 'self',
     aoe: { kind: 'radius', radius: 1, excludeCenter: true },
     effects: [
-      { type: 'damage', amount: 9, perLevel: 5, bonusInStance: { stance: 'vanguard', amount: 3 }, affects: 'enemies' },
-      { type: 'push', distance: 1, affects: 'enemies' },
+      { type: 'damage', amount: 9, perLevel: 5, bonusInStance: { stance: 'vanguard', amount: 3 } },
+      { type: 'push', distance: 1 },
       { type: 'stance', stance: 'sentinel' },
     ],
     vfx: 'smash',
@@ -357,8 +357,8 @@ const GUARDIAN: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 5, perLevel: 3, affects: 'enemies' },
-      { type: 'push', distance: 2, pull: true, affects: 'enemies' },
+      { type: 'damage', amount: 5, perLevel: 3 },
+      { type: 'push', distance: 2, pull: true },
     ],
     projectile: 'hook',
     vfx: 'arcane',
@@ -376,8 +376,8 @@ const GUARDIAN: AbilityDef[] = [
     aoe: { kind: 'arc' },
     effects: [
       { type: 'stance', stance: 'vanguard' },
-      { type: 'damage', amount: 7, perLevel: 4, affects: 'enemies' },
-      { type: 'push', distance: 1, affects: 'enemies' },
+      { type: 'damage', amount: 7, perLevel: 4 },
+      { type: 'push', distance: 1 },
     ],
     vfx: 'slash',
   }),
@@ -407,8 +407,8 @@ const GUARDIAN: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'line', length: 4 },
     effects: [
-      { type: 'damage', amount: 9, perLevel: 5, bonusInStance: { stance: 'vanguard', amount: 5 }, affects: 'enemies' },
-      { type: 'status', status: 'stun', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 9, perLevel: 5, bonusInStance: { stance: 'vanguard', amount: 5 } },
+      { type: 'status', status: 'stun', duration: 1 },
       { type: 'stance', stance: 'sentinel' },
     ],
     vfx: 'smash',
@@ -495,8 +495,8 @@ const GUARDIAN: AbilityDef[] = [
     target: 'self',
     aoe: { kind: 'radius', radius: 2, excludeCenter: true },
     effects: [
-      { type: 'damage', amount: 8, perLevel: 5, affects: 'enemies' },
-      { type: 'push', distance: 2, affects: 'enemies' },
+      { type: 'damage', amount: 8, perLevel: 5 },
+      { type: 'push', distance: 2 },
       { type: 'stance', stance: 'sentinel' },
     ],
     vfx: 'smash',
@@ -545,6 +545,8 @@ const GUARDIAN: AbilityDef[] = [
     icon: 'mace',
     flavor: 'A measured counterstrike that knits breath back into bruised ribs.',
     apCost: 1,
+    replaces: ['g_shield_bash'],
+    variableStance: true,
     range: MELEE,
     target: 'enemy',
     aoe: SINGLE,
@@ -561,16 +563,16 @@ const GUARDIAN: AbilityDef[] = [
     owner: 'guardian',
     icon: 'target',
     flavor: 'Bang steel against your rim and mark a distant threat as yours alone.',
-    apCost: 0,
+    apCost: 1,
     cooldown: 2,
     range: { min: 1, max: 3 },
     los: true,
     target: 'enemy',
     aoe: SINGLE,
     effects: [
-      { type: 'status', status: 'taunt', duration: 2 },
+      { type: 'status', status: 'taunt', duration: 1 },
       { type: 'status', status: 'weaken', duration: 1 },
-      { type: 'shield', amount: 7, perLevel: 4, affects: 'caster' },
+      { type: 'shield', amount: 5, perLevel: 3, affects: 'caster' },
     ],
     vfx: 'pulse',
   }),
@@ -1179,8 +1181,8 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 5, perLevel: 3, affects: 'enemies' },
-      { type: 'push', distance: 1, pull: true, affects: 'enemies' },
+      { type: 'damage', amount: 5, perLevel: 3 },
+      { type: 'push', distance: 1, pull: true },
     ],
     projectile: 'arrow',
     vfx: 'arcane',
@@ -1199,8 +1201,8 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 6, perLevel: 4, affects: 'enemies' },
-      { type: 'push', distance: 1, affects: 'enemies' },
+      { type: 'damage', amount: 6, perLevel: 4 },
+      { type: 'push', distance: 1 },
     ],
     projectile: 'arrow',
     vfx: 'smash',
@@ -1249,9 +1251,9 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 5, perLevel: 3, affects: 'enemies' },
-      { type: 'status', status: 'bleed', duration: 2, potency: 2, perLevel: 1, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 5, perLevel: 3 },
+      { type: 'status', status: 'bleed', duration: 2, potency: 2, perLevel: 1 },
+      { type: 'status', status: 'vulnerable', duration: 1 },
     ],
     projectile: 'arrow',
     vfx: 'slash',
@@ -1271,8 +1273,8 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'arc' },
     effects: [
-      { type: 'damage', amount: 7, perLevel: 4, affects: 'enemies' },
-      { type: 'push', distance: 1, affects: 'enemies' },
+      { type: 'damage', amount: 7, perLevel: 4 },
+      { type: 'push', distance: 1 },
     ],
     projectile: 'arrow',
     vfx: 'smash',
@@ -1321,9 +1323,9 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'damage', amount: 10, perLevel: 5, affects: 'enemies' },
-      { type: 'status', status: 'bleed', duration: 2, potency: 3, perLevel: 1, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 2, affects: 'enemies' },
+      { type: 'damage', amount: 10, perLevel: 5 },
+      { type: 'status', status: 'bleed', duration: 2, potency: 3, perLevel: 1 },
+      { type: 'status', status: 'vulnerable', duration: 2 },
     ],
     projectile: 'arrow',
     vfx: 'pulse',
@@ -1343,9 +1345,9 @@ const ARCHER: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'damage', amount: 7, perLevel: 4, affects: 'enemies' },
-      { type: 'push', distance: 2, pull: true, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 2, affects: 'enemies' },
+      { type: 'damage', amount: 7, perLevel: 4 },
+      { type: 'push', distance: 2, pull: true },
+      { type: 'status', status: 'vulnerable', duration: 2 },
     ],
     projectile: 'arrow',
     vfx: 'arcane',
@@ -1404,8 +1406,8 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 8, perLevel: 3, affects: 'enemies' },
-      { type: 'status', status: 'burn', duration: 2, potency: 2, perLevel: 1, affects: 'enemies' },
+      { type: 'damage', amount: 8, perLevel: 3 },
+      { type: 'status', status: 'burn', duration: 2, potency: 2, perLevel: 1 },
     ],
     projectile: 'fireball',
     vfx: 'fire',
@@ -1492,7 +1494,7 @@ const MAGE: AbilityDef[] = [
     cooldown: 2,
     range: { min: 2, max: 4 },
     target: 'tile',
-    aoe: { kind: 'radius', radius: 2 },
+    aoe: { kind: 'radius', radius: 1 },
     effects: [
       { type: 'push', distance: 1, pull: true },
       { type: 'damage', amount: 4, perLevel: 4 },
@@ -1532,7 +1534,7 @@ const MAGE: AbilityDef[] = [
     los: true,
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
-    effects: [{ type: 'damage', amount: 4, perLevel: 3, affects: 'enemies', manaOnHit: { amount: 1 } }],
+    effects: [{ type: 'damage', amount: 4, perLevel: 3, manaOnHit: { amount: 1 } }],
     vfx: 'arcane',
   }),
   ability({
@@ -1547,7 +1549,7 @@ const MAGE: AbilityDef[] = [
     los: true,
     target: 'tile',
     aoe: { kind: 'line', length: 4 },
-    effects: [{ type: 'damage', amount: 6, perLevel: 4, affects: 'enemies', manaOnHit: { amount: 1 } }],
+    effects: [{ type: 'damage', amount: 6, perLevel: 4, manaOnHit: { amount: 1 } }],
     vfx: 'arcane',
   }),
   ability({
@@ -1581,8 +1583,8 @@ const MAGE: AbilityDef[] = [
     target: 'self',
     aoe: { kind: 'radius', radius: 1, excludeCenter: true },
     effects: [
-      { type: 'damage', amount: 6, perLevel: 4, affects: 'enemies', manaOnHit: { amount: 1 } },
-      { type: 'push', distance: 1, affects: 'enemies' },
+      { type: 'damage', amount: 6, perLevel: 4, manaOnHit: { amount: 1 } },
+      { type: 'push', distance: 1 },
     ],
     vfx: 'arcane',
   }),
@@ -1616,8 +1618,8 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'damage', amount: 10, perLevel: 5, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 10, perLevel: 5 },
+      { type: 'status', status: 'vulnerable', duration: 1 },
     ],
     vfx: 'arcane',
   }),
@@ -1673,8 +1675,8 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'damage', amount: 8, perLevel: 4, perManaSpent: 4, affects: 'enemies' },
-      { type: 'status', status: 'burn', duration: 2, potency: 3, perLevel: 1, affects: 'enemies' },
+      { type: 'damage', amount: 8, perLevel: 4, perManaSpent: 4 },
+      { type: 'status', status: 'burn', duration: 2, potency: 3, perLevel: 1 },
     ],
     vfx: 'fire',
   }),
@@ -1692,9 +1694,9 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'push', distance: 1, pull: true, affects: 'enemies' },
-      { type: 'damage', amount: 13, perLevel: 6, affects: 'enemies' },
-      { type: 'status', status: 'weaken', duration: 2, affects: 'enemies' },
+      { type: 'push', distance: 1, pull: true },
+      { type: 'damage', amount: 13, perLevel: 6 },
+      { type: 'status', status: 'weaken', duration: 2 },
     ],
     vfx: 'void',
   }),
@@ -1709,7 +1711,7 @@ const MAGE: AbilityDef[] = [
     apCost: 1,
     spendsAllAp: true,
     cooldown: 1,
-    range: { min: 1, max: 4 },
+    range: { min: 2, max: 4 },
     los: true,
     target: 'enemy',
     aoe: SINGLE,
@@ -1734,9 +1736,9 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 3, perLevel: 3, affects: 'enemies' },
-      { type: 'status', status: 'root', duration: 2, affects: 'enemies' },
-      { type: 'status', status: 'weaken', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 3, perLevel: 3 },
+      { type: 'status', status: 'root', duration: 2 },
+      { type: 'status', status: 'weaken', duration: 1 },
     ],
     vfx: 'arcane',
   }),
@@ -1793,9 +1795,9 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 6, perLevel: 4, affects: 'enemies' },
-      { type: 'status', status: 'freeze', duration: 1, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 6, perLevel: 4 },
+      { type: 'status', status: 'freeze', duration: 1 },
+      { type: 'status', status: 'vulnerable', duration: 1 },
     ],
     vfx: 'frost',
   }),
@@ -1855,9 +1857,9 @@ const MAGE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 2 },
     effects: [
-      { type: 'damage', amount: 8, perLevel: 5, affects: 'enemies' },
-      { type: 'status', status: 'freeze', duration: 1, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 2, affects: 'enemies' },
+      { type: 'damage', amount: 8, perLevel: 5 },
+      { type: 'status', status: 'freeze', duration: 1 },
+      { type: 'status', status: 'vulnerable', duration: 2 },
     ],
     vfx: 'frost',
   }),
@@ -2046,8 +2048,8 @@ const ROGUE: AbilityDef[] = [
     target: 'enemy',
     aoe: { kind: 'arc' },
     effects: [
-      { type: 'damage', amount: 6, perLevel: 3, affects: 'enemies' },
-      { type: 'status', status: 'bleed', duration: 2, potency: 2, perLevel: 1, affects: 'enemies' },
+      { type: 'damage', amount: 6, perLevel: 3 },
+      { type: 'status', status: 'bleed', duration: 2, potency: 2, perLevel: 1 },
     ],
     vfx: 'slash',
   }),
@@ -2163,7 +2165,7 @@ const ROGUE: AbilityDef[] = [
     range: SELF,
     target: 'self',
     aoe: { kind: 'radius', radius: 1, excludeCenter: true },
-    effects: [{ type: 'damage', amount: 6, perLevel: 4, affects: 'enemies' }],
+    effects: [{ type: 'damage', amount: 6, perLevel: 4 }],
     scaling: 'intellect',
     vfx: 'shadow',
   }),
@@ -2279,8 +2281,8 @@ const ROGUE: AbilityDef[] = [
     target: 'self',
     aoe: { kind: 'radius', radius: 2, excludeCenter: true },
     effects: [
-      { type: 'damage', amount: 12, perLevel: 5, affects: 'enemies' },
-      { type: 'status', status: 'vulnerable', duration: 1, affects: 'enemies' },
+      { type: 'damage', amount: 12, perLevel: 5 },
+      { type: 'status', status: 'vulnerable', duration: 1 },
     ],
     scaling: 'intellect',
     vfx: 'void',
@@ -2434,12 +2436,14 @@ const CLERIC: AbilityDef[] = [
     owner: 'cleric',
     rarity: 'starter',
     icon: 'heal',
-    flavor: 'Gentle light knits wounds closed.',
+    flavor: 'Gentle light knits wounds closed. Infuse extra Zeal to deepen the heal.',
     apCost: 1,
+    zealCost: 1,
+    variableZeal: true,
     range: { min: 0, max: 3 },
     target: 'ally',
     aoe: SINGLE,
-    effects: [{ type: 'heal', amount: 5, perLevel: 3 }],
+    effects: [{ type: 'heal', amount: 2, perLevel: 2, perZealSpent: 2 }],
     vfx: 'heal',
   }),
   ability({
@@ -2448,7 +2452,7 @@ const CLERIC: AbilityDef[] = [
     owner: 'cleric',
     rarity: 'starter',
     icon: 'sun',
-    flavor: 'Holy fire that sears the foe and restores the faithful. Infuse Zeal to amplify the blow.',
+    flavor: 'Holy fire that sears the foe and kindles Zeal. Infuse Zeal to amplify the blow.',
     apCost: 1,
     variableZeal: true,
     range: { min: 1, max: 3 },
@@ -2457,8 +2461,7 @@ const CLERIC: AbilityDef[] = [
     aoe: { kind: 'radius', radius: 0 },
     elements: ['fire', 'holy'],
     effects: [
-      { type: 'damage', amount: 5, perLevel: 2, perZealSpent: 2, affects: 'enemies' },
-      { type: 'heal', amount: 2, perLevel: 1, affects: 'caster' },
+      { type: 'damage', amount: 5, perLevel: 2, perZealSpent: 2, zealOnHit: { amount: 1, ifNoZealSpent: true }, affects: 'enemies' },
     ],
     projectile: 'holy',
     vfx: 'holy',
@@ -2472,6 +2475,8 @@ const CLERIC: AbilityDef[] = [
     icon: 'star',
     flavor: 'Burn away afflictions and kindle steady renewal.',
     apCost: 1,
+    zealCost: 1,
+    cooldown: 1,
     range: { min: 0, max: 4 },
     target: 'ally',
     aoe: SINGLE,
@@ -2506,6 +2511,7 @@ const CLERIC: AbilityDef[] = [
     icon: 'holy',
     flavor: 'Scatter warm radiance across a cluster of allies.',
     apCost: 1,
+    zealCost: 1,
     cooldown: 2,
     range: { min: 0, max: 3 },
     target: 'tile',
@@ -2740,14 +2746,13 @@ const CLERIC: AbilityDef[] = [
     flavor: 'A fierce close-quarters blow that mends your wounds and fuels your zeal. Infuse Zeal to amplify the blow.',
     replaces: ['c_smite'],
     apCost: 1,
-    cooldown: 1,
     variableZeal: true,
     range: MELEE,
     target: 'enemy',
     aoe: SINGLE,
     damageType: 'both',
     effects: [
-      { type: 'damage', amount: 6, perLevel: 4, perZealSpent: 2, zealOnHit: { amount: 1 } },
+      { type: 'damage', amount: 7, perLevel: 5c, perZealSpent: 2, zealOnHit: { amount: 1 } },
       { type: 'heal', amount: 4, perLevel: 4, affects: 'caster' },
     ],
     vfx: 'holy',
@@ -2795,6 +2800,7 @@ const CLERIC: AbilityDef[] = [
     icon: 'heal',
     flavor: 'Mend a companion while wrapping both of you in matching wards.',
     apCost: 1,
+    zealCost: 1,
     cooldown: 1,
     range: { min: 1, max: 3 },
     target: 'ally',
@@ -3349,7 +3355,7 @@ const ENEMY: AbilityDef[] = [
     range: { min: 1, max: 2 },
     target: 'emptyTile',
     aoe: SINGLE,
-    effects: [{ type: 'summon', enemyId: 'thrall', count: 1 }],
+    effects: [{ type: 'summon', enemyId: 'thrall', count: 2 }],
     vfx: 'shadow',
   }),
   ability({
@@ -3786,6 +3792,20 @@ const ENEMY: AbilityDef[] = [
       { type: 'status', status: 'root', duration: 2 },
     ],
     projectile: 'bone',
+    vfx: 'poison',
+  }),
+  ability({
+    id: 'e_hatch_brood',
+    name: 'Hatch Brood',
+    owner: 'enemy',
+    icon: 'summon',
+    flavor: 'Splits open a buried egg-sac to spill thralls onto the flagstones.',
+    apCost: 1,
+    cooldown: 2,
+    range: { min: 1, max: 2 },
+    target: 'emptyTile',
+    aoe: SINGLE,
+    effects: [{ type: 'summon', enemyId: 'thrall', count: 2 }],
     vfx: 'poison',
   }),
   ability({
@@ -4907,8 +4927,8 @@ const CONSUMABLE: AbilityDef[] = [
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
     effects: [
-      { type: 'damage', amount: 8, affects: 'enemies' },
-      { type: 'status', status: 'burn', duration: 2, potency: 3, affects: 'enemies' },
+      { type: 'damage', amount: 8 },
+      { type: 'status', status: 'burn', duration: 2, potency: 3 },
     ],
     projectile: 'fireball',
     vfx: 'fire',
@@ -5021,19 +5041,6 @@ export function abilityForClass(def: AbilityDef, classId: string | undefined): A
 }
 
 /** One-line rule shown on universal techniques. */
-export function universalCostNote(classId?: string): string {
-  switch (classId) {
-    case 'mage':
-      return 'Universal: Mages pay in Mana.';
-    case 'rogue':
-      return 'Universal: Rogues pay in Malice instead of Mana.';
-    case 'cleric':
-      return 'Universal: Clerics pay in Zeal instead of Mana.';
-    case 'archer':
-      return 'Universal: Archers pay 1 Prep instead of Mana.';
-    case 'guardian':
-      return 'Universal: Guardians pay nothing, but can only cast it in Sentinel stance.';
-    default:
-      return 'Universal: paid in your class resource — Mana (Mage), Malice (Rogue), Zeal (Cleric), 1 Prep (Archer). Guardians cast it free, but only in Sentinel stance.';
-  }
+export function universalCostNote(_classId?: string): string {
+  return 'Uses class resource to pay ability cost.';
 }

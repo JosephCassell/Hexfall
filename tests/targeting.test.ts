@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getAbility } from '../src/engine/data/abilities';
+import { previewAbility, useAbility } from '../src/engine/combat';
 import { hexKey } from '../src/engine/hex';
-import { allowsEmptyTarget, canCast, isValidTarget, scaledAmount, targetIssue, validTargets } from '../src/engine/targeting';
+import { allowsEmptyTarget, canAimAtEdge, canCast, isValidTarget, scaledAmount, targetIssue, validTargets } from '../src/engine/targeting';
 import { combatState, hex, makeUnit, withAbilities } from './helpers';
 
 const quickShot = getAbility('a_quick_shot'); // range 2–5, needs line of sight
@@ -33,6 +34,52 @@ describe('targetIssue', () => {
     const s = combatState([archer], { terrain: [[hex(0, 0), 'pillar']] });
     expect(targetIssue(s, archer, quickShot, hex(0, 0))).toBe('Blocked by a pillar');
     expect(targetIssue(s, archer, quickShot, hex(0, 5))).toBe('Off the board');
+  });
+
+  it('allows multi-hex radius AoEs to target map edge barriers/chasms and pull rim enemies into chasms or walls', () => {
+    const gravityWell = getAbility('m_gravity_well'); // range 2-4, radius 1, pull 1
+    const fireball = getAbility('m_fireball');
+    const smite = getAbility('c_smite'); // 1-hex burst (radius 0) cannot hit board tiles from the edge
+    expect(canAimAtEdge(gravityWell)).toBe(true);
+    expect(canAimAtEdge(fireball)).toBe(true);
+    expect(canAimAtEdge(smite)).toBe(false);
+    expect(canAimAtEdge(blink)).toBe(false);
+
+    const mage = withAbilities(makeUnit('m', 'mage', hex(0, 2)), 'm_gravity_well', 'm_fireball');
+    const rimEnemy = makeUnit('e1', 'thrall', hex(0, 4), { hp: 30, maxHp: 30 });
+    const wallEnemy = makeUnit('e2', 'thrall', hex(4, 0), { hp: 30, maxHp: 30 });
+    const chasmHex = hex(0, 5);
+    const wallHex = hex(5, 0);
+    const s = {
+      ...combatState([mage, rimEnemy, wallEnemy]),
+      edges: {
+        [hexKey(chasmHex)]: 'chasm' as const,
+        [hexKey(wallHex)]: 'wall' as const,
+      },
+    };
+
+    expect(targetIssue(s, mage, gravityWell, chasmHex)).toBeNull();
+    expect(targetIssue(s, mage, fireball, chasmHex)).toBeNull();
+    expect(targetIssue(s, mage, smite, chasmHex)).toBe('Off the board');
+    expect(targetIssue(s, mage, blink, chasmHex)).toBe('Off the board');
+    expect(validTargets(s, mage, gravityWell).some((h) => hexKey(h) === hexKey(chasmHex))).toBe(true);
+
+    // Preview and cast Gravity Well on the chasm hex -> pulls rimEnemy off the edge to its death.
+    const prev = previewAbility(s, 'm', 0, chasmHex);
+    expect(prev.valid).toBe(true);
+    expect(prev.outcomes.e1.killed).toBe(true);
+    expect(prev.outcomes.e1.pushPath).toEqual([chasmHex]);
+
+    const castChasm = useAbility(s, 'm', 0, chasmHex);
+    expect(castChasm.ok).toBe(true);
+    expect(castChasm.state.units.find((u) => u.id === 'e1')!.alive).toBe(false);
+
+    // Aiming at a wall edge hex pulls wallEnemy into the wall for bump damage.
+    const mageWall = withAbilities(makeUnit('m', 'mage', hex(2, 0)), 'm_gravity_well');
+    const sw = { ...s, units: [mageWall, wallEnemy] };
+    const castWall = useAbility(sw, 'm', 0, wallHex);
+    expect(castWall.ok).toBe(true);
+    expect(castWall.events.some((ev) => ev.type === 'BUMP' && ev.unitId === 'e2')).toBe(true);
   });
 
   it('lets attacks hit empty hexes but not allies', () => {

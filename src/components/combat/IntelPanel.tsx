@@ -14,6 +14,7 @@ import type { CombatState, LogTone, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { AbilityTooltipContent } from '../ui/AbilityTooltip';
+import { InnateBadge } from '../ui/InnateBadge';
 import { HpBar } from '../ui/Bars';
 import { ItemChip, StatGrid } from '../ui/ItemChip';
 import { heroStats } from '../../engine/stats';
@@ -33,7 +34,10 @@ function UnitDetails({ unit }: { unit: Unit }) {
       <div className="flex items-center gap-2.5">
         <Portrait defId={unit.defId} size={44} />
         <div className="min-w-0 flex-1">
-          <div className="font-display text-sm text-slate-100">{unit.name}</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-display text-sm text-slate-100">{unit.name}</span>
+            {heroClass && <InnateBadge classDef={heroClass} currentStance={unit.stance} />}
+          </div>
           <div className="text-[10px] uppercase tracking-wider text-slate-500">
             {heroClass ? heroClass.role : unit.boss ? 'Boss' : unit.elite ? 'Elite' : 'Enemy'} · Move {unit.maxMp} · Init {unit.initiative}
           </div>
@@ -64,7 +68,7 @@ function UnitDetails({ unit }: { unit: Unit }) {
                 Malice {unit.malice ?? 0}/{unit.maxMalice}
               </span>
             ) : (unit.maxZeal ?? 0) > 0 ? (
-              <span className="rounded border border-yellow-400/40 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-200">
+              <span className="rounded border border-purple-400/40 bg-purple-500/10 px-1.5 py-0.5 text-[10px] text-purple-200">
                 Zeal {unit.zeal ?? 0}/{unit.maxZeal}
               </span>
             ) : (unit.maxPrep ?? 0) > 0 ? (
@@ -325,7 +329,7 @@ function HoverInfo({ combat }: { combat: CombatState }) {
         <b>Unstable Floor</b> — collapses into a bottomless pit at the end of this round! Get clear!
       </p>
     );
-  return <p className="text-[11px] text-slate-500">Hover a unit or hex for details. Click an enemy to pin it.</p>;
+  return <p className="text-[11px] text-slate-500">Hover a unit or hex for details. Click a unit to pin it.</p>;
 }
 
 const LOG_TONE_CLASS: Record<LogTone, string> = {

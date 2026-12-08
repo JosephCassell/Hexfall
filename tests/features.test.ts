@@ -85,6 +85,46 @@ describe('terrain', () => {
     const s = combatState([h, makeUnit('x', 'thrall', hex(0, -4))], { terrain: [[hex(0, 1), 'barrel']] });
     expect(heroMoveOptions(s, 'h').destinations.has(hexKey(hex(0, 1)))).toBe(false);
   });
+
+  it('heroes can push and pull barrels unless the ability also burns', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2), { stance: 'vanguard' }), 'g_shield_bash', 'g_chain_hook');
+    const foe = makeUnit('x', 'thrall', hex(0, -1), { hp: 30, maxHp: 30 });
+    // Push preview shows where the barrel will slide and whether it bumps into the foe.
+    const s1 = combatState([g, foe], { terrain: [[hex(0, 1), 'barrel']] });
+    const pushPrev = previewAbility(s1, 'g', 0, hex(0, 1));
+    expect(pushPrev.valid).toBe(true);
+    expect(pushPrev.barrelPushes).toEqual([{ from: hex(0, 1), path: [hex(0, 0)], bumped: true }]);
+    expect(pushPrev.outcomes['x']?.damage).toBeGreaterThan(0);
+
+    // Push barrel from (0,1) into foe at (0,-1) -> stops at (0,0) and bumps foe!
+    const pushed = useAbility(s1, 'g', 0, hex(0, 1));
+    expect(pushed.ok).toBe(true);
+    expect(pushed.state.tiles[hexKey(hex(0, 1))].terrain).toBe('floor');
+    expect(pushed.state.tiles[hexKey(hex(0, 0))].terrain).toBe('barrel');
+    expect(damageTo(pushed.events, 'x')).toBeGreaterThan(0);
+
+    // Pull preview shows the barrel sliding toward the guardian.
+    const pullPrev = previewAbility(pushed.state, 'g', 1, hex(0, 0));
+    expect(pullPrev.valid).toBe(true);
+    expect(pullPrev.barrelPushes).toEqual([{ from: hex(0, 0), path: [hex(0, 1)] }]);
+
+    // Pull barrel from (0,0) toward guardian at (0,2) -> moves to (0,1).
+    const pulled = useAbility(pushed.state, 'g', 1, hex(0, 0));
+    expect(pulled.ok).toBe(true);
+    expect(pulled.state.tiles[hexKey(hex(0, 0))].terrain).toBe('floor');
+    expect(pulled.state.tiles[hexKey(hex(0, 1))].terrain).toBe('barrel');
+
+    // Pushing a barrel into lava makes it explode.
+    const sLava = combatState([g, makeUnit('x', 'thrall', hex(1, -1), { hp: 30, maxHp: 30 })], {
+      terrain: [
+        [hex(0, 1), 'barrel'],
+        [hex(0, 0), 'lava'],
+      ],
+    });
+    const intoLava = useAbility(sLava, 'g', 0, hex(0, 1));
+    expect(intoLava.events.some((e) => e.type === 'EXPLODE')).toBe(true);
+    expect(intoLava.state.tiles[hexKey(hex(0, 1))].terrain).toBe('floor');
+  });
 });
 
 describe('enemy traits', () => {
@@ -257,8 +297,8 @@ describe('boss wind-ups', () => {
     expect(damageTo(s2.events, 'h')).toBeGreaterThan(0);
   });
 
-  it('knocking the caster off its hex interrupts the wind-up', () => {
-    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_shield_bash');
+  it('knocking the caster off its hex with a heavy push interrupts the wind-up', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 1)), 'g_battering_ram');
     const c = makeUnit('c', 'colossus', hex(0, 0), { hp: 70, maxHp: 70 });
     const tg: Telegraph = { id: 'w1', unitId: 'c', abilityId: 'e_seismic_slam', target: hex(0, 3), hexes: [hex(0, 3)], from: hex(0, 0), breakHp: 99 };
     const s = { ...combatState([g, c]), telegraphs: [tg] };
@@ -367,7 +407,7 @@ describe('item passives', () => {
     const party = createParty(['guardian', 'mage'], { rng: 2 });
     const g = { ...party[0], items: [...party[0].items, makeItem('aegis_of_dawn', 'x1')] };
     const c = createCombat([g, party[1]], 2, 3);
-    expect(unit(c, g.id).shield).toBe(9);
+    expect(unit(c, g.id).shield).toBe(7);
 
     // Entangle costs 1 mana: spend the only point, get it back from the kill.
     const m = makeUnit('m', 'mage', hex(0, 1), { mana: 1, passives: [{ kind: 'manaOnKill', amount: 1 }] });

@@ -10,8 +10,8 @@ import {
 import { abilityForClass, getAbility } from './data/abilities';
 import { getItem } from './data/items';
 import { getStatus } from './data/statuses';
-import { activeFeatureAt, areFoes, inBoard, isBarrel, isBrazier, isHazard, isObstacle, isPillar, isPit, isStormPylon, livingUnits, statusFlags, unitAt } from './state';
-import type { AbilityDef, AbilityInstance, AoEShape, CombatState, Effect, Unit } from './types';
+import { activeFeatureAt, areFoes, inBoard, isBarrel, isBoardEdge, isBrazier, isHazard, isObstacle, isPillar, isPit, isStormPylon, livingUnits, statusFlags, unitAt } from './state';
+import type { AbilityDef, AbilityInstance, AoEShape, CombatState, Effect, StanceId, Unit } from './types';
 
 /** Resolve the ability definition for a tactical consumable item carried by `unit` (Archers may spend 1 Prep instead of 1 AP). */
 export function consumableAbilityFor(unit: Unit, itemDefId: string): AbilityDef | null {
@@ -87,7 +87,7 @@ export function effectiveAoE(def: AbilityDef, caster?: Pick<Unit, 'defId' | 'ste
   }
 }
 
-export function canCast(unit: Unit, index: number, zealBoost = 0): CastCheck {
+export function canCast(unit: Unit, index: number, zealBoost = 0, stanceChoice?: StanceId): CastCheck {
   const entry = abilityAt(unit, index);
   if (!entry) return { ok: false, reason: 'No ability' };
   if (!unit.alive) return { ok: false, reason: 'Fallen' };
@@ -107,6 +107,9 @@ export function canCast(unit: Unit, index: number, zealBoost = 0): CastCheck {
   if (zealBoost > 0 && !entry.def.variableZeal) return { ok: false, reason: 'Cannot infuse zeal' };
   const zealCost = (entry.def.zealCost ?? 0) + zealBoost;
   if (unit.team === 'hero' && zealCost > 0 && (unit.zeal ?? 0) < zealCost) return { ok: false, reason: 'Not enough zeal' };
+  if (entry.def.variableStance && stanceChoice && stanceChoice === (unit.stance ?? 'sentinel')) {
+    return { ok: false, reason: 'Choose a different stance' };
+  }
   return { ok: true };
 }
 
@@ -135,6 +138,12 @@ export function canAimAtPillar(def: AbilityDef): boolean {
   return def.target === 'tile' || allowsEmptyTarget(def);
 }
 
+/** Multi-hex radius blasts may also be aimed at map edge barriers/chasms to catch or pull rim foes. */
+export function canAimAtEdge(def: AbilityDef, caster?: Pick<Unit, 'defId' | 'steady'> | null): boolean {
+  const aoe = effectiveAoE(def, caster);
+  return aoe.kind === 'radius' && aoe.radius > 0 && canAimAtPillar(def);
+}
+
 /** Why the hex can't be reached by the ability from `from`, ignoring who stands on it. Null if it can. */
 export function geometryIssue(
   state: CombatState,
@@ -143,7 +152,8 @@ export function geometryIssue(
   target: Hex,
   caster?: Pick<Unit, 'defId' | 'steady' | 'attributes' | 'pos' | 'team'> | null,
 ): string | null {
-  if (!inBoard(state, target)) return 'Off the board';
+  const onEdge = isBoardEdge(state, target) && canAimAtEdge(def, caster);
+  if (!inBoard(state, target) && !onEdge) return 'Off the board';
   if (def.target === 'self') return hexEquals(target, from) ? null : 'Self only';
   const dist = hexDistance(from, target);
   const range = effectiveRange(def, caster, state);

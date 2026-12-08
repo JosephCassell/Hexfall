@@ -22,7 +22,8 @@ export type UnitAttribute =
   | 'phase_flicker'
   | 'shadow_cloak'
   | 'steady_aim'
-  | 'loot_carrier';
+  | 'loot_carrier'
+  | 'heavy';
 export type HeroClassId = 'guardian' | 'archer' | 'mage' | 'rogue' | 'cleric';
 /**
  * rubble: costs 1 extra MP to enter. spikes: 4 damage to whoever steps on it. barrel: an oil barrel that blocks
@@ -187,8 +188,8 @@ export type Effect =
       manaOnHit?: { amount: number; ifStatus?: StatusId };
       /** The caster gains this much Malice for each foe the hit connects with (only foes with `ifStatus`, if set). */
       maliceOnHit?: { amount: number; ifStatus?: StatusId };
-      /** The caster gains this much Zeal for each foe the hit connects with (only foes with `ifStatus`, if set). */
-      zealOnHit?: { amount: number; ifStatus?: StatusId };
+      /** The caster gains this much Zeal for each foe the hit connects with (only foes with `ifStatus`, or only when no Zeal was spent if `ifNoZealSpent`). */
+      zealOnHit?: { amount: number; ifStatus?: StatusId; ifNoZealSpent?: boolean };
       /** Extra damage per point of mana spent on the cast (abilities with `spendsAllMana`). */
       perManaSpent?: number;
       /** Extra damage per point of Malice spent on the cast (abilities with `spendsAllMalice`). */
@@ -352,6 +353,8 @@ export interface AbilityDef {
   spendsAllZeal?: boolean;
   /** Player may choose 0 or more extra Zeal to infuse into this cast; see `perZealSpent`. */
   variableZeal?: boolean;
+  /** Guardian only: player chooses any other stance to shift into on cast. */
+  variableStance?: boolean;
   /** If set, this ability can replace the listed starter ability in slot 0 (e.g. `['r_backstab']`), becoming the hero's Guard reaction attack. */
   replaces?: string[];
   /** Hero stat that boosts this ability's damage (swords: strength, daggers/bows: dexterity, spells: intellect). */
@@ -735,6 +738,8 @@ export interface Unit {
   maliceTurnStarted?: boolean;
   /** Guardian only: current combat stance ('sentinel' | 'bastion' | 'vanguard'). */
   stance?: StanceId;
+  /** Guardian innate: already manually shifted stance this turn. */
+  stanceShiftUsed?: boolean;
   /** Guardian only: enemies pushed or pulled by this unit during the current turn. */
   pushesThisTurn?: number;
   /** Guardian only: free (0 AP) moves remaining this turn (from leaving Sentinel stance). */
@@ -743,6 +748,8 @@ export interface Unit {
   reacting?: boolean;
   /** Heroes only: usable backpack consumables carried into this combat (synced back to backpack afterward). */
   consumables?: ItemInstance[];
+  /** Bosses & Elites: rounds remaining before they can be Taunted again. */
+  tauntImmuneTurns?: number;
   /** Bosses only: true once their 50% HP phase shift has triggered. */
   bloodied?: boolean;
   /** Loot Carrier only: turns acted so far (slips into a rift after LOOT_CARRIER_TURNS). */
@@ -1141,6 +1148,8 @@ export type CombatEvent =
   | { type: 'SHIELD'; unitId: string; amount: number; shield: number }
   | { type: 'PUSH'; unitId: string; from: Hex; to: Hex }
   | { type: 'BUMP'; unitId: string; at: Hex }
+  | { type: 'BARREL_PUSH'; from: Hex; to: Hex }
+  | { type: 'BARREL_BUMP'; at: Hex }
   | { type: 'STATUS'; unitId: string; status: StatusId; duration: number; potency: number }
   | { type: 'CLEANSE'; unitId: string }
   | { type: 'RESOURCE'; unitId: string; mp: number; ap: number; mana?: number; malice?: number; prep?: number; zeal?: number }

@@ -16,12 +16,13 @@ import { BOSS_RELIC_POOL, getItem } from '../src/engine/data/items';
 import {
   BASTION_ARMOR,
   BASTION_END_SHIELD,
-  BASTION_EXIT_AP,
-  BASTION_EXIT_MP,
+  BASTION_EXIT_DAMAGE_MULT,
+  BASTION_EXIT_PUSH_BONUS,
   BUMP_DAMAGE,
   GUARDIAN_GUARD_SHIELD,
   GUARDIAN_PUSH_SHIELD,
   SENTINEL_END_GUARD,
+  SENTINEL_EXIT_MP,
   VANGUARD_EXIT_HEAL,
 } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
@@ -95,14 +96,14 @@ describe('guardian stances & subclasses', () => {
     const g2 = makeUnit('g2', 'guardian', hex(0, 2));
     const h2 = makeUnit('h2', 'cleric', hex(1, 2));
     const e2 = makeUnit('e2', 'thrall', hex(0, -3), { dormant: true });
-    const guarded = guardHero(combatState([g2, e2, h2], { controlled: 'g2' }));
+    const guarded = endHeroTurn(guardHero(guardHero(combatState([g2, e2, h2], { controlled: 'g2' })).state).state);
     const afterGuard = guarded.state.units.find((u) => u.id === 'g2')!;
     expect(afterGuard.statuses.find((st) => st.id === 'guard')?.potency).toBe(2 + SENTINEL_END_GUARD);
     expect(afterGuard.shield).toBe(GUARDIAN_GUARD_SHIELD);
   });
 
-  it('Bastion grants +2 Armor, +4 Shield at turn end, and +1 AP / +2 MP on exit', () => {
-    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2)), 'g_shield_bash', 'g_bulwark', 'g_ground_slam');
+  it('Bastion grants Armor and turn-end Shield, and leaving Bastion grants +20% attack damage and +1 push/pull this turn', () => {
+    const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2)), 'g_shield_bash', 'g_bulwark', 'g_ground_slam', 'g_chain_hook');
     const h = makeUnit('h', 'cleric', hex(1, 2));
     const e = makeUnit('e', 'thrall', hex(0, 0), { hp: 50, maxHp: 50, dormant: true });
 
@@ -124,6 +125,7 @@ describe('guardian stances & subclasses', () => {
     );
     expect(rAgain.events.some((ev) => ev.type === 'STANCE')).toBe(false);
     expect(rAgain.state.units.find((u) => u.id === 'g')!.ap).toBe(1);
+    expect(rAgain.state.units.find((u) => u.id === 'g')!.bastionExitBoost).toBe(false);
 
     // Ending turn in Bastion grants BASTION_END_SHIELD (and no Sentinel guard); h holds the turn so g1 keeps end-of-turn shield
     const rEnd = endHeroTurn(r1.state);
@@ -131,7 +133,7 @@ describe('guardian stances & subclasses', () => {
     expect(g1.shield).toBe(6 + BASTION_END_SHIELD);
     expect(g1.statuses.some((st) => st.id === 'guard')).toBe(false);
 
-    // Next turn, leaving Bastion via Ground Slam (costs 1 AP) grants +1 AP and +2 MP
+    // Next turn, leaving Bastion via Ground Slam (costs 1 AP) grants no AP/MP refund, but grants bastionExitBoost this turn
     const afterH = endHeroTurn(rEnd.state);
     const gTurn2 = afterH.state.units.find((u) => u.id === 'g')!;
     const startAp = gTurn2.ap;
@@ -140,8 +142,44 @@ describe('guardian stances & subclasses', () => {
     expect(rLeave.ok).toBe(true);
     const g2 = rLeave.state.units.find((u) => u.id === 'g')!;
     expect(g2.stance).toBe('sentinel');
-    expect(g2.ap).toBe(startAp - 1 + BASTION_EXIT_AP);
-    expect(g2.mp).toBe(startMp + BASTION_EXIT_MP);
+    expect(g2.ap).toBe(startAp - 1);
+    expect(g2.mp).toBe(startMp);
+    expect(g2.bastionExitBoost).toBe(true);
+
+    // Follow-up Shield Bash gets +20% damage (round(7 * 1.2) = 8) and pushes +1 extra hex (1 + 1 = 2)
+    const bashAdj = makeUnit('adj', 'thrall', hex(0, 1), { hp: 40, maxHp: 40, dormant: true });
+    const boostedBash = useAbility(
+      combatState([{ ...g2, ap: 2 }, bashAdj, h], { controlled: 'g' }),
+      'g',
+      0,
+      hex(0, 1),
+    );
+    expect(40 - boostedBash.state.units.find((u) => u.id === 'adj')!.hp).toBe(Math.round(7 * BASTION_EXIT_DAMAGE_MULT));
+    expect(boostedBash.state.units.find((u) => u.id === 'adj')!.pos).toEqual(hex(0, 1 - (1 + BASTION_EXIT_PUSH_BONUS)));
+
+    // Follow-up Chain Hook also gets +20% damage (round(6 * 1.2) = 7) and pulls in range
+    const hookTarget = makeUnit('far', 'thrall', hex(0, -2), { hp: 40, maxHp: 40, dormant: true });
+    const boostedHook = useAbility(
+      { ...combatState([{ ...g2, ap: 2 }, hookTarget], { controlled: 'g' }), sureHits: true },
+      'g',
+      3,
+      hex(0, -2),
+    );
+    expect(boostedHook.ok).toBe(true);
+    expect(40 - boostedHook.state.units.find((u) => u.id === 'far')!.hp).toBe(Math.round(6 * BASTION_EXIT_DAMAGE_MULT));
+    expect(boostedHook.state.units.find((u) => u.id === 'far')!.pos).toEqual(hex(0, 1));
+
+    // Unused boost expires at end of turn
+    const rBoostEnd = endHeroTurn(rLeave.state);
+    expect(rBoostEnd.state.units.find((u) => u.id === 'g')!.bastionExitBoost).toBe(false);
+
+    // Leaving Bastion via Charge applies the exit boost to Charge itself alongside Vanguard (+50% * +20% dmg, +1 + +1 push)
+    const gCharge = withAbilities(makeUnit('gc', 'guardian', hex(0, 3), { stance: 'bastion' }), 'g_charge');
+    const cFoe = makeUnit('cf', 'thrall', hex(0, 1), { hp: 50, maxHp: 50, dormant: true });
+    const charged = useAbility(combatState([gCharge, cFoe], { controlled: 'gc' }), 'gc', 0, hex(0, 1));
+    expect(charged.ok).toBe(true);
+    expect(50 - charged.state.units.find((u) => u.id === 'cf')!.hp).toBe(Math.round(7 * 1.5 * BASTION_EXIT_DAMAGE_MULT));
+    expect(charged.state.units.find((u) => u.id === 'cf')!.pos).toEqual(hex(0, -3));
   });
 
   it('Bastion reduces attack damage dealt by 25%', () => {
@@ -405,7 +443,7 @@ describe('guardian stances & subclasses', () => {
     // 1 (Bastion) + 1 (ironroot_cloak) + 1 (stonewall_visor) + 2 (bastionArmorBonus) = 5
     expect(effectiveArmor(gStart)).toBe(5);
 
-    // Pendulum Ring + Stancebreaker Signet: +3 +4 = +7 Shield & +1 MP on stance shift (plus Bastion exit +1 AP/+2 MP)
+    // Pendulum Ring + Stancebreaker Signet: +3 +4 = +7 Shield & +1 MP on stance shift (plus Bastion exit boost)
     const dancer = withAbilities(
       makeUnit('gd', 'guardian', hex(0, 2), {
         stance: 'bastion',
@@ -418,7 +456,8 @@ describe('guardian stances & subclasses', () => {
     const gdAfter = dRes.state.units.find((u) => u.id === 'gd')!;
     expect(gdAfter.stance).toBe('sentinel');
     expect(gdAfter.shield).toBe(7);
-    expect(gdAfter.mp).toBe(dancer.mp + BASTION_EXIT_MP + 1);
+    expect(gdAfter.mp).toBe(dancer.mp + 1);
+    expect(gdAfter.bastionExitBoost).toBe(true);
 
     // Battering Maul (+1 push/pull distance & +4 bump), Shatterspike Shield (Vulnerable on push), Momentum Band (+1 dmg/push)
     const jugg = withAbilities(
@@ -508,7 +547,7 @@ describe('guardian stances & subclasses', () => {
     // Without Sentinel's Crest, Guard reaction Shield Bash deals damage in Sentinel stance without pushing
     const moverNoCrest = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
     const gNoCrest = makeUnit('g', 'guardian', hex(0, 2), { stance: 'sentinel' });
-    const rNoCrest = guardHero(combatState([gNoCrest, moverNoCrest], { controlled: 'g' }));
+    const rNoCrest = endHeroTurn(guardHero(combatState([gNoCrest, moverNoCrest], { controlled: 'g' })).state);
     expect(rNoCrest.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
     expect(rNoCrest.events.some((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv')).toBe(true);
     expect(rNoCrest.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(false);
@@ -516,14 +555,14 @@ describe('guardian stances & subclasses', () => {
     // With Sentinel's Crest, Guard reaction Shield Bash pushes in Sentinel stance
     const moverSentinel = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
     const gSentinel = makeUnit('g', 'guardian', hex(0, 2), { stance: 'sentinel', passives: [...(crest.passives ?? [])] });
-    const rSentinel = guardHero(combatState([gSentinel, moverSentinel], { controlled: 'g' }));
+    const rSentinel = endHeroTurn(guardHero(combatState([gSentinel, moverSentinel], { controlled: 'g' })).state);
     expect(rSentinel.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
     expect(rSentinel.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(true);
 
     // Sentinel's Crest still does not push on Guard reactions in Bastion stance
     const moverBastion = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
     const gBastion = makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion', passives: [...(crest.passives ?? [])] });
-    const rBastion = guardHero(combatState([gBastion, moverBastion], { controlled: 'g' }));
+    const rBastion = endHeroTurn(guardHero(combatState([gBastion, moverBastion], { controlled: 'g' })).state);
     expect(rBastion.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'g')).toBe(true);
     expect(rBastion.events.some((ev) => ev.type === 'DAMAGE' && ev.unitId === 'mv')).toBe(true);
     expect(rBastion.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(false);
@@ -534,21 +573,20 @@ describe('guardian stances & subclasses', () => {
     expect(rActive.events.some((ev) => ev.type === 'PUSH' && ev.unitId === 'mv')).toBe(true);
   });
 
-  it('leaving Sentinel grants 1 free (0 AP) move this turn, enabling Bastion -> Sentinel -> Vanguard stance combos', () => {
+  it('leaving Sentinel grants 1 free (0 AP) move and +2 MP this turn, enabling Bastion -> Sentinel -> Vanguard stance combos', () => {
     const g = withAbilities(makeUnit('g', 'guardian', hex(0, 2), { stance: 'bastion', ap: 2, mp: 3 }), 'g_shield_bash', 'g_ground_slam', 'g_charge');
     const e = makeUnit('e', 'thrall', hex(0, -3), { hp: 50, maxHp: 50, dormant: true });
 
-    // Leave Bastion -> Sentinel (1 AP spent, +1 AP & +2 MP refunded => 2 AP, 5 MP)
+    // Leave Bastion -> Sentinel (1 AP spent => 1 AP left, 3 MP, bastionExitBoost active)
     const r1 = useAbility(combatState([g, e], { controlled: 'g' }), 'g', 1, hex(0, 2));
     expect(r1.ok).toBe(true);
     const g1 = r1.state.units.find((u) => u.id === 'g')!;
     expect(g1.stance).toBe('sentinel');
-    expect(g1.ap).toBe(2);
-    expect(g1.mp).toBe(5);
+    expect(g1.ap).toBe(1);
+    expect(g1.mp).toBe(3);
+    expect(g1.bastionExitBoost).toBe(true);
 
-    // Leave Sentinel -> Vanguard via Charge on distant foe (or spend 1 AP to leave Sentinel)
-    // Use a self/tile stance shift? Charge needs range 1-3, so move 0 AP isn't active yet; let's enter Vanguard via Charge once in range or test Ground Slam <-> Bulwark -> Charge
-    // Start in Sentinel, shift to Bastion via Bulwark (1 AP -> 1 AP left, +1 freeMove)
+    // Start in Sentinel, shift to Bastion via Bulwark (1 AP -> 1 AP left, +1 freeMove, +2 MP)
     const gSen = withAbilities(makeUnit('gs', 'guardian', hex(0, 2), { stance: 'sentinel', ap: 2, mp: 3 }), 'g_shield_bash', 'g_bulwark');
     const rLeaveSen = useAbility(combatState([gSen, e], { controlled: 'gs' }), 'gs', 1, hex(0, 2));
     expect(rLeaveSen.ok).toBe(true);
@@ -556,18 +594,20 @@ describe('guardian stances & subclasses', () => {
     expect(gs1.stance).toBe('bastion');
     expect(gs1.ap).toBe(1);
     expect(gs1.freeMoves).toBe(1);
+    expect(gs1.mp).toBe(3 + SENTINEL_EXIT_MP);
 
-    // Move consumes the free move instead of AP, leaving 1 AP to still attack
-    expect(heroMoveOptions(rLeaveSen.state, 'gs').destinations.has('0,-1')).toBe(true);
-    const rMoved = moveUnit(rLeaveSen.state, 'gs', hex(0, -1));
+    // Move consumes the free move instead of AP and can use the bonus MP (4 hexes away), leaving 1 AP to still attack
+    expect(heroMoveOptions(rLeaveSen.state, 'gs').destinations.has('0,-2')).toBe(true);
+    const rMoved = moveUnit(rLeaveSen.state, 'gs', hex(0, -2));
     expect(rMoved.ok).toBe(true);
     const gs2 = rMoved.state.units.find((u) => u.id === 'gs')!;
     expect(gs2.ap).toBe(1);
     expect(gs2.freeMoves).toBe(0);
 
-    // Undo restores freeMoves
+    // Undo restores freeMoves and bonus MP
     const rUndo = undoMove(rMoved.state);
     expect(rUndo.state.units.find((u) => u.id === 'gs')!.freeMoves).toBe(1);
+    expect(rUndo.state.units.find((u) => u.id === 'gs')!.mp).toBe(3 + SENTINEL_EXIT_MP);
 
     // Unused free move clears when the turn ends
     const rEnd = endHeroTurn(rLeaveSen.state);
@@ -612,6 +652,7 @@ describe('guardian stances & subclasses', () => {
     expect(gVan.stance).toBe('vanguard');
     expect(gVan.ap).toBe(0); // 2 - 1 (move) - 1 (shift)
     expect(gVan.freeMoves).toBe(1); // leaving Sentinel granted +1 free move
+    expect(gVan.mp).toBe(3 + SENTINEL_EXIT_MP); // leaving Sentinel granted +2 MP
     expect(gVan.stanceShiftUsed).toBe(true);
     expect(toVan.state.undo.length).toBe(0);
     expect(undoMove(toVan.state).ok).toBe(false);
@@ -634,8 +675,8 @@ describe('guardian stances & subclasses', () => {
     expect(guarded.state.units.find((u) => u.id === 'g')!.statuses.some((st) => st.id === 'guard')).toBe(true);
 
     // Next turn resets stanceShiftUsed; shifting Vanguard -> Bastion heals VANGUARD_EXIT_HEAL,
-    // and on the following turn shifting Bastion -> Sentinel refunds +1 AP and +2 MP.
-    const gTurn2State = endHeroTurn(guarded.state).state;
+    // and on the following turn shifting Bastion -> Sentinel activates bastionExitBoost.
+    const gTurn2State = endHeroTurn(endHeroTurn(guarded.state).state).state;
     const gTurn2 = gTurn2State.units.find((u) => u.id === 'g')!;
     expect(gTurn2.stanceShiftUsed).toBe(false);
 
@@ -651,8 +692,9 @@ describe('guardian stances & subclasses', () => {
     expect(toSen.ok).toBe(true);
     const gSen = toSen.state.units.find((u) => u.id === 'g')!;
     expect(gSen.stance).toBe('sentinel');
-    expect(gSen.ap).toBe(gTurn3.ap - 1 + BASTION_EXIT_AP);
-    expect(gSen.mp).toBe(gTurn3.mp + BASTION_EXIT_MP);
+    expect(gSen.ap).toBe(gTurn3.ap - 1);
+    expect(gSen.mp).toBe(gTurn3.mp);
+    expect(gSen.bastionExitBoost).toBe(true);
 
     // 0 AP blocks manual shift.
     expect(shiftStanceIssue(combatState([{ ...g, ap: 0 }, e, h], { controlled: 'g' }), 'g', 'bastion')).toBe('No AP left');
@@ -669,13 +711,14 @@ describe('guardian stances & subclasses', () => {
     expect(canCast(gSen, 0, 0, 'sentinel')).toEqual({ ok: false, reason: 'Choose a different stance' });
     expect(useAbility(combatState([gSen, foe]), 'g', 0, hex(0, 0), 0, 'sentinel').ok).toBe(false);
 
-    // Sentinel -> Vanguard: deals 7, heals 3, shifts to Vanguard (+1 free move).
+    // Sentinel -> Vanguard: deals 7, heals 3, shifts to Vanguard (+1 free move, +2 MP).
     const toVan = useAbility(combatState([gSen, foe]), 'g', 0, hex(0, 0), 0, 'vanguard');
     expect(toVan.ok).toBe(true);
     const gVan = toVan.state.units.find((u) => u.id === 'g')!;
     expect(gVan.stance).toBe('vanguard');
     expect(gVan.hp).toBe(23);
     expect(gVan.freeMoves).toBe(1);
+    expect(gVan.mp).toBe(3 + SENTINEL_EXIT_MP);
     expect(toVan.state.units.find((u) => u.id === 'e')!.hp).toBe(43);
 
     // Vanguard -> Bastion: deals 11 (7 * 1.5), heals 3 + 6 (Vanguard exit) = 9, shifts to Bastion and Taunts adjacent foe.
@@ -689,19 +732,20 @@ describe('guardian stances & subclasses', () => {
     expect(gBas.hp).toBe(23 + 3 + VANGUARD_EXIT_HEAL);
     expect(toBas.state.units.find((u) => u.id === 'e')!.statuses.some((st) => st.id === 'taunt')).toBe(true);
 
-    // Bastion -> Sentinel: deals round(7 * 0.75) = 5, shifts to Sentinel (+1 AP, +2 MP).
+    // Bastion -> Sentinel: deals round(7 * 0.75) = 5, shifts to Sentinel (activates bastionExitBoost).
     const readyBas = combatState([{ ...gBas, ap: 2, mp: 3 }, foe], { controlled: 'g' });
     const toSen = useAbility(readyBas, 'g', 0, hex(0, 0), 0, 'sentinel');
     expect(toSen.ok).toBe(true);
     const gBack = toSen.state.units.find((u) => u.id === 'g')!;
     expect(gBack.stance).toBe('sentinel');
-    expect(gBack.ap).toBe(2 - 1 + BASTION_EXIT_AP);
-    expect(gBack.mp).toBe(3 + BASTION_EXIT_MP);
+    expect(gBack.ap).toBe(2 - 1);
+    expect(gBack.mp).toBe(3);
+    expect(gBack.bastionExitBoost).toBe(true);
 
     // Guard reaction with Stalwart Strike deals damage and heals without unexpectedly changing stance.
     const mover = makeUnit('mv', 'thrall', hex(0, -1), { hp: 40, maxHp: 40, abilities: [{ id: 'e_claw', level: 1, cooldown: 0 }] });
     const gReact = withAbilities(makeUnit('gr', 'guardian', hex(0, 2), { stance: 'bastion', hp: 20, maxHp: 42 }), 'g_stalwart_blow');
-    const rGuard = guardHero(combatState([gReact, mover], { controlled: 'gr' }));
+    const rGuard = endHeroTurn(guardHero(combatState([gReact, mover], { controlled: 'gr' })).state);
     expect(rGuard.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'gr')).toBe(true);
     expect(rGuard.state.units.find((u) => u.id === 'gr')!.stance).toBe('bastion');
   });

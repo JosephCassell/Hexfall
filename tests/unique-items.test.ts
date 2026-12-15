@@ -50,9 +50,7 @@ describe('items never repeat within a run', () => {
       const enc = generateEncounter(party, { rng: seed }, [], seen);
       if (enc.kind === 'treasure') for (const id of ids(enc.items)) expect(seen.has(id)).toBe(false);
       if (enc.kind === 'bloodShrine') {
-        const rewards = Object.values(enc.offers).flatMap((p) => (p.reward.kind === 'item' ? [p.reward.item.defId] : []));
-        for (const id of rewards) expect(seen.has(id)).toBe(false);
-        expect(new Set(rewards).size).toBe(rewards.length);
+        expect(new Set(enc.abilities).size).toBe(enc.abilities.length);
       }
     }
   });

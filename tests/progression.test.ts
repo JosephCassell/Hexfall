@@ -313,7 +313,15 @@ describe('guard', () => {
     const e = makeUnit('e', 'ghoul', hex(0, -3), { facing: 5 });
     const s = combatState([g, e]);
     expect(guardIssue(s, 'g')).toBeNull();
-    const r = guardHero(s);
+    const g1 = guardHero(s);
+    expect(g1.ok).toBe(true);
+    expect(g1.state.units.find((u) => u.id === 'g')?.ap).toBe(1);
+    expect(g1.state.units.find((u) => u.id === 'g')?.statuses.find((st) => st.id === 'guard')?.potency).toBe(1);
+    const g2 = guardHero(g1.state);
+    expect(g2.ok).toBe(true);
+    expect(g2.state.units.find((u) => u.id === 'g')?.ap).toBe(0);
+    expect(g2.state.units.find((u) => u.id === 'g')?.statuses.find((st) => st.id === 'guard')?.potency).toBe(2);
+    const r = endHeroTurn(g2.state);
     expect(r.ok).toBe(true);
     const reaction = r.events.findIndex((ev) => ev.type === 'REACTION' && ev.unitId === 'g' && ev.targetId === 'e');
     expect(reaction).toBeGreaterThanOrEqual(0);

@@ -104,14 +104,17 @@ export function LabelLayer({ combat, o, heightOf }: { combat: CombatState; o: Bo
           const u = getUnit(combat, id);
           if (!u) return null;
           const chipAt = out.pushedTo ?? u.pos;
+          // The Colossus's horns reach above the generic boss offset. Stack the
+          // prediction above his nameplate in screen space at every camera pitch.
+          const abovePlate = u.defId === 'colossus' && !out.pushedTo;
           const lift = (u.boss ? BOSS_SCALE * 2.0 : 1.55) + (u.attributes.includes('flying') ? 0.26 : 0) + 0.45;
           const chips = chipsFor(out);
           const end = out.pushPath[out.pushPath.length - 1];
           return (
             <div key={id}>
               {chips.length > 0 && (
-                <ScreenLabel at={at(chipAt, heightOf(chipAt))} lift={lift}>
-                  <div className="flex gap-0.5 whitespace-nowrap">
+                <ScreenLabel at={at(chipAt, heightOf(chipAt))} anchor={abovePlate ? `unit:${u.id}` : undefined} lift={abovePlate ? 0 : lift}>
+                  <div className={`flex gap-0.5 whitespace-nowrap ${abovePlate ? '-translate-y-8' : ''}`}>
                     {chips.map((c, i) => (
                       <span key={i} className="rounded border px-1 text-[10px] font-black leading-[14px] text-white" style={{ background: c.bg, borderColor: c.border }}>
                         {c.text}

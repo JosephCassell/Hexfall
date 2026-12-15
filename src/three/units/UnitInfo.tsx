@@ -14,6 +14,7 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
   const afterPct = Math.max(0, (view.hp - previewDamage) / unit.maxHp);
   const hpColor = hpPct > 0.6 ? '#22c55e' : hpPct > 0.3 ? '#f59e0b' : '#ef4444';
   const stance = unit.stance ? getStance(unit.stance) : null;
+  const colossus = unit.defId === 'colossus';
   return (
       <div className="flex select-none flex-col items-center gap-0.5">
         {stance && (
@@ -40,12 +41,23 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
             })}
           </div>
         )}
-        <div className="flex items-center gap-1">
+        {colossus && (
+          <div className="flex items-center gap-1 whitespace-nowrap rounded-t border-x border-t border-[#ac7844] bg-[#180f0a]/95 px-1.5 text-[9px] font-bold uppercase leading-3 tracking-wider text-[#ffedbf]">
+            <span className="text-[#ffbd55]"><AbilityIcon icon="skull" size={10} /></span>
+            {unit.name}
+          </div>
+        )}
+        <div className={`flex items-center gap-1 ${colossus ? 'relative -mt-0.5' : ''}`}>
           {view.shield > 0 && (
-            <span className="rounded-sm border border-sky-300 bg-sky-950 px-0.5 text-[8px] font-black leading-[11px] text-sky-100">{view.shield}</span>
+            <span className={`rounded-sm border border-sky-300 bg-sky-950 px-0.5 text-[8px] font-black leading-[11px] text-sky-100 ${colossus ? 'absolute right-full mr-1' : ''}`}>{view.shield}</span>
           )}
-          <div className="relative h-[9px] w-12 overflow-hidden rounded-[3px] border border-black bg-[#05060b] shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-            <div className="absolute inset-y-0 left-0 transition-[width] duration-200" style={{ width: `${hpPct * 100}%`, background: hpColor }} />
+          <div className={`relative overflow-hidden border bg-[#05060b] shadow-[0_1px_3px_rgba(0,0,0,0.8)] ${
+            colossus ? 'h-3 w-28 rounded-sm border-[#dfad66] ring-1 ring-black' : 'h-[9px] w-12 rounded-[3px] border-black'
+          }`}>
+            <div
+              className="absolute inset-y-0 left-0 transition-[width] duration-200"
+              style={{ width: `${hpPct * 100}%`, background: colossus ? 'linear-gradient(#f48a41, #b43217 46%, #691715)' : hpColor }}
+            />
             {previewDamage > 0 && (
               <div
                 className="anim-danger absolute inset-y-0 bg-red-200"
@@ -55,8 +67,11 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
             {view.shield > 0 && (
               <div className="absolute inset-y-0 left-0 bg-sky-400/55" style={{ width: `${Math.min(1, view.shield / unit.maxHp) * 100}%` }} />
             )}
-            <span className="absolute inset-0 text-center text-[7.5px] font-black leading-[8px] text-white [text-shadow:0_0_2px_#000,0_0_2px_#000]">
-              {view.hp}
+            {colossus && <span className="absolute inset-y-0 left-1/2 w-px bg-amber-100/70" />}
+            <span className={`absolute inset-0 text-center font-black text-white [text-shadow:0_0_2px_#000,0_0_2px_#000] ${
+              colossus ? 'text-[9px] leading-[10px] tabular-nums' : 'text-[7.5px] leading-[8px]'
+            }`}>
+              {colossus ? `${view.hp} / ${unit.maxHp}` : view.hp}
             </span>
           </div>
           {hero && <span className="rounded-full border border-cyan-400 bg-cyan-950 px-1 text-[8px] font-black leading-[11px] text-cyan-100">{unit.mp}</span>}
@@ -68,7 +83,7 @@ export function UnitInfo({ unit, view, hero, previewDamage }: { unit: Unit; view
             ))}
           </div>
         )}
-        {(unit.boss || unit.elite) && (
+        {!colossus && (unit.boss || unit.elite) && (
           <div className="flex gap-0.5 text-[7.5px] font-bold uppercase tracking-wide text-amber-200">
             {unit.boss && <span className="rounded-sm bg-black/70 px-0.5">Boss</span>}
             {unit.elite && <span className="rounded-sm bg-black/70 px-0.5 text-amber-300">Elite</span>}

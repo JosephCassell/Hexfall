@@ -1,15 +1,18 @@
 import {
   BASTION_ARMOR,
   BASTION_END_SHIELD,
-  BASTION_EXIT_AP,
-  BASTION_EXIT_MP,
+  BASTION_EXIT_DAMAGE_MULT,
+  BASTION_EXIT_PUSH_BONUS,
   SENTINEL_END_GUARD,
   SENTINEL_EXIT_FREE_MOVES,
+  SENTINEL_EXIT_MP,
   VANGUARD_EXIT_HEAL,
   VANGUARD_EXIT_TAUNT_DURATION,
   VANGUARD_PUSH_BONUS,
 } from './constants';
 import type { IconId, StanceId } from '../types';
+
+const BASTION_EXIT_DMG_PCT = Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100);
 
 export interface StanceDef {
   id: StanceId;
@@ -28,8 +31,8 @@ export const STANCES: Record<StanceId, StanceDef> = {
     color: '#93c5fd',
     icon: 'target',
     short: 'SEN',
-    summary: `Auto-Guard +${SENTINEL_END_GUARD} at turn end · Leave: +${SENTINEL_EXIT_FREE_MOVES} free move`,
-    description: `Balanced frontline stance. Ending your turn in Sentinel automatically grants +${SENTINEL_END_GUARD} Guard reaction. Shifting out of Sentinel grants +${SENTINEL_EXIT_FREE_MOVES} free move (0 AP) this turn.`,
+    summary: `Auto-Guard +${SENTINEL_END_GUARD} at turn end · Leave: +${SENTINEL_EXIT_FREE_MOVES} free move & +${SENTINEL_EXIT_MP} MP`,
+    description: `Balanced frontline stance. Ending your turn in Sentinel automatically grants +${SENTINEL_END_GUARD} Guard reaction. Shifting out of Sentinel grants +${SENTINEL_EXIT_FREE_MOVES} free move (0 AP) and +${SENTINEL_EXIT_MP} MP this turn.`,
   },
   bastion: {
     id: 'bastion',
@@ -37,8 +40,8 @@ export const STANCES: Record<StanceId, StanceDef> = {
     color: '#2dd4bf',
     icon: 'shield',
     short: 'BAS',
-    summary: `+${BASTION_ARMOR} Armor, +${BASTION_END_SHIELD} Shield on turn end · -25% Attack dmg · Leave: +${BASTION_EXIT_AP} AP & +${BASTION_EXIT_MP} MP`,
-    description: `Defensive brace: +${BASTION_ARMOR} Armor while in Bastion and +${BASTION_END_SHIELD} Shield at the end of your turn, but attacks deal 25% less damage. Shifting out of Bastion grants +${BASTION_EXIT_AP} AP and +${BASTION_EXIT_MP} MP.`,
+    summary: `+${BASTION_ARMOR} Armor, +${BASTION_END_SHIELD} Shield on turn end · -25% Attack dmg · Leave: +${BASTION_EXIT_DMG_PCT}% dmg & +${BASTION_EXIT_PUSH_BONUS} Push/Pull`,
+    description: `Defensive brace: +${BASTION_ARMOR} Armor while in Bastion and +${BASTION_END_SHIELD} Shield at the end of your turn, but attacks deal 25% less damage. Shifting out of Bastion grants +${BASTION_EXIT_DMG_PCT}% attack damage and +${BASTION_EXIT_PUSH_BONUS} push/pull distance this turn.`,
   },
   vanguard: {
     id: 'vanguard',

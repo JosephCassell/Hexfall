@@ -180,6 +180,29 @@ describe('draft', () => {
     expect(reactionAbilityIndex({ abilities: promoted.abilities } as Parameters<typeof reactionAbilityIndex>[0])).toBe(0);
   });
 
+  it('lets Cleric replace Smite with Zealous Strike in a full kit when learning a new ability', async () => {
+    const { reactionAbilityIndex } = await import('../src/engine/formulas');
+    const [cleric] = createParty(['cleric'], { rng: 1 });
+    expect(cleric.abilities.map((a) => a.id)).toEqual(['c_mend', 'c_smite']);
+
+    let full = applyDraftChoice(cleric, { kind: 'learn', abilityId: 'c_zealous_strike' });
+    full = applyDraftChoice(full, { kind: 'learn', abilityId: 'c_wrathful_smite' });
+    full = applyDraftChoice(full, { kind: 'learn', abilityId: 'c_martyrs_mend' });
+    expect(full.abilities).toHaveLength(MAX_ABILITIES);
+
+    const zealousIdx = full.abilities.findIndex((a) => a.id === 'c_zealous_strike');
+    expect(zealousIdx).toBeGreaterThan(1);
+    expect(isChoiceComplete(full, { kind: 'learn', abilityId: 'c_purify', promoteIndex: zealousIdx })).toBe(true);
+
+    const promoted = applyDraftChoice(full, { kind: 'learn', abilityId: 'c_purify', promoteIndex: zealousIdx });
+    expect(promoted.abilities).toHaveLength(MAX_ABILITIES);
+    expect(promoted.abilities[0].id).toBe('c_mend');
+    expect(promoted.abilities[1].id).toBe('c_zealous_strike');
+    expect(promoted.abilities.some((a) => a.id === 'c_smite')).toBe(false);
+    expect(promoted.abilities.some((a) => a.id === 'c_purify')).toBe(true);
+    expect(reactionAbilityIndex({ abilities: promoted.abilities } as Parameters<typeof reactionAbilityIndex>[0])).toBe(1);
+  });
+
   it('biases draft offers toward subclasses already in the hero kit', () => {
     const [rogue] = createParty(['rogue'], { rng: 1 });
     const umbralRogue = applyDraftChoice(

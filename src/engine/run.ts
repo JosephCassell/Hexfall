@@ -72,7 +72,7 @@ const THEME_WEIGHTS: { item: RoomTheme; weight: number }[] = [
 ];
 
 /** Hints for a combat door, read straight from the room it will build. */
-function combatTags(room: number, seed: number, theme: RoomTheme, bossOverride?: string): { tags: string[]; enemies: string[] } {
+export function combatTags(room: number, seed: number, theme: RoomTheme, bossOverride?: string): { tags: string[]; enemies: string[] } {
   const spec = buildRoomSpec(room, { rng: seed }, theme, bossOverride);
   const tags: string[] = [];
   if (spec.boss) tags.push('Boss');
@@ -112,13 +112,14 @@ function combatTags(room: number, seed: number, theme: RoomTheme, bossOverride?:
   return { tags, enemies };
 }
 
-function makeDoor(
+export function makeDoor(
   kind: RoomKind,
   room: number,
   rng: RngHolder,
   scouted: boolean,
   forceStandard = false,
   bossOverride?: string,
+  forcedTheme?: RoomTheme,
 ): Door {
   const seed = Math.floor(random(rng) * 2 ** 31);
   if (kind === 'campfire') {
@@ -134,7 +135,7 @@ function makeDoor(
     return { kind, seed, ambush, ...(vault ? { vault: true } : {}), tags, scouted };
   }
   const themePool = room < 3 ? THEME_WEIGHTS.filter((t) => t.item !== 'elite') : THEME_WEIGHTS;
-  const theme: RoomTheme = forceStandard || isBossRoom(room) ? 'standard' : weightedPick(rng, themePool);
+  const theme: RoomTheme = forcedTheme ?? (forceStandard || isBossRoom(room) ? 'standard' : weightedPick(rng, themePool));
   const { tags, enemies } = combatTags(room, seed, theme, bossOverride);
   return { kind, seed, theme, tags, ...(scouted ? { enemies, scouted } : {}) };
 }
@@ -420,11 +421,18 @@ export function canReplacePrimaryWith(hero: HeroRunState, abilityId: string): bo
   return !!getAbility(abilityId).replaces?.includes(primary.id);
 }
 
-/** Indices of abilities the hero already owns that can replace slot 0's primary ability. */
+/** Index of the ability in `hero.abilities` that `hero.abilities[promoteIndex]` can replace, or -1 if none. */
+export function promotableTargetIndex(hero: HeroRunState, promoteIndex: number): number {
+  const promoted = hero.abilities[promoteIndex];
+  if (!promoted) return -1;
+  const replaces = getAbility(promoted.id).replaces;
+  if (!replaces?.length) return -1;
+  return hero.abilities.findIndex((a, i) => i !== promoteIndex && replaces.includes(a.id));
+}
+
+/** Indices of abilities the hero already owns that can replace an existing ability in their kit (e.g. their main attack). */
 export function promotablePrimaryIndices(hero: HeroRunState): number[] {
-  const primary = hero.abilities[LOCKED_SLOT];
-  if (!primary) return [];
-  return hero.abilities.flatMap((a, i) => (i !== LOCKED_SLOT && getAbility(a.id).replaces?.includes(primary.id) ? [i] : []));
+  return hero.abilities.flatMap((_, i) => (promotableTargetIndex(hero, i) >= 0 ? [i] : []));
 }
 
 /** A replacement must be the same kind: an active for an active, a passive for a passive. */
@@ -615,11 +623,12 @@ export function applyDraftChoice(hero: HeroRunState, choice: DraftChoice, maxAct
       const startLevel = Math.max(1, Math.min(maxLevelOf(choice.abilityId), Math.floor(choice.level ?? 1)));
       const learned = { id: choice.abilityId, level: startLevel, cooldown: 0 };
       if (choice.promoteIndex !== undefined) {
-        if (isPassiveAbility(choice.abilityId) || !promotablePrimaryIndices(hero).includes(choice.promoteIndex)) return hero;
+        const targetIndex = promotableTargetIndex(hero, choice.promoteIndex);
+        if (isPassiveAbility(choice.abilityId) || targetIndex < 0) return hero;
         const promoted = hero.abilities[choice.promoteIndex];
         return {
           ...hero,
-          abilities: sortKit(hero.abilities.map((a, i) => (i === LOCKED_SLOT ? promoted : i === choice.promoteIndex ? learned : a))),
+          abilities: sortKit(hero.abilities.map((a, i) => (i === targetIndex ? promoted : i === choice.promoteIndex ? learned : a))),
         };
       }
       if (choice.replaceIndex !== undefined) {

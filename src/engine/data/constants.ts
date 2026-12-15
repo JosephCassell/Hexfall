@@ -33,13 +33,14 @@ export const GUARDIAN_STANCE_SHIFT_AP = 1;
 export const BASTION_ARMOR = 1;
 export const BASTION_DAMAGE_MULT = 0.75;
 export const BASTION_END_SHIELD = 2;
-export const BASTION_EXIT_AP = 1;
-export const BASTION_EXIT_MP = 2;
+export const BASTION_EXIT_DAMAGE_MULT = 1.2;
+export const BASTION_EXIT_PUSH_BONUS = 1;
 export const VANGUARD_DAMAGE_MULT = 1.5;
 export const VANGUARD_TAKEN_MULT = 1.5;
 export const VANGUARD_PUSH_BONUS = 1;
 export const SENTINEL_END_GUARD = 1;
 export const SENTINEL_EXIT_FREE_MOVES = 1;
+export const SENTINEL_EXIT_MP = 2;
 export const VANGUARD_EXIT_HEAL = 6;
 export const VANGUARD_EXIT_TAUNT_DURATION = 1;
 /** Cleric Zeal: starts at 0, gained by striking foes with Smite (uninfused) and Templar attacks, persists across turns. */
@@ -101,7 +102,7 @@ export const BRAZIER_LAVA_ROUNDS = 2;
 export const LEY_CONDUIT_SHIELD = 4;
 export const LEY_CONDUIT_RESOURCE = 1;
 /** Loot Carrier: chance to appear in a regular combat room, and turns before it slips into a rift. */
-export const LOOT_CARRIER_CHANCE = 0.22;
+export const LOOT_CARRIER_CHANCE = 0.10;
 export const LOOT_CARRIER_TURNS = 3;
 /** Conduit combo: share of lightning damage arced to adjacent foes when hitting a Chilled or Frozen target. */
 export const CONDUIT_MULT = 0.5;
@@ -158,8 +159,11 @@ export const PATH_CHOICES = 3;
 /** Campfire: Rest heals a share of max HP; Sharpen empowers the next fight by this much. */
 export const CAMPFIRE_REST_PCT = 0.6;
 export const CAMPFIRE_SHARPEN = 2;
-/** Blood shrine: share of max HP a blood pact costs. */
-export const BLOOD_PACT_PCT = 0.4;
+/** Blood shrine: share of max HP and permanent base max HP sacrificed to learn one of the offered Blood abilities. */
+export const BLOOD_SHRINE_HP_PCT = 0.25;
+export const BLOOD_SHRINE_MAX_HP_LOSS = 3;
+export const BLOOD_SHRINE_CHOICES = 3;
+export const BLOOD_SHRINE_MIN_BASE_HP = 10;
 /** Training grounds: share of max HP the training tax costs. */
 export const TRAINING_TAX_PCT = 0.15;
 /** Phylactery rooms: break it by this round for the bonus treasure. */

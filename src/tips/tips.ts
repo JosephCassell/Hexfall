@@ -44,10 +44,11 @@ export const TIPS: Record<TipId, TipDef> = {
     ],
   },
   path: {
-    title: 'Choose your path',
+    title: 'Chart your descent',
     body: [
-      'Each door shows what lies behind it: a fight (its theme hints at the foes) or an encounter like a campfire, merchant or shrine. Elite rooms are tougher but leave treasure behind.',
-      `Bosses wait in rooms ${BOSS_ROOMS_TEXT}. **Manage gear** lets you move items between heroes before you go on.`,
+      'Each Act is a **hex-crawl map** leading to the Boss Sanctum on the East edge. Adjacent hexes are revealed in full; hexes two steps away show their silhouette.',
+      'You have limited **detours** before the collapsing **Void** forces you toward the Boss. Use **Scout Flare** (1 free per Act, or 20g) to reveal distant hexes, enemy rosters, and hidden ambushes.',
+      `Bosses wait in rooms ${BOSS_ROOMS_TEXT}. **Manage gear** lets you move items between heroes before you step in.`,
     ],
   },
   encounter: {

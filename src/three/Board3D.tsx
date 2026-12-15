@@ -57,7 +57,7 @@ function Scene({ combat, overlays, quality, fpsRef }: { combat: CombatState; ove
     <>
       <Lights combat={combat} mood={mood} quality={quality} />
       <ShakeGroup>
-        <Terrain combat={combat} />
+        <Terrain combat={combat} embers={quality.embers} />
         <TerrainProps combat={combat} />
         <VaultProps combat={combat} />
         <Braziers plinthRadius={plinthRadius(combat.radius)} mood={mood} quality={quality} />

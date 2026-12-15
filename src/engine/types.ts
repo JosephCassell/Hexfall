@@ -233,7 +233,7 @@ export type DamageResistance = DamageKind | DamageElement;
 export type ProjectileKind = 'arrow' | 'fireball' | 'frost' | 'lightning' | 'holy' | 'dagger' | 'shadow' | 'void' | 'bone' | 'hook';
 export type VfxKind = 'slash' | 'smash' | 'pulse' | 'fire' | 'frost' | 'holy' | 'shadow' | 'arcane' | 'heal' | 'poison' | 'void' | 'lightning' | 'none';
 
-export type AbilityOwner = HeroClassId | 'universal' | 'enemy' | 'consumable';
+export type AbilityOwner = HeroClassId | 'universal' | 'blood' | 'enemy' | 'consumable';
 
 /**
  * Always-on techniques that sit in a kit slot but are never cast. `bonus` / `perLevel` scale with the
@@ -321,6 +321,8 @@ export interface AbilityDef {
   apCost: number;
   /** Heroes only: mana spent on cast (heroes hold 0–3 mana, +1 at the start of each turn). */
   manaCost: number;
+  /** Blood abilities: HP spent on cast (requires strictly more than `hpCost` HP). */
+  hpCost?: number;
   /** Rogue only: Malice spent on cast. */
   maliceCost?: number;
   /** Cleric only: Zeal spent on cast. */
@@ -744,6 +746,8 @@ export interface Unit {
   pushesThisTurn?: number;
   /** Guardian only: free (0 AP) moves remaining this turn (from leaving Sentinel stance). */
   freeMoves?: number;
+  /** Guardian only: leaving Bastion grants +20% attack damage and +1 push/pull distance for the rest of the turn. */
+  bastionExitBoost?: boolean;
   /** True while resolving a Guard reaction attack. */
   reacting?: boolean;
   /** Heroes only: usable backpack consumables carried into this combat (synced back to backpack afterward). */
@@ -984,6 +988,36 @@ export interface Door {
   scouted?: boolean;
 }
 
+export type HexNodeKind = 'start' | 'boss' | RoomKind;
+
+/** One hex chamber on an Act's hex-crawl map. */
+export interface HexMapNode {
+  hex: Hex;
+  col: number;
+  row: number;
+  kind: HexNodeKind;
+  /** Rolled door contents (for all non-start nodes; boss nodes use the Act Boss room). */
+  door?: Door;
+  visited: boolean;
+  scouted: boolean;
+  revealed: boolean;
+  glimpsed: boolean;
+}
+
+/** Per-Act hex-crawl map: navigate from startHex to bossHex before the Void closes off the path. */
+export interface HexMapState {
+  act: 1 | 2 | 3;
+  startHex: Hex;
+  bossHex: Hex;
+  currentHex: Hex;
+  /** Ordered hex keys visited so far, starting with startHex. */
+  trail: string[];
+  /** Playable chambers keyed by hexKey(hex). Absent hexes are chasm gaps. */
+  nodes: Record<string, HexMapNode>;
+  /** Free Scout Flares remaining in this Act. */
+  freeScouts: number;
+}
+
 /** Party-wide effects that carry into later rooms. */
 export interface RunBuffs {
   /** Heroes start the next fight Empowered by this much. */
@@ -1071,14 +1105,6 @@ export interface Corruption {
   loss: Boon;
 }
 
-/** What a blood pact costs the hero who makes it. */
-export type PactCost = { kind: 'blood'; pct: number } | { kind: 'curse'; statuses: StatusApplication[] };
-export type PactReward = { kind: 'item'; item: ItemInstance } | { kind: 'upgrades'; count: number };
-export interface BloodPact {
-  cost: PactCost;
-  reward: PactReward;
-}
-
 /** Training costs: lose a share of max HP now, or skip the healing after the next fight. */
 export type TrainingCost = 'tax' | 'noHeal';
 
@@ -1098,7 +1124,7 @@ export type Encounter =
   | { kind: 'treasure'; items: ItemInstance[]; bonus?: boolean; boss?: boolean; picks?: number }
   | { kind: 'shrine'; boons: Boon[] }
   | { kind: 'altar'; offers: Record<string, Corruption> }
-  | { kind: 'bloodShrine'; offers: Record<string, BloodPact>; claimed?: string[] }
+  | { kind: 'bloodShrine'; abilities: string[]; hpPct: number; maxHpLoss: number }
   /** `rares`: per hero, a rare technique they could swap a starter for. `itemBuffs`: pre-rolled stat buff per worn item uid. */
   | { kind: 'training'; rares: Record<string, string>; itemBuffs: Record<string, Boon>; taxPct: number; claimed?: string[] }
   | { kind: 'campfire'; restPct: number; sharpen: number }
@@ -1152,7 +1178,18 @@ export type CombatEvent =
   | { type: 'BARREL_BUMP'; at: Hex }
   | { type: 'STATUS'; unitId: string; status: StatusId; duration: number; potency: number }
   | { type: 'CLEANSE'; unitId: string }
-  | { type: 'RESOURCE'; unitId: string; mp: number; ap: number; mana?: number; malice?: number; prep?: number; zeal?: number }
+  | {
+      type: 'RESOURCE';
+      unitId: string;
+      mp: number;
+      ap: number;
+      mana?: number;
+      malice?: number;
+      prep?: number;
+      zeal?: number;
+      hp?: number;
+      newHp?: number;
+    }
   | { type: 'STANCE'; unitId: string; from: StanceId; to: StanceId }
   | { type: 'DEATH'; unitId: string }
   | { type: 'SUMMON'; unit: Unit }

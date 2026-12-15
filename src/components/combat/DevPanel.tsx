@@ -22,7 +22,8 @@ import { useGame } from '../../store/gameStore';
 const selectCls = 'rounded border border-white/10 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none';
 const btn = 'rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-30';
 
-const RESOURCE_ROWS: { key: DevResourceKind; label: string; maxKey: 'maxMana' | 'maxMalice' | 'maxPrep' | 'maxZeal'; color: string }[] = [
+const RESOURCE_ROWS: { key: DevResourceKind; label: string; maxKey: 'maxAp' | 'maxMana' | 'maxMalice' | 'maxPrep' | 'maxZeal'; color: string }[] = [
+  { key: 'ap', label: 'AP', maxKey: 'maxAp', color: 'text-amber-300' },
   { key: 'mana', label: 'Mana', maxKey: 'maxMana', color: 'text-sky-300' },
   { key: 'malice', label: 'Malice', maxKey: 'maxMalice', color: 'text-rose-300' },
   { key: 'prep', label: 'Prep', maxKey: 'maxPrep', color: 'text-emerald-300' },
@@ -40,12 +41,12 @@ function UnitResources({ unit }: { unit: Unit }) {
   const adjust = useGame((s) => s.devAdjustResource);
   const setStance = useGame((s) => s.devSetStance);
   const isAnimating = useGame((s) => s.isAnimating);
-  const rows = RESOURCE_ROWS.filter((r) => (unit[r.maxKey] ?? 0) > 0);
+  const rows = RESOURCE_ROWS.filter((r) => (r.key !== 'ap' || unit.team === 'hero') && (unit[r.maxKey] ?? 0) > 0);
   if (rows.length === 0 && unit.stance === undefined) return null;
 
   return (
     <div className="space-y-1 pt-0.5">
-      <div className="panel-title">Class resource</div>
+      <div className="panel-title">Resources</div>
       {rows.map((r) => {
         const max = unit[r.maxKey] ?? 0;
         const cur = unit[r.key] ?? 0;

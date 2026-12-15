@@ -4,9 +4,12 @@
  * Every roll happens when the encounter is generated, so the player sees exactly what's on offer.
  */
 
-import { canLevelUp, getAbility, maxLevelOf, UNIVERSAL_POOL } from './data/abilities';
+import { BLOOD_POOL, canLevelUp, getAbility, maxLevelOf, UNIVERSAL_POOL } from './data/abilities';
 import {
-  BLOOD_PACT_PCT,
+  BLOOD_SHRINE_CHOICES,
+  BLOOD_SHRINE_HP_PCT,
+  BLOOD_SHRINE_MAX_HP_LOSS,
+  BLOOD_SHRINE_MIN_BASE_HP,
   CAMPFIRE_REST_PCT,
   CAMPFIRE_SHARPEN,
   MERCHANT_HEAL_COST,
@@ -18,21 +21,12 @@ import {
 } from './data/constants';
 import { getHeroClass, HERO_CLASSES } from './data/heroes';
 import { BOSS_RELIC_POOL, CONSUMABLE_POOL, getItem, ownedItemIds, poolForClasses, RARE_POOL, STAT_INFO, STAT_ORDER, STAT_STEP, TREASURE_POOL } from './data/items';
-
-/** Pick one id from `pool` and mark it taken so the same roll can't offer it again. */
-function takeOne(rng: RngHolder, pool: string[], taken: Set<string>): string {
-  const id = pick(rng, pool);
-  taken.add(id);
-  return id;
-}
-import { getStatus } from './data/statuses';
 import { canReceive, freeSlotFor, giveItem } from './inventory';
 import { isPassiveAbility, sortKit } from './kit';
-import { createHeroRunState } from './run';
+import { canReplaceWith, createHeroRunState, isKitFull, LOCKED_SLOT } from './run';
 import { pick, random, randInt, shuffle, weightedPick, type RngHolder } from './rng';
 import { addMods, formatMod, makeItem, refreshHero } from './stats';
 import type {
-  BloodPact,
   Boon,
   Corruption,
   Encounter,
@@ -41,10 +35,8 @@ import type {
   ItemInstance,
   MerchantOffer,
   MerchantTier,
-  PactCost,
   StatId,
   StatMods,
-  StatusApplication,
   TrainingCost,
 } from './types';
 
@@ -69,7 +61,7 @@ export const ENCOUNTER_INFO: Record<EncounterKind, { title: string; text: string
   },
   bloodShrine: {
     title: 'Blood Shrine',
-    text: 'A basin of dark stone, stained to the brim. Each hero is offered a pact — take it or pass it by.',
+    text: 'A basin of dark stone, brimming with living crimson. Sacrifice flesh and vigor to claim one forbidden Blood Rite for a hero.',
   },
   training: {
     title: 'Training Grounds',
@@ -102,12 +94,6 @@ const ENCOUNTER_WEIGHTS: { item: MysteryEncounterKind; weight: number }[] = [
   { item: 'bloodShrine', weight: 1 },
   { item: 'training', weight: 1 },
 ];
-/** Debuffs a curse-pact inflicts on the next fight. */
-const PACT_CURSE: StatusApplication[] = [
-  { status: 'weaken', duration: 2 },
-  { status: 'vulnerable', duration: 2 },
-];
-const PACT_UPGRADES = 2;
 const TREASURE_CHOICES = 3;
 const SHRINE_BOONS = 3;
 
@@ -184,18 +170,11 @@ export function generateEncounter(party: HeroRunState[], rng: RngHolder, exclude
   const kind = weightedPick(rng, pool);
   switch (kind) {
     case 'bloodShrine': {
-      const offers: Record<string, BloodPact> = {};
-      for (const h of party) {
-        const cost: PactCost =
-          random(rng) < 0.5 ? { kind: 'blood', pct: BLOOD_PACT_PCT } : { kind: 'curse', statuses: PACT_CURSE };
-        const canUpgrade = upgradeRoom(h) > 0;
-        const reward =
-          canUpgrade && random(rng) < 0.45
-            ? ({ kind: 'upgrades', count: PACT_UPGRADES } as const)
-            : ({ kind: 'item', item: makeItem(takeOne(rng, poolForClasses(RARE_POOL, [h.classId], taken), taken), newUid(rng)) } as const);
-        offers[h.id] = { cost, reward };
-      }
-      return { kind, offers, claimed: [] };
+      const ownedBlood = new Set(party.filter((h) => h.alive).flatMap((h) => h.abilities.map((a) => a.id)));
+      const freshBlood = BLOOD_POOL.filter((id) => !ownedBlood.has(id));
+      const bloodPool = freshBlood.length >= BLOOD_SHRINE_CHOICES ? freshBlood : BLOOD_POOL;
+      const abilities = shuffle(rng, bloodPool).slice(0, BLOOD_SHRINE_CHOICES);
+      return { kind, abilities, hpPct: BLOOD_SHRINE_HP_PCT, maxHpLoss: BLOOD_SHRINE_MAX_HP_LOSS };
     }
     case 'training': {
       const rares: Record<string, string> = {};
@@ -462,20 +441,22 @@ export function modsLabel(mods: StatMods): string {
 
 // ------------------------------------------------------------------ blood shrine
 
-export function pactCostLabel(cost: PactCost): string {
-  if (cost.kind === 'blood') return `Lose ${Math.round(cost.pct * 100)}% of max HP now`;
-  return `Start the next fight ${cost.statuses.map((st) => `${getStatus(st.status).name} (${st.duration})`).join(' and ')}`;
+export function bloodShrineCostLabel(hpPct: number, maxHpLoss: number): string {
+  return `Lose ${Math.round(hpPct * 100)}% max HP now and -${maxHpLoss} permanent max HP`;
 }
 
-/** Pay a pact's price. Blood never kills: the hero keeps at least 1 HP. */
-export function payPactCost(hero: HeroRunState, cost: PactCost): HeroRunState {
-  if (cost.kind === 'blood') return { ...hero, hp: Math.max(1, hero.hp - Math.ceil(hero.maxHp * cost.pct)) };
-  return { ...hero, curse: [...(hero.curse ?? []), ...cost.statuses] };
-}
-
-/** Levels the hero's techniques can still gain from pacts and training (legendaries only rise after a boss). */
-export function upgradeRoom(hero: HeroRunState): number {
-  return hero.abilities.reduce((n, a) => n + (canLevelUp(a) ? maxLevelOf(a.id) - a.level : 0), 0);
+/** Pay the Blood Shrine's price: reduces permanent base max HP (floor BLOOD_SHRINE_MIN_BASE_HP) and current HP (never lethal). */
+export function payBloodShrineCost(hero: HeroRunState, hpPct: number, maxHpLoss: number): HeroRunState {
+  const nextBaseMaxHp = Math.max(BLOOD_SHRINE_MIN_BASE_HP, hero.baseStats.maxHp - maxHpLoss);
+  const hpLoss = Math.ceil(hero.maxHp * hpPct);
+  const withStats = refreshHero({
+    ...hero,
+    baseStats: { ...hero.baseStats, maxHp: nextBaseMaxHp },
+  });
+  return {
+    ...withStats,
+    hp: Math.max(1, Math.min(withStats.maxHp, hero.hp - hpLoss)),
+  };
 }
 
 /** Apply one upgrade per entry in `indices` (the same ability may appear twice). */
@@ -488,16 +469,30 @@ export function upgradeAbilities(hero: HeroRunState, indices: number[]): HeroRun
   return { ...hero, abilities };
 }
 
-/** Make a blood pact: pay the cost, then take the relic (it needs a free slot or backpack space) or the upgrades. */
-export function makePact(hero: HeroRunState, pact: BloodPact, choice: { upgrades?: number[] }): HeroRunState | null {
-  if (pact.reward.kind === 'item') {
-    const paid = payPactCost(hero, pact.cost);
-    const equipped = equipItem(paid, pact.reward.item);
-    return equipped === paid ? null : equipped;
+/** Sacrifice HP and max HP for `hero` to learn a Blood ability (replacing `replaceIndex` if active slots are full). */
+export function claimBloodAbility(
+  hero: HeroRunState,
+  abilityId: string,
+  hpPct: number,
+  maxHpLoss: number,
+  replaceIndex?: number,
+): HeroRunState | null {
+  if (!hero.alive) return null;
+  const def = getAbility(abilityId);
+  if (def.owner !== 'blood') return null;
+  if (hero.abilities.some((a) => a.id === abilityId)) return null;
+  const learned = { id: abilityId, level: 1, cooldown: 0 };
+  const paid = payBloodShrineCost(hero, hpPct, maxHpLoss);
+  if (!isKitFull(hero, abilityId)) {
+    return { ...paid, abilities: sortKit([...paid.abilities, learned]) };
   }
-  const ups = choice.upgrades ?? [];
-  if (ups.length === 0 || ups.length > pact.reward.count) return null;
-  return upgradeAbilities(payPactCost(hero, pact.cost), ups);
+  if (replaceIndex === undefined || replaceIndex === LOCKED_SLOT || !canReplaceWith(hero, replaceIndex, abilityId)) {
+    return null;
+  }
+  return {
+    ...paid,
+    abilities: paid.abilities.map((a, i) => (i === replaceIndex ? learned : a)),
+  };
 }
 
 // ------------------------------------------------------------------ training grounds

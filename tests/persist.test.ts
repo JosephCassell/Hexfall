@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat } from '../src/engine/combat';
+import { generateHexMap } from '../src/engine/hexMap';
 import { createParty } from '../src/engine/run';
 import { clearRun, loadRun, RUN_KEY, saveRun, type SavedRun } from '../src/store/persist';
 
@@ -82,5 +83,19 @@ describe('run persistence', () => {
     saveRun(sampleRun(), store);
     clearRun(store);
     expect(loadRun(store)).toBeNull();
+  });
+
+  it('round-trips hexMap and synthesizes one for legacy path saves', () => {
+    const store = memoryStore();
+    const hexMap = generateHexMap(1, { rng: 11 });
+    saveRun({ ...sampleRun(), screen: 'path', room: 1, hexMap }, store);
+    const loaded = loadRun(store)!;
+    expect(loaded.hexMap).toEqual(hexMap);
+
+    const legacy = memoryStore();
+    saveRun({ ...sampleRun(), screen: 'path', room: 1 }, legacy);
+    const upgraded = loadRun(legacy)!;
+    expect(upgraded.hexMap).not.toBeNull();
+    expect(upgraded.hexMap!.act).toBe(1);
   });
 });

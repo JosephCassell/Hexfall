@@ -28,11 +28,12 @@ const OWNER_LABEL: Record<AbilityOwner, string> = {
   rogue: 'Rogue',
   cleric: 'Cleric',
   universal: 'Universal',
+  blood: 'Blood',
   consumable: 'Consumable',
   enemy: 'Enemy',
 };
 
-const BROWSE_OWNERS: AbilityOwner[] = ['guardian', 'archer', 'mage', 'rogue', 'cleric', 'universal', 'enemy'];
+const BROWSE_OWNERS: AbilityOwner[] = ['guardian', 'archer', 'mage', 'rogue', 'cleric', 'universal', 'blood', 'enemy'];
 
 const CLASS_SUBCLASSES: Record<HeroClassId, { id: SubclassId; label: string }[]> = {
   guardian: [

@@ -162,7 +162,7 @@ describe('cleric zeal & subclasses', () => {
     // Guard reaction with Smite triggers cleanly at 0 extra Zeal
     const g = withAbilities(makeUnit('c', 'cleric', hex(0, 2), { zeal: 2, facing: 2 }), 'c_smite');
     const ghoul = makeUnit('e', 'ghoul', hex(0, -3), { facing: 5 });
-    const guarded = guardHero(combatState([g, ghoul]));
+    const guarded = endHeroTurn(guardHero(combatState([g, ghoul])).state);
     expect(guarded.ok).toBe(true);
     expect(guarded.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'c')).toBe(true);
     // Reaction does not spend the cleric's Zeal (and uninfused Smite hit generates +1 Zeal)
@@ -370,17 +370,17 @@ describe('cleric zeal & subclasses', () => {
 
     const p0 = previewAbility(combatState([c, physImmune]), 'c', 0, hex(0, 0), 0);
     const p2 = previewAbility(combatState([c, physImmune]), 'c', 0, hex(0, 0), 2);
-    expect(p0.outcomes.p.damage).toBe(6);
-    expect(p2.outcomes.p.damage).toBe(6 + 2 * 2);
+    expect(p0.outcomes.p.damage).toBe(7);
+    expect(p2.outcomes.p.damage).toBe(7 + 2 * 2);
 
     const m2 = previewAbility(combatState([c, magImmune]), 'c', 0, hex(0, 0), 2);
-    expect(m2.outcomes.m.damage).toBe(6 + 2 * 2);
+    expect(m2.outcomes.m.damage).toBe(7 + 2 * 2);
 
-    // Casting with 2 Zeal infused: spends 2 Zeal, deals 10 dmg, heals caster 4, and gains +1 Zeal on hit -> 2 Zeal left
+    // Casting with 2 Zeal infused: spends 2 Zeal, deals 11 dmg, heals caster 4, and gains +1 Zeal on hit -> 2 Zeal left
     const damaged = withAbilities(makeUnit('c', 'cleric', hex(0, 1), { zeal: 3, hp: 20, maxHp: 32 }), 'c_zealous_strike');
     const res = useAbility({ ...combatState([damaged, physImmune]), rng: 7 }, 'c', 0, hex(0, 0), 2);
     expect(res.ok).toBe(true);
-    expect(res.state.units.find((u) => u.id === 'p')!.hp).toBe(30);
+    expect(res.state.units.find((u) => u.id === 'p')!.hp).toBe(29);
     expect(res.state.units.find((u) => u.id === 'c')!.hp).toBe(24);
     expect(res.state.units.find((u) => u.id === 'c')!.zeal).toBe(2);
   });
@@ -404,17 +404,17 @@ describe('cleric zeal & subclasses', () => {
     const hexCaster = makeUnit('hc', 'hex_caster', hex(0, 0), { hp: 30, maxHp: 30, facing: facingToward(hex(0, 0), hex(0, 1), 0) });
     const bloater = makeUnit('bl', 'bloater', hex(1, 1), { hp: 30, maxHp: 30, facing: facingToward(hex(1, 1), hex(0, 1), 0) });
 
-    // Hex Caster has resist: ['magical'] + frail (1.5x melee): 6 * 1.5 = 9 (ignores magical resist).
+    // Hex Caster has resist: ['magical'] + frail (1.5x melee): 7 * 1.5 rounds to 11 (ignores magical resist).
     const hcPrev = previewAbility(combatState([c, hexCaster]), 'c', 0, hex(0, 0), 0);
-    expect(hcPrev.outcomes.hc.damage).toBe(Math.round(6 * 1.5));
+    expect(hcPrev.outcomes.hc.damage).toBe(Math.round(7 * 1.5));
 
-    // Cinder Bloat has resist: ['physical']: takes full 6 damage (ignores physical resist).
+    // Cinder Bloat has resist: ['physical']: takes full 7 damage (ignores physical resist).
     const blPrev = previewAbility(combatState([c, bloater]), 'c', 0, hex(1, 1), 0);
-    expect(blPrev.outcomes.bl.damage).toBe(6);
+    expect(blPrev.outcomes.bl.damage).toBe(7);
 
-    // Target resistant to BOTH physical and magical still resists 50% (6 * 0.5 = 3).
+    // Target resistant to BOTH physical and magical still resists 50% (7 * 0.5 rounds to 4).
     const bothRes = makeUnit('br', 'ghoul', hex(0, 0), { hp: 30, maxHp: 30, resist: ['physical', 'magical'], facing: facingToward(hex(0, 0), hex(0, 1), 0) });
     const brPrev = previewAbility(combatState([c, bothRes]), 'c', 0, hex(0, 0), 0);
-    expect(brPrev.outcomes.br.damage).toBe(3);
+    expect(brPrev.outcomes.br.damage).toBe(4);
   });
 });

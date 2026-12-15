@@ -54,7 +54,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
       'A skittering crypt-pilferer lugging a sack of stolen relics and coin. Never attacks — flees from heroes and vanishes through a rift after 3 turns. Slay it in time for bonus treasure!',
     maxHp: 30,
     mp: 4,
-    initiative: 7,
+    initiative: 1,
     abilities: [],
     attributes: ['loot_carrier'],
     ai: 'ranged',

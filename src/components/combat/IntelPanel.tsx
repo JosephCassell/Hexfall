@@ -1,17 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { getAbility } from '../../engine/data/abilities';
-import { BUMP_DAMAGE, LAVA_DAMAGE, LEY_CONDUIT_RESOURCE, LEY_CONDUIT_SHIELD, RUBBLE_EXTRA_MP, SPIKE_DAMAGE } from '../../engine/data/constants';
-import { BARREL_TEXT, BRAZIER_TEXT, STORM_PYLON_TEXT } from '../../engine/combos';
+import {
+  BASTION_EXIT_DAMAGE_MULT,
+  BASTION_EXIT_PUSH_BONUS,
+} from '../../engine/data/constants';
+import { TerrainDetails } from './TerrainDetails';
 import { getEnemy } from '../../engine/data/enemies';
 import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { getStance } from '../../engine/data/stances';
 import { ATTRIBUTE_INFO } from '../../engine/describe';
-import { hexEquals, hexKey } from '../../engine/hex';
+import { hexEquals, hexKey, type Hex } from '../../engine/hex';
 import { activeFeatureAt, getUnit, isExitHex, trapAt, unitAt } from '../../engine/state';
 import { VAULT_FEATURE_INFO } from '../../engine/vault';
 import { getItem } from '../../engine/data/items';
-import type { CombatState, LogTone, Unit } from '../../engine/types';
+import type { CombatState, LogTone, Telegraph, Unit } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
+import { ZealMeter } from './ClericZeal';
+import { ManaMeter } from './MageMana';
+import { ArcherStatus } from './ArcherStatus';
 import { AbilityIcon } from '../art/AbilityIcon';
 import { AbilityTooltipContent } from '../ui/AbilityTooltip';
 import { InnateBadge } from '../ui/InnateBadge';
@@ -68,18 +74,9 @@ function UnitDetails({ unit }: { unit: Unit }) {
                 Malice {unit.malice ?? 0}/{unit.maxMalice}
               </span>
             ) : (unit.maxZeal ?? 0) > 0 ? (
-              <span className="rounded border border-purple-400/40 bg-purple-500/10 px-1.5 py-0.5 text-[10px] text-purple-200">
-                Zeal {unit.zeal ?? 0}/{unit.maxZeal}
-              </span>
+              <ZealMeter unit={unit} />
             ) : (unit.maxPrep ?? 0) > 0 ? (
-              <>
-                <span className="rounded border border-emerald-400/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                  Prep {unit.prep ?? 0}/{unit.maxPrep}
-                </span>
-                <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                  {unit.steady ? 'Steady' : 'Moved'}
-                </span>
-              </>
+              <ArcherStatus unit={unit} />
             ) : unit.stance ? (
               (() => {
                 const st = getStance(unit.stance);
@@ -109,9 +106,19 @@ function UnitDetails({ unit }: { unit: Unit }) {
                         Pushes {unit.pushesThisTurn}
                       </span>
                     )}
+                    {unit.bastionExitBoost && (
+                      <span
+                        className="rounded border border-teal-400/40 bg-teal-500/10 px-1.5 py-0.5 text-[10px] text-teal-200"
+                        title={`From leaving Bastion this turn: +${Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100)}% attack damage and +${BASTION_EXIT_PUSH_BONUS} push/pull distance`}
+                      >
+                        +{Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100)}% Dmg · +{BASTION_EXIT_PUSH_BONUS} Push/Pull
+                      </span>
+                    )}
                   </>
                 );
               })()
+            ) : unit.defId === 'mage' ? (
+              <ManaMeter unit={unit} />
             ) : (
               <span className="rounded border border-sky-400/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">
                 Mana {unit.mana}/{unit.maxMana}
@@ -194,19 +201,13 @@ function UnitDetails({ unit }: { unit: Unit }) {
   );
 }
 
-function HoverInfo({ combat }: { combat: CombatState }) {
-  const hoverHex = useGame((s) => s.hoverHex);
-  const inspectUnitId = useGame((s) => s.inspectUnitId);
-  const telegraphs = useGame((s) => s.telegraphs);
-  const hovered = hoverHex ? unitAt(combat, hoverHex) : undefined;
-  const found = hovered ?? (inspectUnitId ? getUnit(combat, inspectUnitId) : undefined);
-  // Enemies are hidden during deployment.
-  const unit = combat.phase === 'DEPLOY' && found?.team === 'enemy' ? undefined : found;
-  if (unit && unit.alive) return <UnitDetails unit={unit} />;
-  if (combat.phase === 'DEPLOY' && hoverHex && hoverHex.r >= combat.radius - 1)
+function renderHexDetails(combat: CombatState, hex: Hex, telegraphs: Telegraph[], allowFloorFallback: boolean) {
+  const edge = combat.edges?.[hexKey(hex)];
+  if (edge) return <TerrainDetails kind={edge} room={combat.room} />;
+  if (combat.phase === 'DEPLOY' && hex.r >= combat.radius - 1)
     return <p className="text-[11px] text-violet-200"><b>Deployment zone</b> — select a hero, then click here to place them.</p>;
-  const tile = hoverHex ? combat.tiles[hexKey(hoverHex)] : undefined;
-  const feat = hoverHex ? activeFeatureAt(combat, hoverHex) : undefined;
+  const tile = combat.tiles[hexKey(hex)];
+  const feat = activeFeatureAt(combat, hex);
   if (feat) {
     const meta = VAULT_FEATURE_INFO[feat.kind];
     const item = getItem(feat.item.defId);
@@ -226,7 +227,7 @@ function HoverInfo({ combat }: { combat: CombatState }) {
       </div>
     );
   }
-  const chest = hoverHex ? combat.vault?.chests.find((c) => hexEquals(c.pos, hoverHex)) : undefined;
+  const chest = combat.vault?.chests.find((c) => hexEquals(c.pos, hex));
   if (chest) {
     return (
       <div className="space-y-1.5 text-[11px]">
@@ -237,7 +238,7 @@ function HoverInfo({ combat }: { combat: CombatState }) {
       </div>
     );
   }
-  const coin = hoverHex ? combat.vault?.coins.find((c) => hexEquals(c.pos, hoverHex)) : undefined;
+  const coin = combat.vault?.coins.find((c) => hexEquals(c.pos, hex));
   if (coin) {
     return (
       <p className="text-[11px] text-amber-200">
@@ -245,15 +246,15 @@ function HoverInfo({ combat }: { combat: CombatState }) {
       </p>
     );
   }
-  const collapsing = !!hoverHex && !!combat.vault?.collapseNext.some((c) => hexEquals(c, hoverHex));
-  if (hoverHex && isExitHex(combat, hoverHex)) {
+  const collapsing = !!combat.vault?.collapseNext.some((c) => hexEquals(c, hex));
+  if (isExitHex(combat, hex)) {
     return (
       <p className="text-[11px] text-emerald-200">
         <b>Exit Portal</b> — step onto this hex to escape the vault safely with your gear and loot.
       </p>
     );
   }
-  const windup = hoverHex ? telegraphs.find((t) => t.hexes.some((h) => hexEquals(h, hoverHex))) : undefined;
+  const windup = telegraphs.find((t) => t.hexes.some((h) => hexEquals(h, hex)));
   if (windup) {
     const caster = getUnit(combat, windup.unitId);
     return (
@@ -263,65 +264,9 @@ function HoverInfo({ combat }: { combat: CombatState }) {
       </p>
     );
   }
-  if (tile?.terrain === 'lava')
-    return (
-      <p className="text-[11px] text-orange-200">
-        <b>{tile.tempTerrain ? 'Burning Embers' : 'Lava'}</b> — any unit entering takes {LAVA_DAMAGE} damage and Burns. Enemies avoid it… unless you push them in.
-        {tile.tempTerrain && (
-          <span className="text-orange-300/80"> (Cools in {tile.tempTerrain.turnsLeft} {tile.tempTerrain.turnsLeft === 1 ? 'round' : 'rounds'}.)</span>
-        )}
-      </p>
-    );
-  if (tile?.terrain === 'rubble')
-    return (
-      <p className="text-[11px] text-stone-300">
-        <b>Rubble</b> — slow going: entering costs {1 + RUBBLE_EXTRA_MP} MP instead of 1 (flyers glide over).
-      </p>
-    );
-  if (tile?.terrain === 'spikes')
-    return (
-      <p className="text-[11px] text-slate-200">
-        <b>Spikes</b> — any unit stepping or pushed onto it takes {SPIKE_DAMAGE} damage. Enemies avoid it (except the mindless).
-      </p>
-    );
-  if (tile?.terrain === 'barrel')
-    return (
-      <p className="text-[11px] text-amber-200">
-        <b>Oil barrel</b> — {BARREL_TEXT}
-      </p>
-    );
-  if (tile?.terrain === 'ley_conduit')
-    return (
-      <p className="text-[11px] text-sky-200">
-        <b>Ley Conduit</b> — walkable arcane nexus. Standing here at the end of a unit&apos;s turn grants +{LEY_CONDUIT_SHIELD} Shield and +{LEY_CONDUIT_RESOURCE} class resource (or +1 Empower).
-      </p>
-    );
-  if (tile?.terrain === 'storm_pylon')
-    return (
-      <p className="text-[11px] text-cyan-200">
-        <b>Storm Pylon</b> — {STORM_PYLON_TEXT}
-      </p>
-    );
-  if (tile?.terrain === 'brazier')
-    return (
-      <p className="text-[11px] text-orange-200">
-        <b>Toppleable Brazier</b> — {BRAZIER_TEXT}
-      </p>
-    );
-  if (tile?.terrain === 'pit')
-    return (
-      <p className="text-[11px] text-violet-200">
-        <b>Bottomless pit</b> — impassable. Any unit knocked into it is lost instantly (bosses can't be pushed).
-      </p>
-    );
-  if (tile?.terrain === 'pillar')
-    return (
-      <p className="text-[11px] text-slate-300">
-        <b>Stone pillar</b> — blocks movement and line of sight. Units knocked
-        into it take {BUMP_DAMAGE} damage. Area spells can be aimed at it to hit everyone around it.
-      </p>
-    );
-  if (hoverHex && trapAt(combat, hoverHex))
+  if (tile && tile.terrain !== 'floor')
+    return <TerrainDetails kind={tile.terrain} room={combat.room} temporary={tile.tempTerrain} />;
+  if (trapAt(combat, hex))
     return <p className="text-[11px] text-lime-200">A hidden trap — the next enemy to step here springs it.</p>;
   if (collapsing)
     return (
@@ -329,7 +274,33 @@ function HoverInfo({ combat }: { combat: CombatState }) {
         <b>Unstable Floor</b> — collapses into a bottomless pit at the end of this round! Get clear!
       </p>
     );
-  return <p className="text-[11px] text-slate-500">Hover a unit or hex for details. Click a unit to pin it.</p>;
+  if (allowFloorFallback && tile) {
+    return (
+      <div className="space-y-1">
+        <b className="font-display text-sm text-slate-200">Stone floor</b>
+        <p className="text-[11px] leading-relaxed text-slate-400">Clear ground with no terrain effects.</p>
+      </div>
+    );
+  }
+  return null;
+}
+
+function HoverInfo({ combat }: { combat: CombatState }) {
+  const hoverHex = useGame((s) => s.hoverHex);
+  const inspectUnitId = useGame((s) => s.inspectUnitId);
+  const inspectHex = useGame((s) => s.inspectHex);
+  const telegraphs = useGame((s) => s.telegraphs);
+  const inspectingSameHex = !!(inspectHex && hoverHex && hexEquals(hoverHex, inspectHex));
+  const hovered = hoverHex && !inspectingSameHex ? unitAt(combat, hoverHex) : undefined;
+  const found = hovered ?? (inspectUnitId ? getUnit(combat, inspectUnitId) : undefined);
+  // Enemies are hidden during deployment.
+  const unit = combat.phase === 'DEPLOY' && found?.team === 'enemy' ? undefined : found;
+  if (unit && unit.alive) return <UnitDetails unit={unit} />;
+  const hoveredDetails = hoverHex && !inspectingSameHex ? renderHexDetails(combat, hoverHex, telegraphs, false) : null;
+  if (hoveredDetails) return hoveredDetails;
+  const pinnedDetails = inspectHex ? renderHexDetails(combat, inspectHex, telegraphs, true) : null;
+  if (pinnedDetails) return pinnedDetails;
+  return <p className="text-[11px] text-slate-500">Hover a unit or hex for details. Click a unit or tile to pin it; double-click a unit to inspect its tile.</p>;
 }
 
 const LOG_TONE_CLASS: Record<LogTone, string> = {

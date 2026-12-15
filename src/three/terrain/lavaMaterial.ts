@@ -41,20 +41,37 @@ float lavaFbm(vec2 p) {
   return v;
 }
 
+// Difference between the closest two Voronoi sites gives a branching network of hot seams.
+float fissures(vec2 p) {
+  vec2 cell = floor(p);
+  vec2 f = fract(p);
+  vec2 nearest = vec2(9.0);
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      vec2 offset = vec2(float(x), float(y));
+      vec2 site = cell + offset;
+      vec2 jitter = vec2(lavaHash(site), lavaHash(site + 53.7));
+      vec2 d = offset + 0.18 + 0.64 * jitter - f;
+      float dist = dot(d, d);
+      nearest = vec2(min(dist, nearest.x), min(nearest.y, max(nearest.x, dist)));
+    }
+  }
+  return sqrt(nearest.y) - sqrt(nearest.x);
+}
+
 void main() {
-  vec2 p = vWorld * 1.7;
-  float t = uTime * 0.22;
-  float warp = lavaFbm(p * 0.7 - vec2(t * 0.6, t));
-  float n = lavaFbm(p + vec2(t, -t * 0.7) + warp * 1.6);
-  vec3 crust = vec3(0.16, 0.025, 0.0);
-  vec3 hot = vec3(0.92, 0.26, 0.02);
-  vec3 core = vec3(1.0, 0.62, 0.16);
-  vec3 col = mix(crust, hot, smoothstep(0.38, 0.62, n));
-  col = mix(col, core, smoothstep(0.66, 0.86, n));
-  float pulse = 0.85 + 0.15 * sin(uTime * 1.7 + n * 6.0);
-  // The palette above is authored in sRGB; convert to linear light before tone mapping + output encoding,
-  // otherwise it comes out pale. A modest boost keeps the cores glowing (and catching bloom on High).
-  gl_FragColor = vec4(pow(col, vec3(2.2)) * pulse * 1.6, 1.0);
+  float t = uTime * 0.13;
+  vec2 p = vWorld * 2.15 + vec2(t, -t * 0.72);
+  float churn = lavaFbm(p + vec2(0.0, t * 1.4));
+  float heat = lavaFbm(p * 0.65 - vec2(t, 0.0) + churn);
+  float edge = fissures(p + vec2(churn, heat) * 0.72);
+  float seam = 1.0 - smoothstep(0.025, 0.13, edge);
+  float melt = smoothstep(0.25, 0.64, heat + churn * 0.32 - edge * 0.65);
+  vec3 rock = mix(vec3(0.026, 0.005, 0.009), vec3(0.3, 0.012, 0.002), churn);
+  vec3 col = mix(rock, vec3(1.48, 0.092, 0.002), melt * melt);
+  col = mix(col, vec3(2.3, 0.68, 0.048), seam * smoothstep(0.18, 0.63, heat));
+  col += vec3(0.85, 0.38, 0.065) * smoothstep(0.61, 0.78, heat) * melt;
+  gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>

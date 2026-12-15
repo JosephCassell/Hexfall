@@ -225,7 +225,7 @@ export const BOSS_RETINUES: Record<string, readonly string[]> = {
   // Act I Bosses (Floor 10)
   colossus: ['bone_pikeman', 'skeleton_archer', 'skeleton_archer'],
   crypt_weaver: ['blight_hound', 'ghoul', 'thrall', 'thrall'],
-  ashen_hierophant: ['shieldbearer', 'ash_initiate', 'ash_initiate', 'bloater'],
+  ashen_hierophant: ['shieldbearer', 'ash_initiate', 'bloater'],
   // Act II Bosses (Floor 20)
   fallen_seraph: ['lantern_wraith'],
   drowned_leviathan: ['drowned_templar', 'siege_arbalest'],

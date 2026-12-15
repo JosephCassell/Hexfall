@@ -1,320 +1,241 @@
-/** Archer: poised ranger in a sculpted hood and cloak, articulated limbs with bracers and hands, recurve bow with nocked arrow, and back quiver. */
-
+/** The Archer wears a kingfisher plume, a split leaf mantle and a sunstone clasp. */
 import * as THREE from 'three';
-import { anchor, ANCHOR_HAND, ANCHOR_HEAD, geo, group, mat, metal, mirrored, node, PAL, part, type ModelSpec } from '../kit';
+import { anchor, ANCHOR_HAND, ANCHOR_HEAD, geo, glow, group, mirrored, node, part, type ModelSpec } from '../kit';
+import type { ModelPose } from '../types';
+import { cloth, hardware, panel, piping, type Pattern } from './surfaces';
 
-function addHand(
-  elbow: THREE.Object3D,
-  side: 1 | -1,
-  wristMat: THREE.Material,
-  gloveMat: THREE.Material,
-  skinMat: THREE.Material,
-  openFingers = true,
-): THREE.Group {
-  const hand = group(elbow, [0, -0.18, 0]);
-  // Wrist joint.
-  part(hand, geo.cyl(0.032, 0.03, 0.03, 8), wristMat, [0, 0.005, 0]);
-  // Gripping hands build their own palm and fingers around the held shaft (see gripHand).
-  if (!openFingers) return hand;
-  // Palm.
-  part(hand, geo.box(0.04, 0.046, 0.032), gloveMat, [0, -0.026, 0.004]);
-  // Curled fingers.
-  for (let i = 0; i < 3; i++) {
-    part(hand, geo.capsule(0.0085, 0.023), skinMat, [-side * 0.015, -0.015 - i * 0.012, 0.023], [0, 0, side * 1.1]);
-  }
-  // Thumb wrapping over the grip.
-  part(hand, geo.capsule(0.0095, 0.021), skinMat, [-side * 0.021, -0.008, 0.014], [0.6, 0, side * 0.7]);
-  return hand;
-}
+const PINE = '#105344';
+const JADE = '#169866';
+const NIGHT = '#102632';
+const HIDE = '#84412a';
+const BOOT = '#40262a';
+const GOLD = '#ffc66a';
+const IVORY = '#fff0bb';
+const HEIGHT = 1.26;
 
-/**
- * A frame inside `hand` (at the fist centre) whose axes are aligned to the model's WORLD axes rotated by
- * `worldRot`, so held items can be placed in simple, predictable world terms no matter how the arm is posed.
- * Must be called after the arm chain is attached to the root (the root is at identity while building).
- */
-function alignedFrame(root: THREE.Object3D, hand: THREE.Object3D, pos: readonly [number, number, number], worldRot: THREE.Quaternion): THREE.Group {
-  const frame = group(hand, pos);
-  root.updateMatrixWorld(true);
-  const handWorld = new THREE.Quaternion();
-  hand.getWorldQuaternion(handWorld);
-  frame.quaternion.copy(handWorld.invert().multiply(worldRot));
-  return frame;
-}
-
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** Euler rotation that turns a part's +y axis to point along `dir`. */
-function aim(dir: THREE.Vector3): [number, number, number] {
-  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize()));
-  return [e.x, e.y, e.z];
-}
-
-/** A capsule "bone" running from `a` to `b` (joints overlap slightly so segments read as one finger). */
-function segment(p: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material): void {
-  const d = b.clone().sub(a);
-  const mid = a.clone().add(b).multiplyScalar(0.5);
-  part(p, geo.capsule(r, Math.max(d.length() - r, 0.002)), m, [mid.x, mid.y, mid.z], aim(d));
-}
-
-/**
- * A gripping hand around a shaft that runs along `frame`'s local y axis through its origin:
- * a gloved palm lying against the shaft on the wrist side, four fingers (three jointed segments each,
- * index on top, pinky smallest) curling around the far side, knuckle bumps, and a two-segment thumb over the top.
- * `side` mirrors which way the palm faces so left and right hands are correct mirror images.
- */
-function gripHand(frame: THREE.Object3D, hand: THREE.Object3D, side: 1 | -1, skinMat: THREE.Material, gloveMat: THREE.Material, shaftR: number): void {
-  // Basis in the frame: `a` points from the shaft toward the wrist, `n` is the palm side, y is the shaft.
-  frame.updateMatrixWorld(true);
-  const wrist = frame.worldToLocal(hand.getWorldPosition(new THREE.Vector3()));
-  const a = new THREE.Vector3(wrist.x, 0, wrist.z).normalize();
-  const n0 = new THREE.Vector3(-a.z, 0, a.x);
-  const n = n0.clone().multiplyScalar(side);
-  const at = (da: number, dn: number, y: number) => a.clone().multiplyScalar(da).addScaledVector(n, dn).setY(y);
-  const around = (deg: number, r: number, y: number) => {
-    const t = (deg * Math.PI) / 180;
-    return at(Math.cos(t) * r, Math.sin(t) * r, y);
+function hood(body: THREE.Group, color: string, accent: string) {
+  const head = node(body, 'hood', [0, .506, .025]);
+  cloth(head, geo.sphere(.133, 24, 16), '#081921', [0, 0, .015], undefined, [1, 1.12, 1]);
+  // The arch flares at the cheeks, then tapers into a swept peak at the back.
+  const shell: Pattern = (u, v) => {
+    const a = 2 * Math.PI * u;
+    const c = Math.cos(a);
+    const fold = .008 * Math.sin(9 * a + 3 * v);
+    const k = Math.sqrt(1 - v ** 2);
+    return [
+      (.142 - .035 * c + .046 * Math.sin(v * Math.PI) + fold) * Math.sin(a) * k,
+      (.135 + fold) * c * k + .114 * Math.sin(v * Math.PI * .83) - .04 * (1 - v),
+      .11 + .078 * Math.max(0, c) ** 5 * (1 - v) - .342 * v,
+    ];
   };
-
-  // Palm: a flat gloved block against the shaft, running from the knuckles back toward the wrist.
-  const palmC = at(0.006, shaftR + 0.011, 0.002);
-  const basis = new THREE.Matrix4().makeBasis(a, UP, n0);
-  const palmRot = new THREE.Euler().setFromRotationMatrix(basis);
-  part(frame, geo.box(0.05, 0.052, 0.02), gloveMat, [palmC.x, palmC.y, palmC.z], [palmRot.x, palmRot.y, palmRot.z]);
-
-  // Fingers: index (top) to pinky (bottom), each knuckle -> 3 segments wrapping around the far side of the shaft.
-  const fingers: [number, number][] = [
-    [0.019, 0.0068],
-    [0.0065, 0.007],
-    [-0.006, 0.0066],
-    [-0.0175, 0.0058],
-  ];
-  for (const [y, r] of fingers) {
-    const R = shaftR + r;
-    const knuckle = at(-0.02, shaftR + 0.008, y);
-    const j1 = around(200, R, y);
-    const j2 = around(250, R, y);
-    const tip = around(295, R, y);
-    part(frame, geo.sphere(r * 1.2, 6, 5), gloveMat, [knuckle.x, knuckle.y, knuckle.z]);
-    segment(frame, knuckle, j1, r, skinMat);
-    segment(frame, j1, j2, r * 0.95, skinMat);
-    segment(frame, j2, tip, r * 0.9, skinMat);
+  panel(head, shell, 52, 22, JADE, (u, v) => .84 + .22 * Math.cos(u * 18 * Math.PI + v * 3));
+  piping(head, u => shell(u, 0), GOLD, .008, 48);
+  piping(head, u => shell(u, .09), PINE, .006, 48);
+  mirrored(s => {
+    part(head, geo.sphere(.022, 12, 8), glow(accent, 1.6), [s * .05, .012, .138], [0, s * .34, s * .23], [1.42, .52, .48]);
+    const braid = group(head, [s * .098, -.013, .113], [.06, 0, s * .14]);
+    for (let i = 0; i < 5; i++) {
+      cloth(braid, geo.sphere(.022, 9, 7), i % 2 ? '#be5228' : '#f58d3d', [0, -.032 * i, 0], [0, 0, i % 2 ? .5 : -.5], [1, 1.5, .87]);
+    }
+    hardware(braid, geo.cyl(.021, .018, .024, 9), GOLD, [0, -.15, 0]);
+  });
+  cloth(head, geo.sphere(.123, 20, 10), PINE, [0, -.092, .055], undefined, [1, .58, .89]);
+  piping(head, t => [.21 * t - .105, -.044 - .02 * Math.abs(t - .5), .15 - .16 * (t - .5) ** 2], JADE, .009);
+  hardware(head, geo.octa(.035), GOLD, [0, .094, .186], undefined, [.82, 1.4, .4]);
+  const gem = node(head, 'steady', [0, .094, .198]);
+  part(gem, geo.octa(.019), glow(color, 2.2), undefined, undefined, [.86, 1.56, .56]);
+  const plume = group(head, [-.125, .047, .057], [-.68, .26, .66]);
+  for (const s of [-1, 1]) {
+    const vane: Pattern = (u, v) => [
+      s * .043 * u * Math.sin(Math.PI * v) ** .65 - .055 * v * v,
+      .245 * v - .028 * u * Math.sin(Math.PI * v), -.085 * v * v + .012 * u,
+    ];
+    panel(plume, vane, 5, 32, s > 0 ? IVORY : '#ff932f', (_, v) => .94 + .16 * Math.sin(65 * v));
   }
+  piping(plume, v => [-.055 * v * v, .245 * v, -.085 * v * v], GOLD, .004);
+  hardware(plume, geo.octa(.032), GOLD);
+}
 
-  // Thumb: from the base of the palm, over the top of the shaft, pressing down beside the index finger.
-  const tBase = at(0.016, shaftR + 0.012, 0.02);
-  const tJoint = around(45, shaftR + 0.008, 0.03);
-  const tTip = around(-15, shaftR + 0.007, 0.03);
-  segment(frame, tBase, tJoint, 0.0078, skinMat);
-  segment(frame, tJoint, tTip, 0.0072, skinMat);
+function regalia(body: THREE.Group, color: string, accent: string) {
+  const cape = node(body, 'leafCape', [0, .37, -.115]);
+  mirrored(s => {
+    const leaf: Pattern = (u, v) => [
+      s * ((u - .1) * (.215 + .16 * v) + .065 * v),
+      -v * (.54 + .152 * Math.sin(Math.PI * u)) + .04 * u,
+      -.19 * v - .075 * Math.sin(Math.PI * v) + .05 * u + .026 * Math.sin(14 * u + v * 2) + .016 * s,
+    ];
+    panel(cape, leaf, 32, 18, PINE, (u, v) => 1 + .32 * Math.cos(14 * u + 2 * v));
+    piping(cape, u => leaf(u, .985), GOLD, .006);
+    piping(cape, v => leaf(.99, v), JADE, .011);
+    piping(cape, v => leaf(.5, v), color, .005);
+    for (const v of [.52, .68, .84]) {
+      piping(cape, t => leaf(.5 + .34 * t, v - .13 * t), JADE, .006);
+    }
+  });
+  cloth(body, geo.sphere(.115, 16, 10), PINE, [0, .414, -.042], undefined, [1.15, 1, 1.18]);
+  const quiver = group(body, [-.135, .225, -.251], [.33, 0, .51]);
+  cloth(quiver, geo.cyl(.078, .058, .455, 16), HIDE);
+  for (const y of [-.212, .135, .216]) {
+    hardware(quiver, geo.cyl(.073 + y * .046, .073 + y * .046, .025, 16), GOLD, [0, y, 0]);
+  }
+  for (let i = -2; i <= 2; i++) {
+    const shaft = group(quiver, [i * .023, .2, .022 * (i % 2)], [i % 2 * .13, 0, -i * .108]);
+    const h = .21 - .026 * Math.abs(i);
+    cloth(shaft, geo.cyl(.007, .007, h, 6), IVORY, [0, h / 2, 0]);
+    cloth(shaft, geo.slab([[-.022, 0], [0, -.035], [.022, 0], [.022, .063], [0, .046], [-.022, .063]], .008, .001),
+      i % 2 ? accent : '#ff9938', [0, h - .067, 0]);
+  }
+  cloth(body, geo.lathe([[.207, -.127], [.152, .054], [.187, .25], [.212, .326], [.095, .416], [0, .42]], 24), NIGHT, undefined, undefined, [1, 1, .75]);
+  mirrored(s => {
+    const flap: Pattern = (u, v) => [
+      s * (.023 + u * (.139 + .071 * v)), .052 - v * (.236 - .1 * u), (.131 + .047 * v) * Math.cos(u * 1.38),
+    ];
+    panel(body, flap, 12, 6, JADE, u => 1 - .4 * u);
+    piping(body, u => flap(u, .98), GOLD, .006);
+    for (let i = 0; i < 3; i++) {
+      const plate = group(body, [s * (.195 + i * .021), .345 - .033 * i, 0], [0, 0, -s * .53]);
+      cloth(plate, geo.dome(.121 - .009 * i, 16, 8), i === 0 ? JADE : PINE, undefined, undefined, [1, .7, 1]);
+      hardware(plate, geo.torus(.12 - .009 * i, .006, Math.PI * 2, 18), GOLD, undefined, [Math.PI / 2, 0, 0]);
+    }
+  });
+  cloth(body, geo.cyl(.173, .181, .075, 24), BOOT, [0, .035, 0], undefined, [1, 1, .83]);
+  hardware(body, geo.box(.063, .063, .026), GOLD, [0, .035, .15], [0, 0, .785]);
+  cloth(body, geo.tube([[-.146, .365, .087], [0, .216, .143], [.145, .063, .073]], .027, 22, 9), HIDE);
+  for (let i = 0; i < 2; i++) {
+    cloth(body, geo.torus(.152 + i * .02, .041, Math.PI * 2, 24), i ? PINE : JADE, [0, .395 - i * .045, 0], [1.29, 0, 0], [1.22, .92, 1]);
+  }
+  hardware(body, geo.cyl(.055, .055, .022, 8), GOLD, [0, .302, .207], [Math.PI / 2, 0, 0]);
+  cloth(body, geo.octa(.037), PINE, [0, .302, .224]);
+  const prep = node(body, 'prep', [0, .302, .244]);
+  part(prep, geo.octa(.028), glow(accent, 1.7));
+}
+
+function limbs(root: THREE.Group, body: THREE.Group, s: number) {
+  const leg = group(root, [s * .108, 0, s * .067], [0, s * .3, s * .055]);
+  cloth(leg, geo.capsule(.072, .214), NIGHT, [0, .372, -.029], [-.29 - s * .2, 0, 0]);
+  cloth(leg, geo.cyl(.067, .046, .235, 12), BOOT, [0, .16, .008], [.105, 0, 0]);
+  cloth(leg, geo.sphere(.071, 14, 8), BOOT, [0, .048, .036], undefined, [.91, .69, 1.7]);
+  for (const y of [.106, .202, .242]) {
+    cloth(leg, geo.cyl(.057 + .06 * y, .056 + .06 * y, .027, 12), HIDE, [0, y, .01], [.105, 0, 0]);
+  }
+  hardware(leg, geo.octa(.061), GOLD, [0, .258, .097], undefined, [.82, 1.24, .41]);
+  cloth(leg, geo.octa(.048), PINE, [0, .258, .112], undefined, [.82, 1.24, .41]);
+
+  // Unit-length segments, placed between the shoulder, elbow and grip in bindPose.
+  const upper = node(body, 'sleeve' + s);
+  cloth(upper, geo.cyl(.048, .068, 1, 12), PINE, [0, .5, 0]);
+  const fore = node(body, 'bracer' + s);
+  cloth(fore, geo.sphere(.054, 10, 8), BOOT, undefined, undefined, [1, 3.6, 1]);
+  cloth(fore, geo.cyl(.036, .055, 1, 12), HIDE, [0, .5, 0]);
+  for (const y of [.15, .24, .83]) {
+    hardware(fore, geo.cyl(.058 - y * .018, .059 - y * .018, .065, 12), GOLD, [0, y, 0]);
+  }
+}
+
+const HALF = .49;
+const TIP = -.095;
+function longbow(body: THREE.Group, accent: string) {
+  const bow = node(body, 'weapon');
+  cloth(bow, geo.cyl(.021, .021, .2, 10), BOOT);
+  mirrored(s => {
+    const curve = new THREE.CatmullRomCurve3([
+      [0, .078, 0], [0, .19, .047], [0, .30, .033], [0, .434, -.088], [0, HALF, TIP], [0, .548, -.06],
+    ].map(([x, y, z]) => new THREE.Vector3(x, s * y, z)));
+    const limb: Pattern = (u, v) => {
+      const p = curve.getPoint(v);
+      const r = (.027 - .019 * v) * (1 + .5 * Math.sin(v * 10));
+      return [r * Math.cos(u * 2 * Math.PI), p.y, p.z + .72 * r * Math.sin(u * 2 * Math.PI)];
+    };
+    panel(bow, limb, 12, 36, HIDE, () => 1);
+    piping(bow, t => limb(.25, t), GOLD, .007, 32);
+    for (const u of [0, .5]) piping(bow, t => limb(u, t), accent, .004, 28);
+    hardware(bow, geo.octa(.03), GOLD, [0, s * .131, .026], [s * .45, 0, 0], [1.28, 2.2, 1.15]);
+    hardware(bow, geo.octa(.018), GOLD, [0, s * .532, -.074], [s * .54, 0, 0], [1, 2, 1]);
+    const string = node(bow, 'string' + s);
+    cloth(string, geo.cyl(.003, .003, 1, 5), IVORY, [0, .5, 0]);
+  });
+  anchor(bow, ANCHOR_HAND, [0, .063, .221]);
+  const draw = node(bow, 'draw');
+  const arrow = node(draw, 'shaft');
+  cloth(arrow, geo.cyl(.008, .008, .61, 8), IVORY, [0, 0, .305], [Math.PI / 2, 0, 0]);
+  hardware(arrow, geo.octa(.029), GOLD, [0, 0, .612], undefined, [1, .52, 2.17]);
+  cloth(arrow, geo.slab([[0, 0], [.026, .012], [.026, .08], [0, .11], [-.026, .08], [-.026, .012]], .006, .001),
+    accent, [0, 0, .042], [Math.PI / 2, 0, 0]);
+  for (const grip of [bow, draw]) {
+    cloth(grip, geo.sphere(.049, 12, 8), BOOT, [0, 0, -.012], undefined, [1, 1.13, 1]);
+    for (let i = -1; i <= 1; i++) {
+      cloth(grip, geo.capsule(.013, .044), HIDE, [0, i * .025, .026], [0, 0, 1.57]);
+    }
+    hardware(grip, geo.box(.065, .014, .014), GOLD, [0, 0, .036]);
+  }
+}
+
+const Y = new THREE.Vector3(0, 1, 0);
+function bindPose(root: THREE.Group) {
+  root.traverse(o => { if (o instanceof THREE.Mesh) o.receiveShadow = true; });
+  const joint = (name: string) => root.getObjectByName(name)!;
+  const body = joint('jerkin'), head = joint('hood'), cape = joint('leafCape');
+  const bow = joint('weapon'), draw = joint('draw'), arrow = joint('shaft');
+  const prep = joint('prep'), steady = joint('steady');
+  const delta = new THREE.Vector3();
+  function span(mesh: THREE.Object3D, start: THREE.Vector3, end: THREE.Vector3) {
+    mesh.position.copy(start);
+    delta.subVectors(end, start);
+    mesh.scale.y = delta.length();
+    mesh.quaternion.setFromUnitVectors(Y, delta.normalize());
+  }
+  const arms = [-1, 1].map(s => ({
+    s, shoulder: new THREE.Vector3(s * .208, .31, 0), elbow: new THREE.Vector3(),
+    upper: joint('sleeve' + s), fore: joint('bracer' + s),
+    string: joint('string' + s), tip: new THREE.Vector3(0, s * HALF, TIP),
+  }));
+  const hand = new THREE.Vector3();
+  const pose = ({ time, cast, strike, step = 0, blink = 0, archer, shotProgress }: ModelPose) => {
+    if (archer) {
+      prep.visible = archer.prepared;
+      steady.visible = archer.steady;
+    }
+    const breath = Math.sin(time * 2.3);
+    const wind = Math.sin(time * 3.2);
+    // Projectile playback begins 120 ms into the 340 ms cast. Keep the arm
+    // extended through release and return to the ready pose during recovery.
+    const phase = shotProgress ?? 0;
+    const release = THREE.MathUtils.smoothstep(phase, .35, .43) * (1 - THREE.MathUtils.smoothstep(phase, .61, .9));
+    const aim = shotProgress === undefined ? Math.max(cast, strike)
+      : THREE.MathUtils.smoothstep(phase, 0, .35) * (1 - THREE.MathUtils.smoothstep(phase, .53, 1));
+    body.rotation.x = .065 + .014 * breath + .11 * step - .045 * aim;
+    body.rotation.y = -.09 - .12 * aim;
+    head.rotation.y = -body.rotation.y + .105 * Math.sin(time) * (1 - aim);
+    head.rotation.x = -.11 - body.rotation.x + .085 * aim;
+    cape.rotation.x = .055 + .046 * wind + .34 * step + .24 * blink;
+    cape.rotation.y = .08 * breath - .12 * aim;
+    bow.position.set(.218 - .097 * aim, .159 + .211 * aim + .012 * breath, .458 + .152 * aim);
+    bow.rotation.set(0, 1.09 - .88 * aim, -.45 + .34 * aim + .032 * wind, 'YXZ');
+    draw.position.set(0, .063, -.266 - .068 * aim + .202 * release);
+    arrow.visible = phase < .35 || phase > .88;
+    hand.copy(draw.position).applyQuaternion(bow.quaternion).add(bow.position);
+    for (const {s, shoulder, elbow, upper, fore, string, tip} of arms) {
+      const target = s > 0 ? bow.position : hand;
+      elbow.lerpVectors(shoulder, target, .5);
+      elbow.x += s * (.124 - .085 * aim * s);
+      elbow.y -= .124 - .084 * aim;
+      elbow.z -= s < 0 ? .093 : .022;
+      span(upper, shoulder, elbow);
+      span(fore, elbow, target);
+      span(string, draw.position, tip);
+    }
+  };
+  pose({ time: 0, cast: 0, strike: 0, dt: 0, bloodied: false, windingUp: false });
+  return pose;
 }
 
 export function archer(color: string, accent: string): ModelSpec {
   const root = new THREE.Group();
-  const team = mat(color, { roughness: 0.78 });
-  const sleeveMat = mat('#2a3b26', { roughness: 0.82 });
-  const cloak = mat('#1f4d2e', { roughness: 0.9, doubleSide: true });
-  const pants = mat('#3d3a2a', { roughness: 0.85 });
-  const leather = mat(PAL.leather, { roughness: 0.75 });
-  const darkLeather = mat(PAL.darkLeather, { roughness: 0.78 });
-  const wood = mat(PAL.wood, { roughness: 0.6 });
-  const brass = metal(PAL.gold);
-  const steel = metal('#d7dde6');
-  const skin = mat(PAL.skin, { roughness: 0.65 });
-  const accentMat = mat(accent, { roughness: 0.55 });
-
-  // Poised ranger legs: slight athletic knee bend, rounded boots, knee pads.
-  mirrored((s) => {
-    const x = s * 0.105;
-    // Rounded boot: heel/instep capsule + tapered rounded toe cap + sole.
-    part(root, geo.capsule(0.044, 0.072), darkLeather, [x, 0.044, 0.005], [Math.PI / 2, 0, 0]);
-    part(root, geo.sphere(0.043, 10, 8), darkLeather, [x, 0.032, 0.078], [0.14, 0, 0], [0.95, 0.72, 1.3]);
-    // Shin tilted slightly forward (+x rot tilts +y toward +z) from ankle to knee.
-    part(root, geo.cyl(0.055, 0.046, 0.21, 10), leather, [x, 0.16, 0.008], [0.22, 0, 0]);
-    // Folded leather boot cuff.
-    part(root, geo.torus(0.056, 0.013, Math.PI * 2, 12), darkLeather, [x, 0.232, 0.024], [Math.PI / 2 + 0.22, 0, 0]);
-    // Forward-facing knee joint + stitched leather knee pad.
-    part(root, geo.sphere(0.055, 10, 8), pants, [x, 0.268, 0.032]);
-    part(root, geo.dome(0.048, 10, 8), darkLeather, [x, 0.268, 0.046], [Math.PI / 2, 0, 0], [1, 0.65, 1]);
-    // Thigh angled back (-x rot) from knee up into the tunic skirt.
-    part(root, geo.cyl(0.064, 0.055, 0.21, 10), pants, [x, 0.362, 0.008], [-0.26, 0, 0]);
-  });
-
-  // Upright, slightly poised torso.
-  const body = group(root, [0, 0.44, -0.01], [0.07, 0, 0]);
-
-  // Tunic with flared hip skirt (wide enough to cover the thigh tops cleanly).
-  part(
-    body,
-    geo.lathe(
-      [
-        [0.215, -0.14],
-        [0.2, -0.06],
-        [0.175, 0.02],
-        [0.165, 0.09],
-        [0.185, 0.24],
-        [0.175, 0.34],
-        [0.115, 0.41],
-        [0, 0.42],
-      ],
-      16,
-    ),
-    team,
-    [0, 0, 0],
-    [0, 0, 0],
-    [1, 1, 0.86],
-  );
-
-  // Fitted leather ranger jerkin / chest vest over the tunic.
-  part(
-    body,
-    geo.slab(
-      [
-        [-0.105, 0.14],
-        [0.105, 0.14],
-        [0.135, 0.35],
-        [0.055, 0.39],
-        [0, 0.24],
-        [-0.055, 0.39],
-        [-0.135, 0.35],
-      ],
-      0.032,
-      0.008,
-    ),
-    leather,
-    [0, 0, 0.125],
-    [-0.06, 0, 0],
-  );
-
-  // Belt, brass buckle, hip pouch (-x) and hunting knife sheath (+x).
-  part(body, geo.torus(0.185, 0.02, Math.PI * 2, 18), darkLeather, [0, 0.035, 0], [Math.PI / 2, 0, 0], [1, 0.88, 1]);
-  part(body, geo.box(0.06, 0.044, 0.024), brass, [0, 0.035, 0.172]);
-  part(body, geo.box(0.065, 0.072, 0.048), darkLeather, [-0.185, 0.015, 0.06], [0, -0.4, 0]);
-  // Hunting knife at right-side/left-hip belt.
-  part(body, geo.cyl(0.016, 0.012, 0.13, 8), darkLeather, [0.185, -0.02, 0.04], [0.25, 0, -0.2]);
-  part(body, geo.cyl(0.013, 0.015, 0.05, 6), wood, [0.195, 0.045, 0.025], [0.25, 0, -0.2]);
-
-  // Curved diagonal quiver strap across chest + brass buckle.
-  part(
-    body,
-    geo.tube(
-      [
-        [0.115, 0.38, 0.105],
-        [0.02, 0.24, 0.155],
-        [-0.09, 0.12, 0.142],
-        [-0.15, 0.05, 0.05],
-      ],
-      0.016,
-      16,
-      6,
-    ),
-    darkLeather,
-  );
-  part(body, geo.box(0.04, 0.034, 0.018), brass, [0.02, 0.24, 0.165], [0, 0, -0.75]);
-
-  // Layered shoulder pauldrons with team trim.
-  mirrored((s) => {
-    part(body, geo.dome(0.092, 12, 8), sleeveMat, [s * 0.195, 0.355, 0], [0, 0, s * -0.5], [1.05, 0.72, 1.05]);
-    part(body, geo.torus(0.088, 0.011, Math.PI * 2, 14), leather, [s * 0.2, 0.34, 0], [Math.PI / 2, s * 0.5, 0]);
-  });
-
-  // Draped cowl collar around the neck.
-  part(body, geo.lathe([[0.132, 0.38], [0.145, 0.43], [0.12, 0.475], [0.095, 0.495]], 16), cloak);
-
-  // Flowing cloak from the shoulders, tilted cleanly back (+x rot swings -y toward -z) so it clears the tunic.
-  part(body, geo.cape(0.42, 0.64, 0.13, 1.28, 0.04), cloak, [0, 0.41, -0.14], [0.2, 0, 0]);
-
-  // Quiver with fletched arrows, worn cleanly OUTSIDE the cape so there is zero clipping.
-  const quiver = group(body, [0.105, 0.25, -0.235], [0.24, 0, 0.32]);
-  part(quiver, geo.cyl(0.055, 0.044, 0.36, 10), leather);
-  part(quiver, geo.torus(0.055, 0.011, Math.PI * 2, 12), brass, [0, 0.155, 0], [Math.PI / 2, 0, 0]);
-  part(quiver, geo.torus(0.048, 0.009, Math.PI * 2, 12), darkLeather, [0, -0.04, 0], [Math.PI / 2, 0, 0]);
-  for (let i = 0; i < 4; i++) {
-    const x = (i % 2) * 0.028 - 0.014;
-    const z = Math.floor(i / 2) * 0.028 - 0.014;
-    part(quiver, geo.cyl(0.0055, 0.0055, 0.16, 4), wood, [x, 0.24, z]);
-    part(quiver, geo.cone(0.016, 0.055, 3), accentMat, [x, 0.31, z]);
-  }
-
-  // Head: expressive face under a smooth sculpted ranger hood (no spiky horn on top) + side feather.
-  const head = group(body, [0, 0.525, 0.01], [-0.07, 0, 0]);
-  part(head, geo.sphere(0.108, 16, 12), skin, [0, 0, 0], [0, 0, 0], [0.95, 1.05, 1]);
-  part(head, geo.cone(0.017, 0.042, 6), skin, [0, -0.01, 0.105], [Math.PI / 2, 0, 0]);
-  mirrored((s) => {
-    part(head, geo.sphere(0.014, 8, 6), mat('#1f2937', { roughness: 0.2 }), [s * 0.038, 0.012, 0.094]);
-    part(head, geo.box(0.038, 0.01, 0.012), mat('#4a3426'), [s * 0.038, 0.034, 0.095], [0, 0, s * 0.14]);
-  });
-  // Smooth sculpted hood tilted back so the front rim frames the brow cleanly without clipping.
-  part(head, geo.dome(0.136, 16, 10), cloak, [0, 0.008, -0.014], [-0.26, 0, 0], [1.0, 1.12, 1.1]);
-  // Soft draped hood tail hanging down the back of the neck.
-  part(head, geo.cone(0.068, 0.16, 8), cloak, [0, -0.005, -0.14], [-2.15, 0, 0]);
-  // Ranger feather tucked into the left side of the hood with a brass pin.
-  part(head, geo.sphere(0.012, 6, 5), brass, [0.124, 0.052, -0.015]);
-  part(head, geo.slab([[0, 0], [0.022, 0.06], [0.008, 0.165], [-0.012, 0.075]], 0.006, 0.002), accentMat, [0.128, 0.055, -0.015], [-0.4, 0.15, -0.45]);
-
-  // Articulated arms: shoulder -> upper arm -> elbow joint -> bracer forearm -> wrist/hand/fingers.
-  // Left arm (+x): extended forward-left, elbow slightly bent, holding the recurve bow.
-  const lShoulder = group(body, [0.2, 0.32, 0.01], [-0.65, 0.25, 0.18]);
-  part(lShoulder, geo.cyl(0.048, 0.042, 0.18, 8), sleeveMat, [0, -0.09, 0]);
-  const lElbow = group(lShoulder, [0, -0.18, 0], [-0.65, 0, -0.08]);
-  part(lElbow, geo.sphere(0.043, 8, 6), sleeveMat, [0, 0, 0]);
-  part(lElbow, geo.dome(0.042, 8, 6), darkLeather, [0, 0, -0.014], [-Math.PI / 2, 0, 0], [1, 0.65, 1]);
-  part(lElbow, geo.cyl(0.044, 0.036, 0.17, 8), leather, [0, -0.085, 0]);
-  // Archer's armguard / bracer cuff.
-  part(lElbow, geo.torus(0.039, 0.008, Math.PI * 2, 10), brass, [0, -0.145, 0], [Math.PI / 2, 0, 0]);
-  const lHand = addHand(lElbow, 1, darkLeather, darkLeather, skin, false);
-
-  // Bow hand: a fist frame aligned to the world (bow upright, canted slightly outward, string toward the archer),
-  // so the grip runs straight through the curled fingers instead of floating beside the hand.
-  const bowGrip = alignedFrame(root, lHand, [0, -0.04, 0.006], new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.12)));
-  gripHand(bowGrip, lHand, 1, skin, darkLeather, 0.017);
-  // Recurve bow (weapon node pivots on the grip).
-  const bow = node(bowGrip, 'weapon');
-  part(
-    bow,
-    geo.tube(
-      [
-        [0, -0.44, -0.03],
-        [0, -0.3, 0.05],
-        [0, -0.06, -0.02],
-        [0, 0.06, -0.02],
-        [0, 0.3, 0.05],
-        [0, 0.44, -0.03],
-      ],
-      0.017,
-      28,
-      6,
-    ),
-    wood,
-  );
-  part(bow, geo.cyl(0.017, 0.017, 0.12, 8), leather);
-  part(bow, geo.cyl(0.003, 0.003, 0.88, 3), mat('#e5e7eb'), [0, 0, -0.035]);
-  mirrored((s) => part(bow, geo.cone(0.012, 0.05, 5), accentMat, [0, s * 0.45, -0.04], [s > 0 ? 0 : Math.PI, 0, 0]));
-  anchor(bow, ANCHOR_HAND, [0, 0, 0.2]);
-
-  // Right arm (-x): poised across/ready to draw from the bowstring or hip.
-  const rShoulder = group(body, [-0.2, 0.32, 0.01], [-0.25, -0.15, -0.22]);
-  part(rShoulder, geo.cyl(0.048, 0.042, 0.18, 8), sleeveMat, [0, -0.09, 0]);
-  const rElbow = group(rShoulder, [0, -0.18, 0], [-1.05, 0.35, 0.2]);
-  part(rElbow, geo.sphere(0.043, 8, 6), sleeveMat, [0, 0, 0]);
-  part(rElbow, geo.dome(0.042, 8, 6), darkLeather, [0, 0, -0.014], [-Math.PI / 2, 0, 0], [1, 0.65, 1]);
-  part(rElbow, geo.cyl(0.044, 0.036, 0.17, 8), leather, [0, -0.085, 0]);
-  part(rElbow, geo.torus(0.039, 0.008, Math.PI * 2, 10), brass, [0, -0.145, 0], [Math.PI / 2, 0, 0]);
-  const rHand = addHand(rElbow, -1, darkLeather, darkLeather, skin, false);
-
-  // Arrow hand: holds a loose arrow upright, mirroring the bow (tip up, canted slightly outward), gripped just ahead
-  // of the fletching so only the short nock end sits below the fist.
-  const arrowDir = new THREE.Vector3(-Math.sin(0.12), Math.cos(0.12), 0);
-  const arrowGrip = alignedFrame(root, rHand, [0, -0.04, 0.006], new THREE.Quaternion().setFromUnitVectors(UP, arrowDir));
-  gripHand(arrowGrip, rHand, -1, skin, darkLeather, 0.0055);
-  // Shaft along the frame's +y (toward the tip): 0.1 behind the fist, 0.46 ahead of it.
-  part(arrowGrip, geo.cyl(0.0055, 0.0055, 0.56, 5), wood, [0, 0.18, 0]);
-  part(arrowGrip, geo.cone(0.015, 0.055, 4), steel, [0, 0.485, 0]);
-  for (let i = 0; i < 3; i++) {
-    const ang = (i / 3) * Math.PI * 2;
-    part(arrowGrip, geo.slab([[0, 0], [0.016, 0.01], [0.016, 0.045], [0, 0.055]], 0.002, 0), accentMat, [0, -0.095, 0], [0, ang, 0]);
-  }
-  part(arrowGrip, geo.cyl(0.008, 0.007, 0.012, 6), darkLeather, [0, -0.1, 0]);
-
-  anchor(root, ANCHOR_HEAD, [0, 1.14, 0]);
-  return { root, height: 1.14, radius: 0.34 };
+  const body = node(root, 'jerkin', [0, .512, -.022]);
+  mirrored(s => limbs(root, body, s));
+  regalia(body, color, accent);
+  hood(body, color, accent);
+  longbow(body, accent);
+  anchor(root, ANCHOR_HEAD, [0, HEIGHT, 0]);
+  return { root, height: HEIGHT, radius: .37, bindPose };
 }

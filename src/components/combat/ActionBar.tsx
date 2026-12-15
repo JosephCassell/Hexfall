@@ -1,11 +1,9 @@
 import { abilityForClass, getAbility } from '../../engine/data/abilities';
 import {
-  GUARDIAN_STANCE_SHIFT_AP,
-  MAGE_MANA_TO_AP_COST,
+  BASTION_EXIT_DAMAGE_MULT,
+  BASTION_EXIT_PUSH_BONUS,
   MAX_ABILITIES,
   MAX_PASSIVES,
-  MEDITATE_AP_COST,
-  MEDITATE_MANA_GAIN,
   ROGUE_SLIP_AWAY_COST,
 } from '../../engine/data/constants';
 import { activeIndices, isPassiveAbility } from '../../engine/kit';
@@ -13,14 +11,17 @@ import { getHeroClass, isHeroClassId } from '../../engine/data/heroes';
 import { getStance, STANCE_ORDER } from '../../engine/data/stances';
 import type { StanceId } from '../../engine/types';
 import { activeUnit, getUnit, statusFlags } from '../../engine/state';
-import { canUseConsumable, consumableAbilityFor, guardIssue, manaSurgeIssue, meditateIssue, shiftStanceIssue, slipAwayIssue } from '../../engine/combat';
+import { canUseConsumable, consumableAbilityFor, guardIssue, shiftStanceIssue, slipAwayIssue } from '../../engine/combat';
 import { getItem } from '../../engine/data/items';
 import { reactionAbilityIndex } from '../../engine/formulas';
-import { passiveTotal } from '../../engine/stats';
+import { ZealInfusion, ZealMeter, zealPreview } from './ClericZeal';
 import { canCast } from '../../engine/targeting';
 import { useGame } from '../../store/gameStore';
+import { GuardianStances } from './GuardianStances';
+import { ManaActions, ManaMeter, spellCost } from './MageMana';
+import { ArcherStatus, archerMoveHint } from './ArcherStatus';
 import { AbilityIcon } from '../art/AbilityIcon';
-import { AbilityTooltipContent, ApPips, LevelStars, MalicePips, ManaPips, PrepBadge, StanceBadge, ZealPips } from '../ui/AbilityTooltip';
+import { AbilityTooltipContent, ApPips, HpCostBadge, LevelStars, MalicePips, ManaPips, PrepBadge, StanceBadge, ZealPips } from '../ui/AbilityTooltip';
 import { InnateBadge } from '../ui/InnateBadge';
 import { Portrait } from '../ui/Portrait';
 import { Tooltip } from '../ui/Tooltip';
@@ -60,6 +61,8 @@ export function ActionBar() {
   }
   const cls = getHeroClass(unit.defId);
   const flags = statusFlags(unit);
+  const mage = unit.defId === 'mage';
+  const moveHint = unit.defId === 'archer' ? archerMoveHint(unit) : null;
   const actives = activeIndices(unit.abilities);
   const passives = unit.abilities.flatMap((a, i) => (isPassiveAbility(a.id) ? [i] : []));
 
@@ -68,6 +71,7 @@ export function ActionBar() {
     const inst = unit.abilities[i];
     const def = abilityForClass(getAbility(inst.id), unit.defId);
     const check = canCast(unit, i);
+    const spell = mage && !def.passive ? spellCost(unit, def) : null;
     const active = selectedAbility === i;
     const passive = !!def.passive;
     const variableZealReady = !!def.variableZeal && (unit.zeal ?? 0) > (def.zealCost ?? 0) && check.ok;
@@ -75,7 +79,7 @@ export function ActionBar() {
     const tutorialIssue = passive ? null : tutorialCastIssue(tutorial, combat, unit, i);
     const disabled = locked || !check.ok || !!tutorialIssue;
     return (
-      <Tooltip key={`${inst.id}-${i}`} content={<AbilityTooltipContent abilityId={inst.id} level={inst.level} classId={unit.defId} />}>
+      <Tooltip key={`${inst.id}-${i}`} content={<AbilityTooltipContent abilityId={inst.id} level={inst.level} classId={unit.defId} spell={spell} />}>
         <button
           type="button"
           disabled={disabled}
@@ -93,11 +97,16 @@ export function ActionBar() {
             <span className="absolute right-1.5 top-1 text-[8px] font-bold uppercase tracking-wider text-amber-300">Passive</span>
           ) : (
             <span className="absolute right-1.5 top-1.5 flex items-center gap-1">
-              <ManaPips cost={def.manaCost} />
+              {spell && def.spendsAllMana ? (
+                <span className="text-[8px] font-semibold text-sky-200">All Mana</span>
+              ) : <ManaPips cost={def.manaCost} />}
               <MalicePips cost={def.maliceCost ?? 0} />
               <ZealPips cost={def.zealCost ?? 0} variable={def.variableZeal} />
               <PrepBadge cost={def.prepCost ?? 0} />
-              <ApPips cost={def.apCost} />
+              <HpCostBadge cost={def.hpCost ?? 0} />
+              {spell?.allAp ? (
+                <span className="text-[8px] font-semibold text-amber-200">All AP</span>
+              ) : <ApPips cost={def.apCost} />}
             </span>
           )}
           {!passive && def.requiresStance && (
@@ -135,6 +144,11 @@ export function ActionBar() {
               Need prep
             </span>
           )}
+          {!check.ok && check.reason === 'Not enough HP' && !locked && (
+            <span className="pointer-events-none absolute left-7 top-1 text-[7px] font-bold uppercase leading-none text-rose-300">
+              Need HP
+            </span>
+          )}
           {tutorialIssue && check.ok && !locked && (
             <span className="pointer-events-none absolute left-5 top-1 text-[7px] font-bold uppercase leading-none text-amber-300">
               {tutorialIssue}
@@ -162,13 +176,9 @@ export function ActionBar() {
     );
   };
 
-  const activeDef = selectedAbility !== null && unit.abilities[selectedAbility] ? getAbility(unit.abilities[selectedAbility].id) : null;
-  const baseZealCost = activeDef?.zealCost ?? 0;
-  const maxExtraZeal = Math.max(0, (unit.zeal ?? 0) - baseZealCost);
-  const smiteBonus = activeDef?.id === 'c_smite' || activeDef?.id === 'c_zealous_strike' ? passiveTotal(unit.passives, 'smiteZealBonus') : 0;
-  const perZealDmg = (activeDef?.effects.reduce((sum, e) => (e.type === 'damage' ? sum + (e.perZealSpent ?? 0) : sum), 0) ?? 0) + smiteBonus;
-  const perZealHeal = activeDef?.effects.reduce((sum, e) => (e.type === 'heal' ? sum + (e.perZealSpent ?? 0) : sum), 0) ?? 0;
-  const clampedZeal = Math.max(0, Math.min(maxExtraZeal, selectedZeal));
+  const selected = selectedAbility !== null ? unit.abilities[selectedAbility] : undefined;
+  const activeDef = selected ? abilityForClass(getAbility(selected.id), unit.defId) : null;
+  const zealCost = !locked && activeDef && unit.maxZeal ? zealPreview(unit, activeDef, selectedZeal).cost : 0;
   const currentStance = unit.stance ?? 'sentinel';
   const stanceChoices = STANCE_ORDER.filter((id) => id !== currentStance);
   const activeStanceChoice = selectedStance && selectedStance !== currentStance ? selectedStance : stanceChoices[0];
@@ -216,33 +226,8 @@ export function ActionBar() {
           </div>
         </div>
       )}
-      {!locked && activeDef?.variableZeal && maxExtraZeal > 0 && (
-        <div className="panel absolute bottom-full left-1/2 z-20 mb-2 flex -translate-x-1/2 items-center gap-2 border-purple-400/40 px-3 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-purple-200">
-            Infuse Zeal <span className="text-slate-400">({unit.zeal ?? 0} avail)</span>
-          </span>
-          <div className="flex items-center gap-1">
-            {Array.from({ length: maxExtraZeal + 1 }, (_, z) => {
-              const picked = clampedZeal === z;
-              const totalZeal = baseZealCost + z;
-              const bonusLabel = z > 0 && perZealDmg > 0 ? ` (+${z * perZealDmg})` : z > 0 && perZealHeal > 0 ? ` (+${z * perZealHeal} HP)` : '';
-              return (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setSelectedZeal(z)}
-                  className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                    picked
-                      ? 'border-purple-300 bg-purple-500/30 text-purple-100 shadow-[0_0_10px_rgba(192,132,252,0.5)]'
-                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-purple-300/50 hover:text-purple-200'
-                  }`}
-                >
-                  {totalZeal}✦{bonusLabel}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {!locked && activeDef?.variableZeal && (
+        <ZealInfusion unit={unit} def={activeDef} extra={selectedZeal} onChange={setSelectedZeal} />
       )}
       <div data-tutorial="action-bar" className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
       <div className="flex items-center gap-3 pr-2">
@@ -262,8 +247,8 @@ export function ActionBar() {
             <span
               className="text-cyan-300"
               title={
-                (unit.prep ?? 0) > 0
-                  ? 'Moving spends 1 Prep (0 AP) and breaks Steady'
+                moveHint
+                  ? moveHint
                   : (unit.freeMoves ?? 0) > 0
                     ? 'Free move (0 AP) from leaving Sentinel'
                     : 'Each move costs 1 AP and goes up to this many hexes'
@@ -277,29 +262,9 @@ export function ActionBar() {
                 Malice <b>{unit.malice ?? 0}</b>/{unit.maxMalice}
               </span>
             ) : (unit.maxZeal ?? 0) > 0 ? (
-              <span className="text-purple-300" title="Zeal: persists between turns. Gain +1 by hitting enemies with Smite (0 Zeal infused) and Templar attacks. Spent on Mend and sacred arts, or infused into Smite and Mend.">
-                Zeal <b>{unit.zeal ?? 0}</b>/{unit.maxZeal}
-              </span>
+              <ZealMeter unit={unit} cost={zealCost} />
             ) : (unit.maxPrep ?? 0) > 0 ? (
-              <>
-                <span className="text-emerald-300" title="Prep: 1 per turn. Spent to move (0 AP) or loose heavy & setup shots.">
-                  Prep <b>{unit.prep ?? 0}</b>/{unit.maxPrep}
-                </span>
-                <span
-                  className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider ${
-                    unit.steady
-                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                  }`}
-                  title={
-                    unit.steady
-                      ? 'Steady: +20% crit chance and full range & AoE size until you move.'
-                      : 'Unsteady (moved this turn): -1 max range, -20% crit chance, and -1 AoE size.'
-                  }
-                >
-                  {unit.steady ? 'Steady' : 'Moved'}
-                </span>
-              </>
+              <ArcherStatus unit={unit} />
             ) : unit.stance ? (
               <>
                 {(() => {
@@ -341,8 +306,16 @@ export function ActionBar() {
                     Pushes <b>{unit.pushesThisTurn}</b>
                   </span>
                 )}
+                {unit.bastionExitBoost && (
+                  <span
+                    className="text-teal-300"
+                    title={`From leaving Bastion this turn: +${Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100)}% attack damage and +${BASTION_EXIT_PUSH_BONUS} push/pull distance`}
+                  >
+                    Unleashed <b>+{Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100)}% Dmg / +{BASTION_EXIT_PUSH_BONUS} Push</b>
+                  </span>
+                )}
               </>
-            ) : (
+            ) : mage ? null : (
               <span className="text-sky-300" title="Mana: +1 at the start of each turn. Powerful abilities cost mana.">
                 Mana <b>{unit.mana}</b>/{unit.maxMana}
               </span>
@@ -353,6 +326,11 @@ export function ActionBar() {
             {flags.preventsAction && <span className="text-yellow-300">Can't act</span>}
             {flags.preventsMove && <span className="text-lime-300">Can't move</span>}
           </div>
+          {mage && (
+            <div className="mt-1 flex items-center gap-2">
+              <ManaMeter unit={unit} spell={locked ? null : activeDef} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -446,80 +424,17 @@ export function ActionBar() {
         </button>
       )}
 
-      {!deploying && unit.defId === 'guardian' && (() => {
-        const currentId = unit.stance ?? 'sentinel';
-        const currentStance = getStance(currentId);
-        const options = STANCE_ORDER.filter((id) => id !== currentId);
-        return (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {options.map((targetId) => {
-              const st = getStance(targetId);
-              const issue = locked
-                ? 'Not your turn'
-                : tutorial
-                  ? 'Locked during tutorial'
-                  : shiftStanceIssue(combat, unit.id, targetId);
-              return (
-                <Tooltip
-                  key={targetId}
-                  content={
-                    <div className="space-y-1 text-[11px] text-slate-300">
-                      <div className="font-display text-sm" style={{ color: st.color }}>
-                        Shift: {st.name}
-                      </div>
-                      <p>{st.description}</p>
-                      <p className="border-t border-white/10 pt-1 text-[10px] text-slate-400">
-                        From <span style={{ color: currentStance.color }}>{currentStance.name}</span> · {GUARDIAN_STANCE_SHIFT_AP} AP · Once per turn
-                      </p>
-                      {issue && <p className="text-rose-300">{issue}</p>}
-                    </div>
-                  }
-                  width="w-64"
-                >
-                  <button
-                    type="button"
-                    onClick={() => shiftStance(targetId)}
-                    disabled={!!issue}
-                    style={{ borderColor: `${st.color}4d`, backgroundColor: `${st.color}12`, color: st.color }}
-                    className="flex h-[68px] w-[78px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border text-[10px] font-semibold transition-all enabled:hover:-translate-y-0.5 enabled:hover:brightness-125 disabled:opacity-35"
-                  >
-                    <AbilityIcon icon={st.icon} size={18} />
-                    <span>{st.name}</span>
-                    <span className="text-[8px] font-normal text-slate-300/80">{GUARDIAN_STANCE_SHIFT_AP} AP · 1/turn</span>
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </div>
-        );
-      })()}
+      {!deploying && unit.defId === 'guardian' && (
+        <GuardianStances
+          current={currentStance}
+          issue={locked ? 'Not your turn' : tutorial ? 'Locked during tutorial' : shiftStanceIssue(combat, unit.id)}
+          shift={shiftStance}
+        />
+      )}
 
-      {!deploying && unit.defId === 'mage' && (() => {
-        const issue = locked ? 'Not your turn' : manaSurgeIssue(combat, unit.id);
-        return (
-          <Tooltip
-            content={
-              <div className="space-y-1 text-[11px] text-slate-300">
-                <div className="font-display text-sm text-fuchsia-200">Arcane Surge</div>
-                <p>Spend {MAGE_MANA_TO_AP_COST} Mana to gain +1 AP this turn (once per turn).</p>
-                {issue && <p className="text-rose-300">{issue}</p>}
-              </div>
-            }
-            width="w-56"
-          >
-            <button
-              type="button"
-              onClick={manaSurge}
-              disabled={!!issue}
-              className="flex h-[68px] w-[84px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-fuchsia-400/30 bg-fuchsia-500/[0.08] text-[10px] font-semibold text-fuchsia-100 transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-fuchsia-300 disabled:opacity-35"
-            >
-              <AbilityIcon icon="bolt" size={18} />
-              +1 AP
-              <span className="text-[8px] font-normal text-fuchsia-300/80">{MAGE_MANA_TO_AP_COST} Mana</span>
-            </button>
-          </Tooltip>
-        );
-      })()}
+      {!deploying && unit.maxMana > 0 && (
+        <ManaActions combat={combat} unit={unit} locked={locked} surge={manaSurge} meditate={meditate} />
+      )}
 
       {!deploying && unit.defId === 'rogue' && unit.abilities.some((a) => a.id === 'r_shadowstep') && (() => {
         const issue = locked ? 'Not your turn' : slipAwayIssue(combat, unit.id);
@@ -548,36 +463,6 @@ export function ActionBar() {
         );
       })()}
 
-      {!deploying && unit.maxMana > 0 && (() => {
-        const issue = locked ? 'Not your turn' : meditateIssue(combat, unit.id);
-        return (
-          <Tooltip
-            content={
-              <div className="space-y-1 text-[11px] text-slate-300">
-                <div className="font-display text-sm text-indigo-200">Meditate (X)</div>
-                <p>
-                  End this hero&apos;s turn, spending {MEDITATE_AP_COST} AP to gain +{MEDITATE_MANA_GAIN} Mana.
-                </p>
-                <p className="text-slate-500">Cannot be used on the first turn of combat.</p>
-                {issue && <p className="text-rose-300">{issue}</p>}
-              </div>
-            }
-            width="w-60"
-          >
-            <button
-              type="button"
-              onClick={meditate}
-              disabled={!!issue}
-              className="flex h-[68px] w-[84px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-indigo-400/30 bg-indigo-500/[0.06] text-[10px] font-semibold text-indigo-100 transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-indigo-300 disabled:opacity-35"
-            >
-              <AbilityIcon icon="star" size={18} />
-              Meditate
-              <span className="text-[8px] font-normal text-indigo-300/70">X · 2 AP</span>
-            </button>
-          </Tooltip>
-        );
-      })()}
-
       {!deploying && (() => {
         const issue = locked ? 'Not your turn' : guardIssue(combat, unit.id);
         const reaction = reactionAbilityIndex(unit);
@@ -588,10 +473,10 @@ export function ActionBar() {
               <div className="space-y-1 text-[11px] text-slate-300">
                 <div className="font-display text-sm text-sky-200">Guard (G)</div>
                 <p>
-                  End this hero&apos;s turn on watch. Each leftover AP becomes one reaction: when an enemy moves within range,
+                  Spend 1 AP to gain +1 Guard reaction: when an enemy moves within range,
                   {reactionName ? <b className="text-slate-100"> {reactionName}</b> : ' their basic attack'} strikes it, free of cost.
                 </p>
-                <p className="text-slate-500">Lasts until the hero&apos;s next turn. Each guard reacts once per enemy move.</p>
+                <p className="text-slate-500">Lasts until the hero&apos;s next turn. Each guard reacts once per enemy move. Can be used multiple times if you have AP.</p>
                 {issue && <p className="text-rose-300">{issue}</p>}
               </div>
             }
@@ -604,7 +489,7 @@ export function ActionBar() {
               className="flex h-[68px] w-[92px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/[0.06] text-[10px] font-semibold text-sky-100 transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-sky-300 disabled:opacity-35"
             >
               <AbilityIcon icon="target" size={18} />
-              Guard{!issue && unit.ap > 0 ? ` ×${unit.ap}` : ''}
+              Guard
               <span className="text-[8px] font-normal text-sky-300/70">G</span>
             </button>
           </Tooltip>
@@ -619,11 +504,11 @@ export function ActionBar() {
             : unit.canTurn
               ? 'Click an arrow around your hero to choose where they face. Attacking locks facing toward the target.'
               : unit.ap > 0 || (unit.prep ?? 0) > 0 || (unit.freeMoves ?? 0) > 0
-                ? (unit.prep ?? 0) > 0
-                  ? 'Moving uses 1 Prep (0 AP) and breaks Steady (smaller range, crit & AoE) — or hold your ground to loose heavy shots.'
+                ? moveHint
+                  ? moveHint
                   : (unit.freeMoves ?? 0) > 0
                     ? 'Sentinel exit ready: your next move costs 0 AP (cyan hexes).'
-                    : 'Moving costs 1 AP (cyan hexes). Leftover AP can be saved for Guard (G): reaction attacks on enemy turns.'
+                    : 'Moving costs 1 AP (cyan hexes). Leftover AP can be spent on Guard (G): reaction attacks on enemy turns.'
                 : 'Out of action points. End the turn.'}
       </div>
       </div>

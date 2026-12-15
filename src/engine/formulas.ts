@@ -2,6 +2,7 @@ import {
   BACKSTAB_MULT,
   BASTION_ARMOR,
   BASTION_DAMAGE_MULT,
+  BASTION_EXIT_DAMAGE_MULT,
   CRIT_MULT,
   PROJECTILE_HIT_CHANCE,
   SHATTER_MULT,
@@ -382,11 +383,12 @@ export function computeDamage(
       (source.boss || source.elite) && f.damageDealtMult < 1 ? 1 - (1 - f.damageDealtMult) * 0.5 : f.damageDealtMult;
     const stanceMult =
       source.stance === 'vanguard' ? VANGUARD_DAMAGE_MULT : source.stance === 'bastion' ? BASTION_DAMAGE_MULT : 1;
+    const exitMult = source.bastionExitBoost ? BASTION_EXIT_DAMAGE_MULT : 1;
     const executeMult =
       (source.malice ?? 0) > 0 && target.maxHp > 0
         ? 1 + source.malice! * ROGUE_MALICE_EXECUTE_PCT * Math.max(0, 1 - target.hp / target.maxHp)
         : 1;
-    amount = (amount + f.damageDealtFlat) * dealtMult * source.damageMult * stanceMult * executeMult;
+    amount = (amount + f.damageDealtFlat) * dealtMult * source.damageMult * stanceMult * exitMult * executeMult;
     const backstab = !area && isBackstab(source, target);
     if (backstab) amount *= backstabMult(source, target);
     if (crit) amount *= critMult(source);

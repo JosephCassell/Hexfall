@@ -17,6 +17,7 @@ import { useHeightOf } from '../heights';
 import { useInstances } from '../instancing';
 import { noRaycast } from '../resources';
 import { hexDashedRingGeometry, hexFillGeometry, hexRingGeometry } from '../terrain/geometry';
+import { PILLAR_HEIGHT } from '../terrain/masonry';
 
 const CAPACITY = 128;
 
@@ -65,7 +66,11 @@ function HexDecals({ hexes, style, heightOf, layer }: { hexes: Hex[]; style: Dec
 const keys = (ks: Iterable<string>) => [...ks].map(keyToHex);
 
 export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { combat: CombatState; o: BoardOverlays; hoverHex: Hex | null; linearBlend?: boolean }) {
-  const heightOf = useHeightOf(combat);
+  const groundHeight = useHeightOf(combat);
+  // Keep rings visible on solid columns. Paths, units and projectiles still use floor height.
+  const heightOf = useMemo(() => (h: Hex) =>
+    groundHeight(h) + (combat.tiles[hexKey(h)]?.terrain === 'pillar' ? PILLAR_HEIGHT : 0),
+    [combat.tiles, groundHeight]);
   const telegraphs = useGame((s) => s.telegraphs);
   const windupHexes = useMemo(() => telegraphs.flatMap((t) => t.hexes), [telegraphs]);
   // Tutorial: the hexes the coach card points at (e.g. where to stand for a push), ringed in gold.
@@ -87,8 +92,8 @@ export function TileDecals({ combat, o, hoverHex, linearBlend = false }: { comba
   const hoverHexes = useMemo(() => {
     if (!hoverHex) return [];
     const k = hexKey(hoverHex);
-    return combat.tiles[k] || o.targetKeys.has(k) || o.blockedKeys.includes(k) ? [hoverHex] : [];
-  }, [hoverHex, combat.tiles, o.targetKeys, o.blockedKeys]);
+    return combat.tiles[k] || combat.edges?.[k] || o.targetKeys.has(k) || o.blockedKeys.includes(k) ? [hoverHex] : [];
+  }, [hoverHex, combat.tiles, combat.edges, o.targetKeys, o.blockedKeys]);
 
   const pathPoints = useMemo(() => {
     if (!o.movePath || !o.selected) return null;

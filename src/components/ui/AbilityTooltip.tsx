@@ -74,6 +74,18 @@ export function PrepBadge({ cost }: { cost: number }) {
   );
 }
 
+export function HpCostBadge({ cost }: { cost: number }) {
+  if (cost <= 0) return null;
+  return (
+    <span
+      className="rounded border border-rose-400/40 bg-rose-500/20 px-1 py-0.5 text-[8px] font-bold leading-none tracking-wider text-rose-200"
+      title={`Costs ${cost} HP`}
+    >
+      -{cost} HP
+    </span>
+  );
+}
+
 export function StanceBadge({ stance, variable = false, compact = false }: { stance?: StanceId; variable?: boolean; compact?: boolean }) {
   if (variable) {
     return (
@@ -118,10 +130,13 @@ export function AbilityTooltipContent({
   level = 1,
   compareLevel,
   classId,
+  spell,
 }: {
   abilityId: string;
   level?: number;
   compareLevel?: number;
+  /** Live spell costs include the current caster's focus passives. */
+  spell?: { allAp: boolean; ap: number; mana: number } | null;
   /** The hero who'd cast it: universal techniques show that class's cost. */
   classId?: string;
 }) {
@@ -130,6 +145,7 @@ export function AbilityTooltipContent({
   const next = compareLevel !== undefined ? describeAbilityCard(abilityId, compareLevel) : null;
   const stanceEffect = def.effects.find((e): e is { type: 'stance'; stance: StanceId } => e.type === 'stance');
   const dmgType = abilityDamageType(def);
+  const tags = spell && !spell.allAp ? d.tags.filter(tag => tag !== 'spellFocus') : d.tags;
   return (
     <div className="space-y-2 text-xs text-slate-300">
       <div className="flex items-start gap-2">
@@ -141,11 +157,16 @@ export function AbilityTooltipContent({
             <span className="font-display text-sm tracking-wide text-slate-100">{d.name}</span>
             <span className="flex items-center gap-1.5">
               <StanceBadge stance={def.variableStance ? undefined : stanceEffect?.stance} variable={def.variableStance} />
-              <ManaPips cost={def.manaCost} />
+              {spell && def.spendsAllMana ? (
+                <span className="whitespace-nowrap text-[9px] text-sky-200">All Mana</span>
+              ) : <ManaPips cost={def.manaCost} />}
               <MalicePips cost={def.maliceCost ?? 0} />
               <ZealPips cost={def.zealCost ?? 0} variable={def.variableZeal} />
               <PrepBadge cost={def.prepCost ?? 0} />
-              {!def.passive && <ApPips cost={d.apCost} />}
+              <HpCostBadge cost={def.hpCost ?? 0} />
+              {spell?.allAp ? (
+                <span className="whitespace-nowrap text-[9px] text-amber-200">All AP</span>
+              ) : !def.passive && <ApPips cost={d.apCost} />}
             </span>
           </div>
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider">
@@ -154,6 +175,8 @@ export function AbilityTooltipContent({
                 <>
                   <Term id="universal">Universal</Term> · Rare
                 </>
+              ) : def.owner === 'blood' ? (
+                <span className="text-rose-300">Blood · Rare</span>
               ) : def.passive ? (
                 `${def.rarity} · passive`
               ) : (
@@ -212,6 +235,12 @@ export function AbilityTooltipContent({
                 <Term id="prep">Prep</Term>
               </span>
               <span className="text-right text-emerald-300">{def.prepCost}</span>
+            </>
+          )}
+          {(def.hpCost ?? 0) > 0 && (
+            <>
+              <span className="text-slate-500">HP Cost</span>
+              <span className="text-right font-semibold text-rose-300">{def.hpCost} HP</span>
             </>
           )}
           {def.requiresStance && (
@@ -289,10 +318,16 @@ export function AbilityTooltipContent({
             </span>
           </li>
         )}
+        {def.owner === 'blood' && (
+          <li className="flex gap-1.5 leading-snug">
+            <span className="text-rose-400">›</span>
+            <span className="text-rose-200/90">Blood Rite: Costs HP instead of class resource; scales with the caster&apos;s primary stat.</span>
+          </li>
+        )}
       </ul>
-      {d.tags.length > 0 && (
+      {tags.length > 0 && (
         <div className="flex flex-wrap gap-1 pt-0.5">
-          {d.tags.map((tag) => (
+          {tags.map((tag) => (
             <TermBadge key={tag} id={tag} />
           ))}
         </div>

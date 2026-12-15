@@ -12,17 +12,8 @@ import { useInstances, type InstanceXform } from '../instancing';
 import type { Mood } from '../lighting/mood';
 import type { QualityPreset } from '../quality';
 import { noRaycast, shared } from '../resources';
-
-const PLINTH_Y = -0.6;
-
-function pedestalGeo() {
-  return shared('geo:brazierPedestal', () =>
-    new THREE.LatheGeometry(
-      ([[0.28, 0], [0.3, 0.06], [0.14, 0.12], [0.1, 0.7], [0.16, 0.78], [0.34, 0.86], [0.38, 1.02], [0.3, 1.0], [0.12, 0.88]] as const).map(([r, y]) => new THREE.Vector2(r, y)),
-      10,
-    ),
-  );
-}
+import { PLINTH_Y } from './masonry';
+import { brazierGeometry, flameGeometry, paintedMetal } from './props';
 
 function rubbleGeo() {
   return shared('geo:rubble', () => new THREE.DodecahedronGeometry(0.16, 0));
@@ -39,26 +30,22 @@ function Brazier({ position, mood, lit, embers, index }: { position: [number, nu
     if (light.current) light.current.intensity = 7 * mood.torchIntensity * flicker;
     if (embers && t - lastEmber.current > 0.22) {
       lastEmber.current = t;
-      emit({ at: [position[0], position[1] + 1.15, position[2]], count: 1, color: [mood.torchColor, '#fde68a'], speed: [0.3, 0.8], dir: [0, 1, 0], spread: 0.25, life: [0.8, 1.4], size: [0.05, 0.01], radius: 0.12 });
+      emit({ at: [position[0], position[1] + 1.48, position[2]], count: 1, color: [mood.torchColor, '#fde68a'], speed: [0.3, 0.8], dir: [0, 1, 0], spread: 0.25, life: [0.8, 1.4], size: [0.05, 0.01], radius: 0.12 });
     }
   });
   return (
     <group position={position}>
-      <mesh geometry={pedestalGeo()} castShadow receiveShadow raycast={noRaycast}>
-        <meshStandardMaterial color="#2b2a33" metalness={0.6} roughness={0.5} />
+      <mesh geometry={brazierGeometry()} scale={1.15} material={paintedMetal()} castShadow receiveShadow raycast={noRaycast} />
+      <mesh position={[0, 1.1, 0]} raycast={noRaycast}>
+        <cylinderGeometry args={[0.388, 0.34, 0.05, 10]} />
+        <meshStandardMaterial color="#1a0d06" emissive={mood.torchColor} emissiveIntensity={1.4} />
       </mesh>
-      <mesh position={[0, 1.0, 0]} raycast={noRaycast}>
-        <cylinderGeometry args={[0.28, 0.28, 0.04, 12]} />
-        <meshStandardMaterial color="#1a0d06" emissive={mood.torchColor} emissiveIntensity={0.6} />
-      </mesh>
-      <group ref={flame} position={[0, 1.0, 0]}>
-        <mesh position={[0, 0.22, 0]} raycast={noRaycast}>
-          <coneGeometry args={[0.2, 0.5, 10]} />
-          <meshBasicMaterial color={mood.torchColor} transparent opacity={0.75} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+      <group ref={flame} position={[0, 1.1, 0]}>
+        <mesh geometry={flameGeometry()} raycast={noRaycast}>
+          <meshBasicMaterial color={mood.torchColor} transparent opacity={0.85} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
         </mesh>
-        <mesh position={[0, 0.16, 0]} raycast={noRaycast}>
-          <coneGeometry args={[0.11, 0.32, 8]} />
-          <meshBasicMaterial color="#fff1c2" transparent opacity={0.9} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+        <mesh geometry={flameGeometry()} scale={0.59} raycast={noRaycast}>
+          <meshBasicMaterial color="#fff1c2" transparent opacity={0.95} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
         </mesh>
       </group>
       {lit && <pointLight ref={light} position={[0, 1.4, 0]} color={mood.torchColor} distance={7} decay={2} intensity={7} />}

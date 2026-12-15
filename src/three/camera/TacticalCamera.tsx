@@ -15,7 +15,7 @@ import type { CombatState } from '../../engine/types';
 import { useGame } from '../../store/gameStore';
 import { useViewSettings } from '../../store/viewSettings';
 import { isTypingTarget } from '../../ui/keys';
-import { hexToWorld, TILE } from '../../ui/layout';
+import { facingYaw, hexToWorld, TILE } from '../../ui/layout';
 import { useCamera } from './cameraStore';
 
 const { ACTION } = CameraControlsImpl;
@@ -32,6 +32,11 @@ const DEFAULT_POLAR = 0.86;
 const DEFAULT_DISTANCE = 15;
 const TACTICAL_POLAR = 0.14;
 const FRAME_DISTANCE = 4.6;
+/** Close-up framing in world units, including the silhouette beyond the base ring. */
+const CLOSE_UP = {
+  colossus: { focus: 1.5, depth: 0.75, heightFit: 4.35, widthFit: 4.1, min: 6.3, max: 10 },
+  rogue: { focus: 0.67, depth: 0.32, heightFit: 1.91, widthFit: 2.16, min: 2.7, max: FRAME_DISTANCE },
+};
 /** After the player moves the camera, auto-follow waits this long (ms) before gliding again. */
 const MANUAL_GRACE_MS = 2500;
 /** Follow only re-centres when the point of interest is outside this part of the screen (NDC). */
@@ -234,6 +239,18 @@ export function TacticalCamera({ combat }: { combat: CombatState }) {
     const pos = u ? (view[u.id]?.pos ?? u.pos) : null;
     if (!pos) return;
     const w = hexToWorld(pos);
+    if (u?.defId === 'colossus' || u?.defId === 'rogue') {
+      // Take the shortest orbit to the face, reserving 108px for the turn strip and labels.
+      const shot = CLOSE_UP[u.defId];
+      const { clientHeight: h, clientWidth: width } = gl.domElement;
+      const verticalFit = shot.depth + shot.heightFit * h / Math.max(1, h - 2 * 108);
+      const horizontalFit = shot.widthFit * h / Math.max(1, width);
+      const delta = facingYaw(view[u.id]?.facing ?? u.facing) - 0.24 - c.azimuthAngle;
+      c.moveTo(w.x, shot.focus, w.z, true);
+      c.dollyTo(THREE.MathUtils.clamp(Math.max(verticalFit, horizontalFit), shot.min, shot.max), true);
+      c.rotateTo(c.azimuthAngle + Math.atan2(Math.sin(delta), Math.cos(delta)), 1.12, true);
+      return;
+    }
     c.moveTo(w.x, 0.5, w.z, true);
     c.dollyTo(FRAME_DISTANCE, true);
     if (c.polarAngle < 0.6) c.rotatePolarTo(0.95, true);

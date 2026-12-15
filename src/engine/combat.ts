@@ -27,8 +27,8 @@ import {
   ARCHER_PREP,
   BARREL_DAMAGE,
   BASTION_END_SHIELD,
-  BASTION_EXIT_AP,
-  BASTION_EXIT_MP,
+  BASTION_EXIT_DAMAGE_MULT,
+  BASTION_EXIT_PUSH_BONUS,
   BOARD_RADIUS,
   BRAZIER_BURN,
   BRAZIER_DAMAGE,
@@ -69,6 +69,7 @@ import {
   ROGUE_SLIP_AWAY_COST,
   SENTINEL_END_GUARD,
   SENTINEL_EXIT_FREE_MOVES,
+  SENTINEL_EXIT_MP,
   SPIKE_DAMAGE,
   STORM_PYLON_DAMAGE,
   STORM_PYLON_RADIUS,
@@ -254,7 +255,14 @@ export function makeHeroUnit(hero: HeroRunState, pos: Hex, sharpen = 0, extraCur
     prep: maxPrep,
     maxPrep,
     ...(usesPrep ? { steady: true } : {}),
-    ...(usesStances ? { stance: (passiveTotal(passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel') as StanceId, pushesThisTurn: 0, freeMoves: 0 } : {}),
+    ...(usesStances
+      ? {
+          stance: (passiveTotal(passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel') as StanceId,
+          pushesThisTurn: 0,
+          freeMoves: 0,
+          bastionExitBoost: false,
+        }
+      : {}),
     initiative: cls.initiative,
     mana: startMana,
     maxMana,
@@ -810,9 +818,9 @@ function triggerBossBloodied(ctx: Ctx, boss: Unit): void {
         applyStatus(ctx, h, { status: 'burn', duration: 2, potency: 3 }, boss.id);
       }
       shieldUnit(ctx, boss, 28);
-      applyStatus(ctx, boss, { status: 'empower', duration: 3, potency: 3 }, boss.id);
+      applyStatus(ctx, boss, { status: 'empower', duration: 2, potency: 2 }, boss.id);
       emit(ctx, { type: 'AOE', center: boss.pos, hexes: hexesInRange(boss.pos, 2).filter((h) => inBoard(s, h)), vfx: 'fire' });
-      log(ctx, `${boss.name}'s censer overflows — the sanctum cracks into lava, volatile barrels erupt, and nearby foes catch fire (+28 Shield, +3 Empower)!`, 'enemy');
+      log(ctx, `${boss.name}'s censer overflows — the sanctum cracks into lava, volatile barrels erupt, and nearby foes catch fire (+28 Shield, +2 Empower)!`, 'enemy');
       break;
     }
     case 'lich': {
@@ -975,14 +983,15 @@ function enterStance(ctx: Ctx, u: Unit, next: StanceId): void {
   u.stance = next;
   emit(ctx, { type: 'STANCE', unitId: u.id, from: prev, to: next });
   log(ctx, `${u.name} shifts into ${getStance(next).name} stance.`, 'hero');
-  if (prev === 'bastion') {
-    u.ap += BASTION_EXIT_AP;
-    u.mp += BASTION_EXIT_MP;
-    emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: BASTION_EXIT_MP, ap: BASTION_EXIT_AP });
-    log(ctx, `${u.name} leaves Bastion (+${BASTION_EXIT_AP} AP, +${BASTION_EXIT_MP} MP)!`, 'hero');
+  if (prev === 'bastion' && !u.reacting) {
+    u.bastionExitBoost = true;
+    const pct = Math.round((BASTION_EXIT_DAMAGE_MULT - 1) * 100);
+    log(ctx, `${u.name} leaves Bastion (+${pct}% attack damage, +${BASTION_EXIT_PUSH_BONUS} push/pull this turn)!`, 'hero');
   } else if (prev === 'sentinel' && !u.reacting) {
     u.freeMoves = (u.freeMoves ?? 0) + SENTINEL_EXIT_FREE_MOVES;
-    log(ctx, `${u.name} leaves Sentinel (+${SENTINEL_EXIT_FREE_MOVES} free move)!`, 'hero');
+    u.mp += SENTINEL_EXIT_MP;
+    emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: SENTINEL_EXIT_MP, ap: 0 });
+    log(ctx, `${u.name} leaves Sentinel (+${SENTINEL_EXIT_FREE_MOVES} free move, +${SENTINEL_EXIT_MP} MP)!`, 'hero');
   } else if (prev === 'vanguard') {
     healUnit(ctx, u, VANGUARD_EXIT_HEAL);
     for (const foe of livingUnits(ctx.s, u.team === 'hero' ? 'enemy' : 'hero')) {
@@ -1001,6 +1010,11 @@ function enterStance(ctx: Ctx, u: Unit, next: StanceId): void {
     emit(ctx, { type: 'RESOURCE', unitId: u.id, mp: shiftMp, ap: 0 });
   }
   if (prev === 'bastion' && flow.healOnExitBastion > 0) healUnit(ctx, u, flow.healOnExitBastion);
+}
+
+/** Extra push/pull hexes from active stance (Vanguard pushes only) and Bastion exit boost (both push and pull). */
+function stancePushBonus(caster: Unit, pull: boolean): number {
+  return (!pull && caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0) + (caster.bastionExitBoost ? BASTION_EXIT_PUSH_BONUS : 0);
 }
 
 function applyStatus(ctx: Ctx, u: Unit, app: StatusApplication, sourceId?: string): void {
@@ -1500,7 +1514,7 @@ function applyUnitEffect(ctx: Ctx, caster: Unit, def: AbilityDef, level: number,
         else if (effect.pull) return;
       }
       const itemPush = (isMelee(def) && !effect.pull ? passiveTotal(caster.passives, 'meleePush') : 0) + passiveTotal(caster.passives, 'pushDistanceBonus');
-      const stancePush = !effect.pull && caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+      const stancePush = stancePushBonus(caster, !!effect.pull);
       pushUnit(ctx, caster, u, origin, effect.distance + itemPush + stancePush, !!effect.pull);
       break;
     }
@@ -1624,6 +1638,11 @@ function resolveAbility(
   if (!free) {
     caster.ap = spendsAllAp ? 0 : caster.ap - def.apCost;
     if (caster.team === 'hero') {
+      const hpCost = def.hpCost ?? 0;
+      if (hpCost > 0) {
+        caster.hp = Math.max(1, caster.hp - hpCost);
+        emit(ctx, { type: 'RESOURCE', unitId: caster.id, mp: 0, ap: 0, hp: -hpCost, newHp: caster.hp });
+      }
       manaSpent = def.spendsAllMana ? caster.mana : def.manaCost;
       caster.mana -= manaSpent;
       const mCost = def.maliceCost ?? 0;
@@ -1734,6 +1753,7 @@ function resolveAbility(
         caster.pos = target;
         emit(ctx, { type: 'TELEPORT', unitId: caster.id, from, to: target });
         enterTile(ctx, caster, target);
+        if (def.id === 'r_shadowstep' && caster.alive) caster.canTurn = true;
         break;
       }
       case 'dash': {
@@ -1796,7 +1816,7 @@ function resolveAbility(
       ? passiveTotal(caster.passives, 'meleePush') + passiveTotal(caster.passives, 'pushDistanceBonus')
       : 0;
   if (shove > 0 && caster.alive) {
-    const stancePush = caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+    const stancePush = stancePushBonus(caster, false);
     for (const [id, hit] of hits) {
       const u = getUnit(s, id);
       if (hit && u && u.alive && u.team !== caster.team) pushUnit(ctx, caster, u, caster.pos, shove + stancePush, false);
@@ -1815,7 +1835,7 @@ function resolveAbility(
         );
         if (caster.reacting && eff.skipOnReaction && !keepsReactionPush) continue;
         const itemPush = (isMelee(def) && !eff.pull ? passiveTotal(caster.passives, 'meleePush') : 0) + passiveTotal(caster.passives, 'pushDistanceBonus');
-        const stancePush = !eff.pull && caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+        const stancePush = stancePushBonus(caster, !!eff.pull);
         const dist = eff.distance + itemPush + stancePush;
         for (let i = 0; i < barrelHexes.length; i++) {
           const bh = barrelHexes[i];
@@ -1828,7 +1848,7 @@ function resolveAbility(
         }
       }
     } else if (shove > 0) {
-      const stancePush = caster.stance === 'vanguard' ? VANGUARD_PUSH_BONUS : 0;
+      const stancePush = stancePushBonus(caster, false);
       for (const h of affected) {
         if (!isBarrel(s, h)) continue;
         const origin = def.aoe.kind === 'radius' && !hexEquals(h, center) ? center : caster.pos;
@@ -2033,6 +2053,7 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
   }
   u.pushesThisTurn = 0;
   u.freeMoves = 0;
+  u.bastionExitBoost = false;
   u.stanceShiftUsed = false;
   u.manaToApUsed = false;
   u.slipAwayUsed = false;
@@ -2063,6 +2084,7 @@ function startUnitTurn(ctx: Ctx, u: Unit): void {
 function endUnitTurn(u: Unit): void {
   u.canTurn = false;
   u.freeMoves = 0;
+  u.bastionExitBoost = false;
   if (!u.alive) return;
   const hadTaunt = hasStatus(u, 'taunt');
   decrementStatuses(u);
@@ -2364,15 +2386,16 @@ function finishHero(ctx: Ctx, heroId: string, guard = 0): void {
       ? SENTINEL_END_GUARD
       : 0;
   const baseGuard = guard + sentinelGuard;
+  const alreadyGuarding = !!hero && hasStatus(hero, 'guard');
   const extraGuard =
-    hero && hero.alive && baseGuard > 0 && reactionAbilityIndex(hero) >= 0
+    hero && hero.alive && baseGuard > 0 && !alreadyGuarding && reactionAbilityIndex(hero) >= 0
       ? passiveTotal(hero.passives, 'extraGuardReaction')
       : 0;
   const totalGuard = baseGuard + extraGuard;
   if (hero && hero.alive && totalGuard > 0) {
     if (guard > 0) hero.ap = 0;
     applyStatus(ctx, hero, { status: 'guard', duration: 1, potency: totalGuard });
-    if (hero.defId === 'guardian' && guard > 0) shieldUnit(ctx, hero, GUARDIAN_GUARD_SHIELD);
+    if (hero.defId === 'guardian' && guard > 0 && !alreadyGuarding) shieldUnit(ctx, hero, GUARDIAN_GUARD_SHIELD);
     log(ctx, `${hero.name} stands guard.`, 'hero');
   }
   s.group = s.group.filter((id) => id !== heroId);
@@ -2792,7 +2815,7 @@ export function guardIssue(state: CombatState, unitId: string): string | null {
   return null;
 }
 
-/** End the controlled hero's turn on guard: each leftover AP becomes one reaction attack against a moving enemy. */
+/** Spend 1 AP to gain +1 Guard reaction against a moving enemy until the hero's next turn. */
 export function guardHero(state: CombatState): ActionResult {
   const u = activeUnit(state);
   if (!u || u.team !== 'hero') return fail(state, 'Not your turn');
@@ -2800,7 +2823,18 @@ export function guardHero(state: CombatState): ActionResult {
   if (issue) return fail(state, issue);
   const s = cloneCombat(state);
   const ctx: Ctx = { s, events: [] };
-  finishHero(ctx, u.id, u.ap);
+  const hero = getUnit(s, u.id);
+  if (hero) {
+    s.undo = [];
+    hero.ap -= 1;
+    hero.canTurn = false;
+    const alreadyGuarding = hasStatus(hero, 'guard');
+    const extraGuard = !alreadyGuarding ? passiveTotal(hero.passives, 'extraGuardReaction') : 0;
+    applyStatus(ctx, hero, { status: 'guard', duration: 2, potency: 1 + extraGuard });
+    if (hero.defId === 'guardian' && !alreadyGuarding) shieldUnit(ctx, hero, GUARDIAN_GUARD_SHIELD);
+    log(ctx, `${hero.name} stands guard.`, 'hero');
+    afterHeroAction(ctx, hero.id);
+  }
   return { ok: true, state: s, events: ctx.events };
 }
 

@@ -3039,6 +3039,207 @@ const UNIVERSAL: AbilityDef[] = [
   }),
 ];
 
+// ------------------------------------------------------------------ Blood Shrine rites
+
+const BLOOD: AbilityDef[] = [
+  ability({
+    id: 'b_blood_lance',
+    name: 'Blood Lance',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'arrow',
+    flavor: 'Condense your own pulse into a needle of hardened scarlet.',
+    apCost: 1,
+    hpCost: 4,
+    cooldown: 1,
+    range: { min: 1, max: 4 },
+    los: true,
+    target: 'enemy',
+    aoe: SINGLE,
+    damageType: 'magical',
+    projectile: 'shadow',
+    effects: [{ type: 'damage', amount: 8, perLevel: 4, lifesteal: 0.75 }],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_crimson_cleave',
+    name: 'Crimson Cleave',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'sword',
+    flavor: 'Open your palm along the edge; every drop flung across the arc drinks deep.',
+    apCost: 1,
+    hpCost: 5,
+    cooldown: 2,
+    range: MELEE,
+    target: 'enemy',
+    aoe: { kind: 'arc' },
+    damageType: 'physical',
+    effects: [
+      { type: 'damage', amount: 8, perLevel: 4, lifesteal: 0.5, affects: 'enemies' },
+      { type: 'status', status: 'bleed', duration: 2, potency: 3, perLevel: 1, affects: 'enemies' },
+    ],
+    vfx: 'slash',
+  }),
+  ability({
+    id: 'b_sanguine_nova',
+    name: 'Sanguine Nova',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'nova',
+    flavor: 'Rupture the air around you in a ring of boiling mist.',
+    apCost: 1,
+    hpCost: 6,
+    cooldown: 2,
+    range: SELF,
+    target: 'self',
+    aoe: { kind: 'radius', radius: 1, excludeCenter: true },
+    damageType: 'magical',
+    effects: [
+      { type: 'damage', amount: 7, perLevel: 4, lifesteal: 0.6, affects: 'enemies' },
+      { type: 'status', status: 'bleed', duration: 2, potency: 2, affects: 'enemies' },
+    ],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_hemorrhage',
+    name: 'Hemorrhage',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'blood',
+    flavor: 'Strike an open wound and call every drop out of it.',
+    apCost: 1,
+    hpCost: 4,
+    cooldown: 1,
+    range: { min: 1, max: 2 },
+    los: true,
+    target: 'enemy',
+    aoe: SINGLE,
+    damageType: 'both',
+    effects: [{ type: 'damage', amount: 7, perLevel: 4, bonusVsStatus: { status: 'bleed', amount: 6 }, lifesteal: 0.75 }],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_vampiric_tether',
+    name: 'Vampiric Tether',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'hook',
+    flavor: 'A thread of living crimson hooks the heart and hauls it home.',
+    apCost: 1,
+    hpCost: 4,
+    cooldown: 2,
+    range: { min: 2, max: 4 },
+    los: true,
+    target: 'enemy',
+    aoe: SINGLE,
+    damageType: 'magical',
+    projectile: 'hook',
+    effects: [
+      { type: 'damage', amount: 6, perLevel: 3, lifesteal: 1.0 },
+      { type: 'push', distance: 2, pull: true },
+    ],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_crimson_step',
+    name: 'Crimson Step',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'blink',
+    flavor: 'Dissolve into blood-smoke and reform in the thick of the fray.',
+    apCost: 1,
+    hpCost: 4,
+    cooldown: 2,
+    range: { min: 1, max: 3 },
+    target: 'emptyTile',
+    aoe: { kind: 'radius', radius: 1, excludeCenter: true },
+    damageType: 'magical',
+    effects: [
+      { type: 'teleport' },
+      { type: 'damage', amount: 5, perLevel: 3, lifesteal: 0.6, affects: 'enemies' },
+      { type: 'status', status: 'bleed', duration: 2, potency: 2, affects: 'enemies' },
+    ],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_exsanguinate',
+    name: 'Exsanguinate',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'skull',
+    flavor: 'Drink the target dry in one brutal blow; a kill leaves strength to keep moving.',
+    apCost: 2,
+    hpCost: 5,
+    cooldown: 2,
+    range: MELEE,
+    target: 'enemy',
+    aoe: SINGLE,
+    damageType: 'both',
+    effects: [{ type: 'damage', amount: 12, perLevel: 6, critBonus: 25, lifesteal: 1.0, refundApOnKill: 1 }],
+    vfx: 'smash',
+  }),
+  ability({
+    id: 'b_sanguine_arc',
+    name: 'Sanguine Arc',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'vortex',
+    flavor: 'A ribbon of hungry blood leaps from vein to vein.',
+    apCost: 1,
+    hpCost: 5,
+    cooldown: 2,
+    range: { min: 1, max: 4 },
+    los: true,
+    target: 'enemy',
+    aoe: { kind: 'chain', jumps: 2, jumpRange: 2 },
+    damageType: 'magical',
+    projectile: 'shadow',
+    effects: [{ type: 'damage', amount: 6, perLevel: 3, lifesteal: 0.5 }],
+    vfx: 'shadow',
+  }),
+  ability({
+    id: 'b_blood_carapace',
+    name: 'Blood Carapace',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'shield',
+    flavor: 'Clot your own spilled blood into iron scales and furious strength.',
+    apCost: 0,
+    hpCost: 4,
+    cooldown: 2,
+    range: SELF,
+    target: 'self',
+    aoe: SINGLE,
+    effects: [
+      { type: 'shield', amount: 9, perLevel: 4 },
+      { type: 'status', status: 'empower', duration: 2, potency: 2, perLevel: 1 },
+    ],
+    vfx: 'pulse',
+  }),
+  ability({
+    id: 'b_transfusion',
+    name: 'Sanguine Transfusion',
+    owner: 'blood',
+    rarity: 'rare',
+    icon: 'heal',
+    flavor: 'Tear open a vein and pour your own vigor straight into an ally.',
+    apCost: 1,
+    hpCost: 6,
+    cooldown: 2,
+    range: { min: 1, max: 3 },
+    los: true,
+    target: 'ally',
+    aoe: SINGLE,
+    effects: [
+      { type: 'heal', amount: 12, perLevel: 5 },
+      { type: 'cleanse' },
+      { type: 'status', status: 'haste', duration: 1, potency: 2 },
+    ],
+    vfx: 'heal',
+  }),
+];
+
 // ------------------------------------------------------------------ Enemies
 
 const ENEMY: AbilityDef[] = [
@@ -3835,6 +4036,7 @@ const ENEMY: AbilityDef[] = [
     icon: 'beam',
     flavor: 'Sears a line of white-hot ash across the chamber.',
     apCost: 1,
+    cooldown: 1,
     range: { min: 1, max: 4 },
     target: 'tile',
     aoe: { kind: 'line', length: 4 },
@@ -3856,8 +4058,8 @@ const ENEMY: AbilityDef[] = [
     target: 'self',
     aoe: { kind: 'radius', radius: 3 },
     effects: [
-      { type: 'shield', amount: 10, affects: 'allies' },
-      { type: 'status', status: 'empower', duration: 2, potency: 3, affects: 'allies' },
+      { type: 'shield', amount: 6, affects: 'allies' },
+      { type: 'status', status: 'empower', duration: 2, potency: 2, affects: 'allies' },
     ],
     vfx: 'fire',
   }),
@@ -3868,7 +4070,7 @@ const ENEMY: AbilityDef[] = [
     icon: 'meteor',
     flavor: 'Marks a pyre circle that detonates in a roaring column of flame next turn.',
     apCost: 1,
-    cooldown: 3,
+    cooldown: 2,
     range: { min: 1, max: 4 },
     target: 'tile',
     aoe: { kind: 'radius', radius: 1 },
@@ -4979,10 +5181,11 @@ const CONSUMABLE: AbilityDef[] = [
 ];
 
 export const ABILITIES: Record<string, AbilityDef> = Object.fromEntries(
-  [...GUARDIAN, ...ARCHER, ...MAGE, ...ROGUE, ...CLERIC, ...UNIVERSAL, ...ENEMY, ...CONSUMABLE].map((a) => [a.id, a]),
+  [...GUARDIAN, ...ARCHER, ...MAGE, ...ROGUE, ...CLERIC, ...UNIVERSAL, ...BLOOD, ...ENEMY, ...CONSUMABLE].map((a) => [a.id, a]),
 );
 
 export const UNIVERSAL_POOL: string[] = UNIVERSAL.map((a) => a.id);
+export const BLOOD_POOL: string[] = BLOOD.map((a) => a.id);
 
 /** Highest level `id` can be upgraded to. */
 export function maxLevelOf(id: string): number {
@@ -5023,6 +5226,9 @@ const HERO_CLASSES: readonly string[] = ['guardian', 'archer', 'mage', 'rogue', 
  * · Guardian: free, but only in Sentinel stance. Class techniques (and enemies) are returned unchanged.
  */
 export function abilityForClass(def: AbilityDef, classId: string | undefined): AbilityDef {
+  if (def.owner === 'blood' && classId && HERO_CLASSES.includes(classId)) {
+    return { ...def, scaling: CLASS_SCALING[classId as HeroClassId] ?? def.scaling };
+  }
   if (def.owner !== 'universal' || !classId || !HERO_CLASSES.includes(classId)) return def;
   const cost = def.manaCost;
   const base: AbilityDef = { ...def, manaCost: 0 };

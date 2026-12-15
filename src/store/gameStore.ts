@@ -23,6 +23,7 @@ import {
   useConsumable,
 } from '../engine/combat';
 import { ACT_RARE_DRAFT_CHANCE, actOfRoom, FINAL_ROOM, MAX_ABILITIES, MAX_PARTY_SIZE, MERCHANT_REROLL_STEP } from '../engine/data/constants';
+import { getAbility } from '../engine/data/abilities';
 import { getHeroClass } from '../engine/data/heroes';
 import { BOSSES, isBossRoom, rollRunBosses, THEME_INFO } from '../engine/data/rooms';
 import { getEnemy } from '../engine/data/enemies';
@@ -42,6 +43,7 @@ import {
   bossRelicPicks,
   bossRelics,
   CAMPFIRE_INFO,
+  claimBloodAbility,
   corruptItem,
   ENCOUNTER_INFO,
   drinkSpring,
@@ -50,7 +52,6 @@ import {
   generateEncounter,
   generateMerchant,
   generateRecruit,
-  makePact,
   sellHeroItem,
   train,
   upgradeAbilities,
@@ -59,13 +60,19 @@ import {
 } from '../engine/encounters';
 import { random, type RngHolder } from '../engine/rng';
 import {
+  generateHexMap,
+  isHexMapForRoom,
+  moveHexMap,
+  refreshHexMap,
+  scoutHexOnMap,
+} from '../engine/hexMap';
+import {
   applyDraftChoice,
   applyLegendaryUpgrade,
   bossRecovery,
   combatGoldEarned,
   createParty,
   generateDraftOffers,
-  generatePath,
   recoverParty,
   reviveWithEmber,
   speedBonusGold,
@@ -89,6 +96,7 @@ import type {
   Encounter,
   HeroClassId,
   HeroRunState,
+  HexMapState,
   LogTone,
   ProjectileKind,
   RoomTheme,
@@ -152,6 +160,8 @@ export interface UnitView {
   motion: UnitMotion;
   /** Bumped when the unit uses any ability (a casting/swing gesture in 3D). */
   castTick: number;
+  projectileCast?: boolean;
+  castAbilityId?: string;
   lungeTick: number;
   /** Floor-plane direction (world x/z, unit length) of the last melee lunge. */
   lunge: { x: number; z: number };
@@ -259,12 +269,15 @@ export interface GameState {
   hoverHex: Hex | null;
   hoverPath: Hex[];
   inspectUnitId: string | null;
+  inspectHex: Hex | null;
   draftOffers: DraftOffer[];
   draftChoices: Record<string, DraftChoice>;
   /** Boss drafts: the legendary technique each hero raises a level (ability id), on top of their draft pick. */
   legendaryChoices: Record<string, string>;
-  /** Doors on offer for the next room (path screen). */
+  /** Doors on offer for the next room (legacy path screen). */
   pathChoices: Door[];
+  /** Current Act's hex-crawl map. */
+  hexMap: HexMapState | null;
   /** Campfire effects waiting for the next room / path. */
   runBuffs: RunBuffs;
   /** Permanent run-wide modifiers from the starting Blessing. */
@@ -326,6 +339,7 @@ export interface GameState {
   setSelectedStance: (stance: StanceId | null) => void;
   setHover: (h: Hex | null) => void;
   clickHex: (h: Hex) => void;
+  inspectTile: (h: Hex | null) => void;
   /** Ends the active hero's turn, or starts the battle during deployment. */
   endTurn: () => void;
   /** End the active hero's turn on guard (leftover AP become reaction attacks). */
@@ -349,6 +363,10 @@ export interface GameState {
   confirmDraft: () => void;
   /** Walk through one of the doors on the path screen. */
   choosePath: (index: number) => void;
+  /** Step onto an adjacent reachable hex on the Act's hex-crawl map. */
+  chooseHex: (key: string) => void;
+  /** Use a Scout Flare (free charge or gold) to reveal a hex within range. */
+  scoutHex: (key: string) => void;
   /** Encounter: drink from the healing spring. */
   drinkSpring: () => void;
   /** Encounter: give treasure item `itemIndex` to a hero (worn in a free slot, else into the backpack). */
@@ -357,8 +375,8 @@ export interface GameState {
   takeBoon: (boonIndex: number, heroId: string) => void;
   /** Encounter: corrupt one of a hero's items at the altar. */
   corruptAt: (heroId: string, itemUid: string) => void;
-  /** Encounter: a hero makes their blood pact (upgrades: ability indices). */
-  makePact: (heroId: string, choice: { upgrades?: number[] }) => void;
+  /** Encounter: a hero sacrifices HP & max HP at the Blood Shrine to learn one offered Blood ability. */
+  claimBloodAbility: (heroId: string, abilityId: string, replaceIndex?: number) => void;
   /** Encounter: a hero drills at the training grounds. */
   trainHero: (heroId: string, choice: TrainingChoice, cost: TrainingCost) => void;
   /** Encounter: pick one campfire benefit. */
@@ -463,6 +481,7 @@ function persistRun(s: GameState, prev: GameState): void {
     s.legendaryChoices !== prev.legendaryChoices ||
     s.draftOffers !== prev.draftOffers ||
     s.pathChoices !== prev.pathChoices ||
+    s.hexMap !== prev.hexMap ||
     s.runBuffs !== prev.runBuffs ||
     s.runModifiers !== prev.runModifiers ||
     s.blessingState !== prev.blessingState ||
@@ -492,6 +511,7 @@ function persistRun(s: GameState, prev: GameState): void {
     draftChoices: s.draftChoices,
     legendaryChoices: s.legendaryChoices,
     pathChoices: s.pathChoices,
+    hexMap: s.hexMap,
     runBuffs: s.runBuffs,
     runModifiers: s.runModifiers,
     blessingState: s.blessingState,
@@ -522,6 +542,8 @@ export function viewFromCombat(combat: CombatState, prev: Record<string, UnitVie
       dying: !u.alive && !escaped && (p?.dying ?? false),
       motion: p?.motion ?? 'walk',
       castTick: p?.castTick ?? 0,
+      projectileCast: p?.projectileCast,
+      castAbilityId: p?.castAbilityId,
       lungeTick: p?.lungeTick ?? 0,
       lunge: p?.lunge ?? { x: 0, z: 1 },
       hitTick: p?.hitTick ?? 0,
@@ -630,6 +652,7 @@ export const useGame = create<GameState>((set, get) => {
       hoverHex: null,
       hoverPath: [],
       inspectUnitId: null,
+      inspectHex: null,
       banner: {
         text: ambush ? 'Ambush!' : combat.units.some((u) => u.boss) ? 'Boss Chamber' : `Room ${room}`,
         sub: ambush
@@ -672,6 +695,7 @@ export const useGame = create<GameState>((set, get) => {
       hoverHex: null,
       hoverPath: [],
       inspectUnitId: null,
+      inspectHex: null,
       banner: {
         text: 'Collapsing Vault',
         sub: `Raise chests with your skills and reach the exit in ${combat.vault?.maxRounds ?? 3} rounds`,
@@ -681,13 +705,67 @@ export const useGame = create<GameState>((set, get) => {
     });
   };
 
-  /** Offer the doors to the next room. */
+  /** Open the Act's hex-crawl map for the next room. */
   const goToPath = () => {
-    const next = get().room + 1;
-    const { scout, ...restBuffs } = get().runBuffs;
-    const pathChoices = withRng(get, set, (rng) => generatePath(next, rng, !!scout, get().party, get().runBosses));
+    const currentRoom = get().room;
+    const next = currentRoom + 1;
+    const act = actOfRoom(next);
+    const { scout: _discardedScout, ...restBuffs } = get().runBuffs;
+    void _discardedScout;
+    const existing = get().hexMap;
+    const hexMap = isHexMapForRoom(existing, next)
+      ? refreshHexMap(existing, currentRoom, get().runBosses)
+      : withRng(get, set, (rng) => generateHexMap(act, rng, get().runBosses, currentRoom));
     setMusicMood('calm');
-    set({ screen: 'path', pathChoices, runBuffs: restBuffs, encounter: null, encounterResult: null, combat: null, view: {}, fx: [] });
+    set({
+      screen: 'path',
+      pathChoices: [],
+      hexMap,
+      runBuffs: restBuffs,
+      encounter: null,
+      encounterResult: null,
+      combat: null,
+      view: {},
+      fx: [],
+    });
+  };
+
+  /** Enter a chosen Door at `targetRoom`. */
+  const enterDoor = (door: Door, targetRoom: number) => {
+    const { party } = get();
+    if (door.kind === 'combat') {
+      set({ pathChoices: [] });
+      startRoom(targetRoom, { seed: door.seed, theme: door.theme });
+      return;
+    }
+    if (door.kind === 'campfire') {
+      playSfx('door');
+      set({ screen: 'encounter', room: targetRoom, pathChoices: [], encounter: generateCampfire(), encounterResult: null });
+      recordRoom({ room: targetRoom, kind: 'campfire', title: 'Campfire', lines: [] });
+      return;
+    }
+    if (door.kind === 'merchant') {
+      const encounter = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), seenSet()));
+      playSfx('door');
+      set({ screen: 'encounter', room: targetRoom, pathChoices: [], encounter, encounterResult: null });
+      recordRoom({ room: targetRoom, kind: 'merchant', title: 'Wandering Merchant', lines: [] });
+      return;
+    }
+    // Some unknown doors hide an ambush or a Collapsing Vault (rolled with the door).
+    if (door.ambush) {
+      set({ pathChoices: [] });
+      startRoom(targetRoom, { ambush: true, seed: door.seed });
+      return;
+    }
+    if (door.vault) {
+      set({ pathChoices: [] });
+      startVault(targetRoom, door.seed);
+      return;
+    }
+    const encounter = withRng(get, set, (rng) => generateEncounter(party, rng, [], seenSet()));
+    playSfx('door');
+    set({ screen: 'encounter', room: targetRoom, pathChoices: [], encounter, encounterResult: null });
+    recordRoom({ room: targetRoom, kind: 'encounter', title: ENCOUNTER_INFO[encounter.kind].title, lines: [] });
   };
 
   /** Apply an encounter's outcome to the party; the screen then shows `result` with a Continue button. */
@@ -912,10 +990,12 @@ export const useGame = create<GameState>((set, get) => {
     hoverHex: null,
     hoverPath: [],
     inspectUnitId: null,
+    inspectHex: null,
     draftOffers: [],
     draftChoices: {},
     legendaryChoices: {},
     pathChoices: [],
+    hexMap: null,
     runBuffs: {},
     runModifiers: {},
     blessingState: null,
@@ -966,6 +1046,7 @@ export const useGame = create<GameState>((set, get) => {
         restartsLeft: 1,
         roomStart: null,
         pathChoices: [],
+        hexMap: null,
         runBuffs: {},
         runModifiers: {},
         blessingState,
@@ -1090,6 +1171,7 @@ export const useGame = create<GameState>((set, get) => {
         draftChoices: run.draftChoices,
         legendaryChoices: run.legendaryChoices ?? {},
         pathChoices: run.pathChoices,
+        hexMap: run.hexMap ?? null,
         runBuffs: run.runBuffs,
         runModifiers: run.runModifiers ?? {},
         blessingState: run.blessingState ?? null,
@@ -1114,6 +1196,7 @@ export const useGame = create<GameState>((set, get) => {
         hoverHex: null,
         hoverPath: [],
         inspectUnitId: null,
+        inspectHex: null,
         banner: run.screen === 'combat' ? { text: `Room ${run.room}`, sub: 'Run resumed', tone: 'room', tick: Date.now() } : null,
       });
       if (run.screen !== 'combat' || !combat) {
@@ -1162,7 +1245,7 @@ export const useGame = create<GameState>((set, get) => {
     backToMenu: () => {
       cancelPlayback();
       setMusicMood('menu');
-      set({ screen: 'select', combat: null, party: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], hiddenBarrels: [], movingBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
+      set({ screen: 'select', combat: null, party: [], hexMap: null, pathChoices: [], view: {}, fx: [], isAnimating: false, ghostBarrels: [], hiddenBarrels: [], movingBarrels: [], ghostFeatures: [], ghostLoot: [], hiddenLoot: [], telegraphs: [], devMode: false, devArm: null, tutorial: null, blessingState: null, runModifiers: {}, blessing: null, roomHistory: [] });
     },
 
     openDev: () => {
@@ -1207,6 +1290,7 @@ export const useGame = create<GameState>((set, get) => {
         hoverHex: null,
         hoverPath: [],
         inspectUnitId: null,
+        inspectHex: null,
         banner: { text: 'Dev Room', sub: 'Sandbox: nothing here is saved', tone: 'room', tick: Date.now() },
       });
     },
@@ -1314,6 +1398,8 @@ export const useGame = create<GameState>((set, get) => {
         gold: 0,
         stats: { kills: 0, turns: 0, damageDealt: 0 },
         roomStart: null,
+        hexMap: null,
+        pathChoices: [],
         runBuffs: {},
         runModifiers: {},
         blessingState: null,
@@ -1335,6 +1421,7 @@ export const useGame = create<GameState>((set, get) => {
         hoverHex: null,
         hoverPath: [],
         inspectUnitId: null,
+        inspectHex: null,
         banner: { text: 'Tutorial', sub: 'Deploy your party in the bottom two rows', tone: 'room', tick: Date.now() },
       });
     },
@@ -1355,27 +1442,27 @@ export const useGame = create<GameState>((set, get) => {
     selectUnit: (id) => {
       const combat = get().combat;
       if (deploying()) {
-        if (id) set({ selectedUnitId: id, inspectUnitId: id, hoverPath: [] });
+        if (id) set({ selectedUnitId: id, inspectUnitId: id, inspectHex: null, hoverPath: [] });
         return;
       }
       if (!combat || id === null) {
-        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: null, hoverPath: [] });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: null, inspectHex: null, hoverPath: [] });
         return;
       }
       // Heroes sharing the current initiative slot can be swapped between; anyone else is just inspected.
       if (id === controlledHero(combat)) {
-        set({ selectedUnitId: id, inspectUnitId: id, hoverPath: [] });
+        set({ selectedUnitId: id, inspectUnitId: id, inspectHex: null, hoverPath: [] });
         return;
       }
       if (!locked() && combat.group.includes(id)) {
         const result = switchHero(combat, id);
         if (result.ok) {
           playSfx('select');
-          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: id, activeUnitId: id, hoverPath: [] });
+          set({ combat: result.state, selectedUnitId: id, selectedAbility: null, selectedConsumable: null, selectedZeal: 0, inspectUnitId: id, inspectHex: null, activeUnitId: id, hoverPath: [] });
           return;
         }
       }
-      set({ inspectUnitId: id });
+      set({ inspectUnitId: id, inspectHex: null });
     },
 
     selectAbility: (index) => {
@@ -1465,7 +1552,7 @@ export const useGame = create<GameState>((set, get) => {
         if (!combat) return;
         const clicked = unitAt(combat, h);
         if (clicked && clicked.team === 'hero') {
-          set({ selectedUnitId: clicked.id, inspectUnitId: clicked.id });
+          set({ selectedUnitId: clicked.id, inspectUnitId: clicked.id, inspectHex: null });
           return;
         }
         if (selectedUnitId && isDeployHex(combat, h)) {
@@ -1473,10 +1560,12 @@ export const useGame = create<GameState>((set, get) => {
           if (!result.ok) playSfx('error');
           if (result.ok) {
             playSfx('place');
-            set({ combat: result.state, view: viewFromCombat(result.state, view) });
+            set({ combat: result.state, view: viewFromCombat(result.state, view), inspectHex: null });
             tutorialEvent('deploy');
           }
+          return;
         }
+        set({ selectedUnitId: null, inspectUnitId: null, inspectHex: h, hoverPath: [] });
         return;
       }
       const arm = get().devArm;
@@ -1553,18 +1642,25 @@ export const useGame = create<GameState>((set, get) => {
         if (destinations.has(hexKey(h))) {
           const result = moveUnit(combat, selected.id, h, get().hoverPath);
           applyResult(result);
-          if (result.ok) tutorialEvent('move');
+          if (result.ok) {
+            set({ inspectHex: null });
+            tutorialEvent('move');
+          }
           return;
         }
       }
-      set({ inspectUnitId: null });
+      set({ selectedUnitId: null, inspectUnitId: null, inspectHex: h, hoverPath: [] });
+    },
+
+    inspectTile: (h) => {
+      set({ selectedUnitId: null, inspectUnitId: null, inspectHex: h, hoverPath: [] });
     },
 
     endTurn: () => {
       const combat = get().combat;
       if (!combat) return;
       if (deploying()) {
-        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, selectedUnitId: null, inspectUnitId: null });
+        set({ selectedAbility: null, selectedConsumable: null, selectedZeal: 0, selectedUnitId: null, inspectUnitId: null, inspectHex: null });
         applyResult(startBattle(combat));
         return;
       }
@@ -1730,42 +1826,28 @@ export const useGame = create<GameState>((set, get) => {
     },
 
     choosePath: (index) => {
-      const { pathChoices, room, party } = get();
+      const { pathChoices, room } = get();
       const door = pathChoices[index];
       if (!door) return;
-      if (door.kind === 'combat') {
-        set({ pathChoices: [] });
-        startRoom(room + 1, { seed: door.seed, theme: door.theme });
-        return;
-      }
-      if (door.kind === 'campfire') {
-        playSfx('door');
-        set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter: generateCampfire(), encounterResult: null });
-        recordRoom({ room: room + 1, kind: 'campfire', title: 'Campfire', lines: [] });
-        return;
-      }
-      if (door.kind === 'merchant') {
-        const encounter = withRng(get, set, (rng) => generateMerchant(rng, get().party.map((h) => h.classId), seenSet()));
-        playSfx('door');
-        set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter, encounterResult: null });
-        recordRoom({ room: room + 1, kind: 'merchant', title: 'Wandering Merchant', lines: [] });
-        return;
-      }
-      // Some unknown doors hide an ambush or a Collapsing Vault (rolled with the door).
-      if (door.ambush) {
-        set({ pathChoices: [] });
-        startRoom(room + 1, { ambush: true, seed: door.seed });
-        return;
-      }
-      if (door.vault) {
-        set({ pathChoices: [] });
-        startVault(room + 1, door.seed);
-        return;
-      }
-      const encounter = withRng(get, set, (rng) => generateEncounter(party, rng, [], seenSet()));
-      playSfx('door');
-      set({ screen: 'encounter', room: room + 1, pathChoices: [], encounter, encounterResult: null });
-      recordRoom({ room: room + 1, kind: 'encounter', title: ENCOUNTER_INFO[encounter.kind].title, lines: [] });
+      enterDoor(door, room + 1);
+    },
+
+    chooseHex: (key) => {
+      const { hexMap, room, runBosses } = get();
+      if (!hexMap) return;
+      const moved = moveHexMap(hexMap, key, room, runBosses);
+      if (!moved || !moved.node.door) return;
+      set({ hexMap: moved.map });
+      enterDoor(moved.node.door, moved.targetRoom);
+    },
+
+    scoutHex: (key) => {
+      const { hexMap, room, gold, runBosses, runModifiers } = get();
+      if (!hexMap || runModifiers.blindDoors) return;
+      const res = scoutHexOnMap(hexMap, key, room, gold, runBosses);
+      if (!res) return;
+      playSfx('select');
+      set({ hexMap: res.map, gold: gold - res.goldCost });
     },
 
     drinkSpring: () => {
@@ -1823,20 +1905,19 @@ export const useGame = create<GameState>((set, get) => {
       );
     },
 
-    makePact: (heroId, choice) => {
+    claimBloodAbility: (heroId, abilityId, replaceIndex) => {
       const { encounter, party, encounterResult } = get();
       if (encounter?.kind !== 'bloodShrine' || encounterResult) return;
-      if (encounter.claimed?.includes(heroId)) return;
-      const pact = encounter.offers[heroId];
+      if (!encounter.abilities.includes(abilityId)) return;
       const hero = party.find((h) => h.id === heroId);
-      if (!pact || !hero || !hero.alive) return;
-      const updated = makePact(hero, pact, choice);
+      if (!hero || !hero.alive) return;
+      const updated = claimBloodAbility(hero, abilityId, encounter.hpPct, encounter.maxHpLoss, replaceIndex);
       if (!updated) return;
       playSfx('levelup');
-      set({
-        party: party.map((h) => (h.id === heroId ? updated : h)),
-        encounter: { ...encounter, claimed: [...(encounter.claimed ?? []), heroId] },
-      });
+      resolveEncounter(
+        party.map((h) => (h.id === heroId ? updated : h)),
+        `${hero.name} drinks from the crimson basin and learns ${getAbility(abilityId).name} (-${hero.hp - updated.hp} HP, -${hero.maxHp - updated.maxHp} max HP).`,
+      );
     },
 
     trainHero: (heroId, choice, cost) => {

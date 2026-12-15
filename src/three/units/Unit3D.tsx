@@ -15,7 +15,6 @@ import type { Unit } from '../../engine/types';
 import { useGame, type UnitMotion, type UnitView } from '../../store/gameStore';
 import { arc, easeOutBack, easeOutCubic, lunge, moveSeconds, progress, shake } from './motion';
 import { facingYaw, hexToWorld } from '../../ui/layout';
-import { useCamera } from '../camera/cameraStore';
 import { hexPointerHandlers } from '../PickLayer';
 import { noRaycast, shared } from '../resources';
 import { buildUnitModel } from './models';
@@ -170,6 +169,7 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
   const color = isHeroClassId(unit.defId) ? getHeroClass(unit.defId).color : getEnemy(unit.defId).color;
   const teamColor = hero ? color : '#dc2626';
   const flying = unit.attributes.includes('flying');
+  const structure = unit.attributes.includes('object');
   const scale = unit.boss ? BOSS_SCALE : 1;
   const target = hexToWorld(view.pos);
   const yaw = facingYaw(view.facing);
@@ -262,10 +262,10 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
     const breathe = 1 + Math.sin(idleT * 2.2) * 0.018;
     let lift = flying ? FLY_HEIGHT + Math.sin(idleT * 1.8) * 0.05 : 0;
     let s = scale;
-    let sy = breathe;
+    let sy = structure ? 1 : breathe;
     let tilt = 0;
-    if (pc !== null) tilt += 0.16 * arc(pc);
-    if (ph !== null) {
+    if (!structure && pc !== null) tilt += 0.16 * arc(pc);
+    if (!structure && ph !== null) {
       tilt -= 0.2 * arc(ph);
       sy *= 1 - 0.08 * arc(ph);
     }
@@ -285,8 +285,33 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
     b.rotation.x = tilt;
     b.scale.set(s, s * sy, s);
 
-    // --- Weapon: raise on cast, swing through on a melee lunge.
-    if (weapon) weapon.node.rotation.x = weapon.baseX - (pc === null ? 0 : 0.55 * arc(pc)) + (pl === null ? 0 : 1.0 * arc(pl));
+    // The combat result is committed ahead of playback. Wait for visible damage
+    // and the played telegraph before changing an articulated model's pose.
+    if (model.pose) {
+      const game = useGame.getState();
+      model.pose({
+        time: idleT,
+        dt: dt * sp,
+        cast: pc === null ? 0 : arc(pc),
+        shotProgress: view.projectileCast && pc !== null ? pc : undefined,
+        abilityId: pc !== null ? view.castAbilityId : undefined,
+        strike: pl === null ? 0 : lunge(pl),
+        step: pm !== null && a.motion === 'walk' ? arc(pm) : 0,
+        blink: pt === null ? 0 : arc(pt),
+        shielded: view.shield > 0,
+        empowered: !game.isAnimating && unit.defId === 'spellbane' ? unit.statuses.some((status) => status.id === 'empower') : undefined,
+        veilPierced: game.isAnimating ? undefined : !!unit.immuneSuppressedBy,
+        stance: unit.stance,
+        malice: !game.isAnimating && unit.maxMalice ? (unit.malice ?? 0) / unit.maxMalice : undefined,
+        mana: !game.isAnimating && unit.maxMana ? unit.mana / unit.maxMana : undefined,
+        zeal: !game.isAnimating && unit.maxZeal ? (unit.zeal ?? 0) / unit.maxZeal : undefined,
+        archer: !game.isAnimating && unit.maxPrep ? { prepared: (unit.prep ?? 0) > 0, steady: !!unit.steady } : undefined,
+        windingUp: !view.dying && game.telegraphs.some((tg) => tg.unitId === unit.id),
+        bloodied: !!unit.bloodied && (!game.isAnimating || view.hp * 2 <= unit.maxHp),
+      });
+    } else if (weapon) {
+      weapon.node.rotation.x = weapon.baseX - (pc === null ? 0 : 0.55 * arc(pc)) + (pl === null ? 0 : arc(pl));
+    }
 
     // --- Flash shells: white-hot on hit, green on heal.
     const hitGlow = ph === null ? 0 : 0.9 * (1 - ph);
@@ -348,10 +373,6 @@ export function Unit3D({ unit, view, groundY, selected, active, focused, exhaust
             ref={bodyRef}
             scale={scale}
             {...handlers}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              useCamera.getState().requestFrame(unit.id);
-            }}
           >
             <primitive object={model.root} />
           </group>

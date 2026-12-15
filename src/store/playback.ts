@@ -375,7 +375,11 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       break;
     case 'ABILITY': {
       const caster = combat ? getUnit(combat, e.unitId) : undefined;
-      patchView(get, set, e.unitId, (v) => ({ castTick: v.castTick + 1 }));
+      patchView(get, set, e.unitId, (v) => ({
+        castTick: v.castTick + 1,
+        castAbilityId: e.abilityId,
+        projectileCast: !!getAbility(e.abilityId).projectile,
+      }));
       // During enemy actions the follow camera looks at what's being hit.
       if (caster?.team === 'enemy') set({ cameraCue: { tick: (get().cameraCue?.tick ?? 0) + 1, hex: e.target } });
       if (caster && caster.team === 'enemy') floatAt(get, set, e.unitId, getAbility(e.abilityId).name, 'ability', undefined, 34);
@@ -441,7 +445,9 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
       break;
     }
     case 'RESOURCE': {
+      if (e.newHp !== undefined) patchView(get, set, e.unitId, () => ({ hp: e.newHp }));
       const text = [
+        e.hp ? `${e.hp > 0 ? '+' : ''}${e.hp} HP` : '',
         e.mp ? `+${e.mp} MP` : '',
         e.ap ? `+${e.ap} AP` : '',
         e.mana ? `+${e.mana} Mana` : '',
@@ -449,7 +455,17 @@ function applyEvent(e: CombatEvent, get: Get, set: Set): void {
         e.prep ? `+${e.prep} Prep` : '',
         e.zeal ? `+${e.zeal} Zeal` : '',
       ].filter(Boolean).join(' ');
-      if (text) floatAt(get, set, e.unitId, text, 'info', e.zeal && !e.mp && !e.ap && !e.mana ? '#fde047' : undefined);
+      const hpLossOnly = !!e.hp && e.hp < 0 && !e.mp && !e.ap && !e.mana && !e.malice && !e.prep && !e.zeal;
+      if (text) {
+        floatAt(
+          get,
+          set,
+          e.unitId,
+          text,
+          hpLossOnly ? 'damage' : 'info',
+          hpLossOnly ? '#fb7185' : e.zeal && !e.mp && !e.ap && !e.mana ? '#fde047' : undefined,
+        );
+      }
       break;
     }
     case 'STANCE': {

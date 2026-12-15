@@ -1,14 +1,10 @@
-/** Procedural geometry for hex tiles, overlays, pillars and pits. Corner math comes from engine/hex. */
+/** Procedural geometry for hex tile overlays and picking. Corner math comes from engine/hex. */
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hexCorners } from '../../engine/hex';
 import { TILE } from '../../ui/layout';
 import { shared } from '../resources';
-
-/** Floor slab thickness below its top face. */
-export const TILE_DEPTH = 0.5;
-const BEVEL = 0.06;
 
 function hexShape(radius: number): THREE.Shape {
   const pts = hexCorners(radius * TILE).map((c) => new THREE.Vector2(c.x, c.y));
@@ -19,24 +15,6 @@ function hexShape(radius: number): THREE.Shape {
 function layFlat(g: THREE.BufferGeometry): THREE.BufferGeometry {
   g.rotateX(-Math.PI / 2);
   return g;
-}
-
-/** Beveled hex prism whose top face sits at y = 0. */
-export function tileGeometry(): THREE.BufferGeometry {
-  return shared('geo:tile', () => {
-    const g = new THREE.ExtrudeGeometry(hexShape(0.95 - BEVEL), {
-      depth: TILE_DEPTH,
-      bevelEnabled: true,
-      bevelThickness: BEVEL,
-      bevelSize: BEVEL,
-      bevelSegments: 2,
-      curveSegments: 1,
-    });
-    layFlat(g);
-    g.translate(0, -(TILE_DEPTH + BEVEL), 0);
-    g.computeVertexNormals();
-    return g;
-  });
 }
 
 /** Flat filled hex on the ground plane. */
@@ -75,55 +53,5 @@ export function hexDashedRingGeometry(radius: number, width: number, dashesPerEd
     const merged = mergeGeometries(parts) ?? new THREE.BufferGeometry();
     parts.forEach((p) => p.dispose());
     return layFlat(merged);
-  });
-}
-
-/**
- * A six-sided stone column whose plinth corners sit on the corners of its hex tile.
- * Lathe segments start at +z, which is a pointy-top corner direction, so 6 segments line up with the tile.
- * Base at y = 0; radii are corner (circum) radii.
- */
-export function pillarGeometry(): THREE.BufferGeometry {
-  return shared('geo:pillar', () => {
-    const profile: [number, number][] = [
-      [0, 0],
-      [0.95, 0],
-      [0.95, 0.16],
-      [0.9, 0.22],
-      [0.86, 0.3],
-      [0.84, 0.36],
-      [0.82, 1.3],
-      [0.8, 1.6],
-      [0.86, 1.7],
-      [0.9, 1.78],
-      [0.92, 1.94],
-      [0, 1.94],
-    ];
-    const g = new THREE.LatheGeometry(
-      profile.map(([r, y]) => new THREE.Vector2(r * TILE, y * TILE)),
-      6,
-    );
-    g.computeVertexNormals();
-    return g;
-  });
-}
-
-/** Open six-sided shaft for a pit, rim at y = 0, aligned with the pointy-top hex. */
-export function pitWellGeometry(depth: number): THREE.BufferGeometry {
-  return shared(`geo:pit:${depth}`, () => {
-    // CylinderGeometry's first vertex points at +z, which is a pointy-top corner direction here.
-    const g = new THREE.CylinderGeometry(0.95 * TILE, 0.8 * TILE, depth, 6, 1, true);
-    g.translate(0, -depth / 2, 0);
-    return g;
-  });
-}
-
-/** The dark stone plinth the whole board sits on (flat-top hexagon around a pointy-top board). */
-export function boardBaseGeometry(circumradius: number, height: number): THREE.BufferGeometry {
-  return shared(`geo:base:${circumradius}:${height}`, () => {
-    const g = new THREE.CylinderGeometry(circumradius, circumradius * 1.04, height, 6);
-    g.rotateY(Math.PI / 6);
-    g.translate(0, -height / 2, 0);
-    return g;
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, guardHero, useAbility } from '../src/engine/combat';
+import { createCombat, endHeroTurn, guardHero, useAbility } from '../src/engine/combat';
 import { getAbility } from '../src/engine/data/abilities';
 import { MAGE_BONUS_MAX_MANA, MAX_MANA } from '../src/engine/data/constants';
 import { getHeroClass } from '../src/engine/data/heroes';
@@ -281,7 +281,7 @@ describe('mage hexbinder CC & combo setup', () => {
     // Guarding mage reacts to an enemy stepping into range (dist 4) without rooting it.
     const guardMage = withAbilities(makeUnit('m', 'mage', hex(0, 4)), 'm_entangle');
     const mover = makeUnit('e', 'thrall', hex(0, -1), { hp: 40, maxHp: 40 });
-    const guarded = guardHero({ ...combatState([guardMage, mover]), rng: 2 });
+    const guarded = endHeroTurn(guardHero({ ...combatState([guardMage, mover]), rng: 2 }).state);
     expect(guarded.events.some((ev) => ev.type === 'REACTION' && ev.unitId === 'm' && ev.targetId === 'e')).toBe(true);
     const foeAfter = guarded.state.units.find((u) => u.id === 'e')!;
     expect(foeAfter.hp).toBeLessThan(40);

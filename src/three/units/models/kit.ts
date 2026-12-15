@@ -228,13 +228,16 @@ function mergeStatic(g: THREE.Object3D): THREE.BufferGeometry[] {
   const inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
   const buckets = new Map<string, { m: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
   for (const mesh of meshes) {
+    const m = mesh.material as THREE.Material;
     const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-    for (const name of Object.keys(src.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') src.deleteAttribute(name);
+    for (const name of Object.keys(src.attributes)) {
+      if (name === 'position' || name === 'normal' || name === 'uv' || (name === 'color' && m.vertexColors)) continue;
+      src.deleteAttribute(name);
+    }
     if (!src.attributes.uv) src.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(src.attributes.position.count * 2), 2));
     if (!src.attributes.normal) src.computeVertexNormals();
     src.clearGroups();
     src.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld));
-    const m = mesh.material as THREE.Material;
     const key = `${m.uuid}:${mesh.castShadow}`;
     const bucket = buckets.get(key) ?? { m, cast: mesh.castShadow, parts: [] };
     bucket.parts.push(src);
@@ -258,6 +261,8 @@ export interface ModelSpec {
   /** Standing height (top of head/hat), before boss scaling. */
   height: number;
   radius: number;
+  /** Resolve joints on the clone, never on the cached template. */
+  bindPose?: (root: THREE.Group) => UnitModel['pose'];
 }
 
 interface Template extends ModelSpec {
@@ -287,6 +292,7 @@ export function fromTemplate(key: string, build: () => ModelSpec): UnitModel {
     anchors: { head, hand },
     height: tpl.height,
     radius: tpl.radius,
+    pose: tpl.bindPose?.(root),
     update: animated.length
       ? (t: number) => {
           for (const o of animated) {

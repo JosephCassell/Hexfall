@@ -1,17 +1,20 @@
-/** Static room geometry: beveled floor slabs, stone columns, recessed lava and open pits (props live in TerrainProps). */
-
+/** Hex flooring, obstacles, hazards and the masonry frame around the board. */
 import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
-import { DoubleSide, type InstancedMesh } from 'three';
-import { boardFrameSize } from '../../engine/hex';
-import type { CombatState, Tile } from '../../engine/types';
-import { hexNoise, hexToWorld, LAVA_Y, tileTopY, TILE } from '../../ui/layout';
-import { useInstances, type InstanceXform } from '../instancing';
-import { noRaycast } from '../resources';
-import { boardBaseGeometry, hexFillGeometry, pillarGeometry, pitWellGeometry, TILE_DEPTH, tileGeometry } from './geometry';
+import { MeshStandardMaterial } from 'three';
+import { boardFrameSize, keyToHex } from '../../engine/hex';
+import type { CombatState } from '../../engine/types';
+import { edgeWallBaseY, hexNoise, hexToWorld, LAVA_Y, tileTopY, TILE } from '../../ui/layout';
+import { emit } from '../fx/particleSystem';
+import type { InstanceXform } from '../instancing';
+import { noRaycast, shared } from '../resources';
+import { hexFillGeometry } from './geometry';
+import { Instances } from './Instances';
 import { lavaMaterial } from './lavaMaterial';
+import { boardBaseGeometry, pillarGeometry, PLINTH_Y, tileGeometry, wallGeometry, wellGeometry } from './masonry';
+import { STEP } from './model';
+import { stoneMaterial } from './stone';
 
-const PIT_DEPTH = 0.55;
 /** Margin of stone plinth around the tiles: covers the wall/chasm ring with room beyond it for braziers and rubble. */
 const PLINTH_PADDING = 2.6;
 
@@ -19,89 +22,58 @@ const PLINTH_PADDING = 2.6;
 export function plinthRadius(boardRadius: number): number {
   return boardFrameSize(boardRadius, TILE, PLINTH_PADDING);
 }
-const FLOOR_TONES = ['#2a2f45', '#262a3e', '#2e3349', '#24283a'];
 
-function floorTone(t: Tile): string {
-  return FLOOR_TONES[Math.floor(hexNoise({ q: t.hex.q + 11, r: t.hex.r - 5 }) * FLOOR_TONES.length)];
-}
+const FLOOR_TONES = ['#d2dae9', '#b9c3d6', '#bdc8da', '#cbd0db', '#c4cadd'];
 
-export function Terrain({ combat }: { combat: CombatState }) {
-  const tiles = useMemo(() => Object.values(combat.tiles), [combat.tiles]);
-
-  const floors = useMemo<InstanceXform[]>(
-    () =>
-      tiles
-        .filter((t) => t.terrain !== 'lava' && t.terrain !== 'pit')
-        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY(t.terrain, t.hex), color: floorTone(t) })),
-    [tiles],
-  );
-  const lavaCrust = useMemo<InstanceXform[]>(
-    () => tiles.filter((t) => t.terrain === 'lava').map((t) => ({ ...hexToWorld(t.hex), y: LAVA_Y - 0.06 })),
-    [tiles],
-  );
-  const lavaSurface = useMemo<InstanceXform[]>(
-    () => tiles.filter((t) => t.terrain === 'lava').map((t) => ({ ...hexToWorld(t.hex), y: LAVA_Y - 0.02 })),
-    [tiles],
-  );
-  const pits = useMemo<InstanceXform[]>(
-    () => tiles.filter((t) => t.terrain === 'pit').map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('pit', t.hex) })),
-    [tiles],
-  );
-  const pillars = useMemo<InstanceXform[]>(
-    () =>
-      tiles
-        .filter((t) => t.terrain === 'pillar')
-        .map((t) => ({ ...hexToWorld(t.hex), y: tileTopY('pillar', t.hex) })),
-    [tiles],
-  );
-
-  const floorRef = useRef<InstancedMesh>(null);
-  const crustRef = useRef<InstancedMesh>(null);
-  const lavaRef = useRef<InstancedMesh>(null);
-  const pitRef = useRef<InstancedMesh>(null);
-  const pitFloorRef = useRef<InstancedMesh>(null);
-  const pillarRef = useRef<InstancedMesh>(null);
-  useInstances(floorRef, floors);
-  useInstances(crustRef, lavaCrust);
-  useInstances(lavaRef, lavaSurface);
-  useInstances(pitRef, pits);
-  useInstances(pitFloorRef, useMemo(() => pits.map((p) => ({ ...p, y: p.y - PIT_DEPTH + 0.01 })), [pits]));
-  useInstances(pillarRef, pillars);
+export function Terrain({ combat, embers = false }: { combat: CombatState; embers?: boolean }) {
+  const { floors, pillars, walls, pits, pools, surfaces } = useMemo(() => {
+    const floors: InstanceXform[] = [], pillars: InstanceXform[] = [], walls: InstanceXform[] = [];
+    const pits: InstanceXform[] = [], pools: InstanceXform[] = [];
+    for (const { hex, terrain } of Object.values(combat.tiles)) {
+      const at = { ...hexToWorld(hex), y: tileTopY(terrain, hex) };
+      const variation = hexNoise({ q: hex.q + 11, r: hex.r - 5 });
+      const rotY = Math.floor(variation * 6) * STEP;
+      if (terrain === 'lava') pools.push({ ...at, y: 0, rotY });
+      else if (terrain === 'pit') pits.push({ ...at, rotY });
+      else {
+        floors.push({ ...at, color: FLOOR_TONES[Math.floor(variation * FLOOR_TONES.length)] });
+        if (terrain === 'pillar') pillars.push(at);
+      }
+    }
+    for (const [key, kind] of Object.entries(combat.edges ?? {})) {
+      const hex = keyToHex(key);
+      const at = { ...hexToWorld(hex), rotY: Math.floor(hexNoise(hex) * 6) * STEP };
+      if (kind === 'wall') walls.push({ ...at, y: edgeWallBaseY(hex) });
+      else pits.push({ ...at, y: 0 });
+    }
+    const surfaces = pools.map(p => ({ ...p, y: LAVA_Y - 0.007 }));
+    return { floors, pillars, walls, pits, pools, surfaces };
+  }, [combat.tiles, combat.edges]);
 
   const lava = lavaMaterial();
-  useFrame((state) => {
-    const u = lava.uniforms.uTime;
-    if (u) u.value = state.clock.elapsedTime;
+  const lastSpark = useRef(0);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    lava.uniforms.uTime.value = t;
+    if (!embers || !pools.length || t - lastSpark.current < Math.max(0.08, 0.42 / pools.length)) return;
+    lastSpark.current = t;
+    const p = pools[Math.floor(Math.random() * pools.length)];
+    emit({ at: [p.x, LAVA_Y, p.z], count: 1, color: ['#ff822e', '#ffe483'], radius: 0.66,
+      dir: [0, 1, 0], spread: 0.35, speed: [0.35, 0.95], life: [0.5, 1.15], size: [0.075, 0.01] });
   });
 
-  const baseRadius = plinthRadius(combat.radius);
-  const max = tiles.length;
-
+  const stone = stoneMaterial();
+  const basalt = shared('mat:basalt', () => new MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
   return (
     <group>
-      <mesh geometry={boardBaseGeometry(baseRadius, 0.7)} position={[0, -TILE_DEPTH - 0.1, 0]} receiveShadow raycast={noRaycast}>
-        <meshStandardMaterial color="#0d0f19" roughness={0.95} />
-      </mesh>
-
-      <instancedMesh ref={floorRef} args={[tileGeometry(), undefined, max]} receiveShadow castShadow raycast={noRaycast}>
-        <meshStandardMaterial roughness={0.86} metalness={0.05} />
-      </instancedMesh>
-
-      <instancedMesh ref={crustRef} args={[tileGeometry(), undefined, max]} receiveShadow raycast={noRaycast}>
-        <meshStandardMaterial color="#2a0d06" roughness={0.9} emissive="#3b0a00" emissiveIntensity={0.6} />
-      </instancedMesh>
-      <instancedMesh ref={lavaRef} args={[hexFillGeometry(0.86), lava, max]} raycast={noRaycast} />
-
-      <instancedMesh ref={pitRef} args={[pitWellGeometry(PIT_DEPTH), undefined, max]} raycast={noRaycast}>
-        <meshStandardMaterial color="#0b0a14" roughness={1} side={DoubleSide} />
-      </instancedMesh>
-      <instancedMesh ref={pitFloorRef} args={[hexFillGeometry(0.82), undefined, max]} raycast={noRaycast}>
-        <meshBasicMaterial color="#05030b" />
-      </instancedMesh>
-
-      <instancedMesh ref={pillarRef} args={[pillarGeometry(), undefined, max]} castShadow receiveShadow raycast={noRaycast}>
-        <meshStandardMaterial color="#5b6478" roughness={0.78} flatShading />
-      </instancedMesh>
+      <mesh geometry={boardBaseGeometry(plinthRadius(combat.radius))} position={[0, PLINTH_Y, 0]}
+        material={stone} receiveShadow raycast={noRaycast} />
+      <Instances geometry={tileGeometry()} material={stone} items={floors} />
+      <Instances geometry={pillarGeometry()} material={stone} items={pillars} />
+      <Instances geometry={wallGeometry()} material={stone} items={walls} />
+      <Instances geometry={wellGeometry(false)} material={basalt} items={pits} shadows={false} />
+      <Instances geometry={wellGeometry(true)} material={basalt} items={pools} shadows={false} />
+      <Instances geometry={hexFillGeometry(0.958)} material={lava} items={surfaces} shadows={false} />
     </group>
   );
 }

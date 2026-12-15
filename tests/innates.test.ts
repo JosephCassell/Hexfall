@@ -7,6 +7,7 @@ import {
   meditateHero,
   meditateIssue,
   moveUnit,
+  setFacing,
   slipAwayHero,
   slipAwayIssue,
   startBattle,
@@ -388,6 +389,10 @@ describe('Rogue Malice items & passives', () => {
       hex(1, 0),
     );
     expect(step.state.units[0].abilities[1].cooldown).toBeGreaterThan(0);
+    expect(unit(step.state, 'r').canTurn).toBe(true);
+    const turned = setFacing(step.state, 'r', 3);
+    expect(turned.ok).toBe(true);
+    expect(unit(turned.state, 'r').facing).toBe(3);
     const slipped = slipAwayHero(step.state);
     expect(slipped.ok).toBe(true);
     expect(unit(slipped.state, 'r').malice).toBe(0);

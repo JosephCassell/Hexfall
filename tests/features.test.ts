@@ -3,14 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, endHeroTurn, heroMoveOptions, moveUnit, previewAbility, useAbility } from '../src/engine/combat';
 import { planTurn } from '../src/engine/ai';
-import { BARREL_DAMAGE, LAVA_DAMAGE, SPIKE_DAMAGE } from '../src/engine/data/constants';
+import { BARREL_DAMAGE, BLOOD_SHRINE_CHOICES, LAVA_DAMAGE, MAX_ABILITIES, SPIKE_DAMAGE } from '../src/engine/data/constants';
 import { ENEMIES, getEnemy } from '../src/engine/data/enemies';
-import { bossRelicPicks, bossRelics, makePact, train, generateEncounter, payPactCost } from '../src/engine/encounters';
-import { getAbility } from '../src/engine/data/abilities';
+import { bossRelicPicks, bossRelics, claimBloodAbility, generateEncounter, payBloodShrineCost, train } from '../src/engine/encounters';
+import { abilityForClass, BLOOD_POOL, getAbility } from '../src/engine/data/abilities';
+import { describeAbility, describeAbilityCard } from '../src/engine/describe';
 import { getItem } from '../src/engine/data/items';
 import { buildRoomSpec, roomRadius, SPAWN_TABLE } from '../src/engine/data/rooms';
 import { makeItem } from '../src/engine/stats';
-import { isValidTarget } from '../src/engine/targeting';
+import { canCast, isValidTarget } from '../src/engine/targeting';
 import { hexEquals, hexKey, type Hex } from '../src/engine/hex';
 import { bossRecovery, createParty, generateDraftOffers, generatePath, recoverParty } from '../src/engine/run';
 import { getUnit, hasStatus } from '../src/engine/state';
@@ -366,19 +367,72 @@ describe('doors', () => {
 describe('new encounters', () => {
   const party = () => createParty(['guardian', 'mage'], { rng: 5 });
 
-  it('a blood pact costs HP (never lethal) or curses the next fight', () => {
-    const [g] = party();
-    const bled = payPactCost({ ...g, hp: 3 }, { kind: 'blood', pct: 0.4 });
-    expect(bled.hp).toBe(1);
-    const cursed = payPactCost(g, { kind: 'curse', statuses: [{ status: 'weaken', duration: 2 }] });
-    const c = createCombat([cursed], 2, 1);
-    expect(hasStatus(unit(c, cursed.id), 'weaken')).toBe(true);
+  it('blood shrine offers 3 distinct blood abilities from a 9+ pool and charges HP + permanent max HP', () => {
+    expect(BLOOD_POOL.length).toBeGreaterThanOrEqual(9);
+    for (const id of BLOOD_POOL) {
+      const def = getAbility(id);
+      expect(def.owner).toBe('blood');
+      expect(def.hpCost ?? 0).toBeGreaterThan(0);
+      expect(describeAbility(id).effects.length).toBeGreaterThan(0);
+      expect(describeAbilityCard(id).effects.length).toBeGreaterThan(0);
+      expect(abilityForClass(def, 'mage').scaling).toBe('intellect');
+      expect(abilityForClass(def, 'guardian').scaling).toBe('strength');
+    }
+
+    const p = party();
+    let shrine: ReturnType<typeof generateEncounter> | null = null;
+    for (let seed = 1; seed < 400; seed++) {
+      const e = generateEncounter(p, { rng: seed });
+      if (e.kind === 'bloodShrine') {
+        shrine = e;
+        break;
+      }
+    }
+    expect(shrine?.kind).toBe('bloodShrine');
+    if (shrine?.kind !== 'bloodShrine') return;
+    expect(shrine.abilities).toHaveLength(BLOOD_SHRINE_CHOICES);
+    expect(new Set(shrine.abilities).size).toBe(BLOOD_SHRINE_CHOICES);
+
+    const [g] = p;
+    const lowHp = payBloodShrineCost({ ...g, hp: 3 }, 0.25, 3);
+    expect(lowHp.hp).toBe(1);
+    expect(lowHp.maxHp).toBe(g.maxHp - 3);
+
+    const learned = claimBloodAbility(g, 'b_blood_lance', shrine.hpPct, shrine.maxHpLoss);
+    expect(learned).not.toBeNull();
+    expect(learned!.abilities.some((a) => a.id === 'b_blood_lance')).toBe(true);
+    expect(learned!.maxHp).toBe(g.maxHp - shrine.maxHpLoss);
+    expect(learned!.hp).toBeLessThan(g.hp);
+
+    // Full active kit requires replacing a non-primary active slot
+    const fullHero = {
+      ...g,
+      abilities: [
+        ...g.abilities,
+        { id: 'g_charge', level: 1, cooldown: 0 },
+        { id: 'g_ground_slam', level: 1, cooldown: 0 },
+        { id: 'g_chain_hook', level: 1, cooldown: 0 },
+      ],
+    };
+    expect(fullHero.abilities).toHaveLength(MAX_ABILITIES);
+    expect(claimBloodAbility(fullHero, 'b_blood_lance', shrine.hpPct, shrine.maxHpLoss)).toBeNull();
+    expect(claimBloodAbility(fullHero, 'b_blood_lance', shrine.hpPct, shrine.maxHpLoss, 0)).toBeNull();
+    const replaced = claimBloodAbility(fullHero, 'b_blood_lance', shrine.hpPct, shrine.maxHpLoss, 2);
+    expect(replaced?.abilities[2].id).toBe('b_blood_lance');
   });
 
-  it('upgrade pacts raise ability levels', () => {
-    const [g] = party();
-    const after = makePact(g, { cost: { kind: 'blood', pct: 0.4 }, reward: { kind: 'upgrades', count: 2 } }, { upgrades: [0, 0] });
-    expect(after?.abilities[0].level).toBe(3);
+  it('blood abilities spend HP on cast, require strictly more HP than hpCost, and heal via lifesteal', () => {
+    const casterLow = withAbilities(makeUnit('m', 'mage', hex(0, 2), { hp: 4, maxHp: 28 }), 'b_blood_lance');
+    expect(canCast(casterLow, 0)).toEqual({ ok: false, reason: 'Not enough HP' });
+
+    const caster = withAbilities(makeUnit('m', 'mage', hex(0, 2), { hp: 20, maxHp: 28 }), 'b_blood_lance');
+    const foe = makeUnit('f', 'thrall', hex(0, 0), { hp: 40, maxHp: 40 });
+    expect(canCast(caster, 0).ok).toBe(true);
+    const res = useAbility({ ...combatState([caster, foe]), sureHits: true }, 'm', 0, hex(0, 0));
+    expect(res.ok).toBe(true);
+    // Blood Lance costs 4 HP (20 -> 16), deals 8 dmg with 75% lifesteal (+6 HP -> 22 HP)
+    expect(unit(res.state, 'm').hp).toBe(20 - 4 + Math.round(8 * 0.75));
+    expect(unit(res.state, 'f').hp).toBe(40 - 8);
   });
 
   it('training swaps a starter for a rare, and skipping the rest really skips it', () => {

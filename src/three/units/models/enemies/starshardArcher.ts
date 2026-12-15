@@ -1,95 +1,184 @@
-/** Starshard Marksman: hovering astral sentinel with a starlight halo, silver-and-indigo robes, and a crescent energy bow. */
-
 import * as THREE from 'three';
-import { anchor, ANCHOR_HAND, ANCHOR_HEAD, geo, glow, group, idle, mat, metal, mirrored, node, part, type ModelSpec } from '../kit';
-import { eyes } from './common';
+import { anchor, ANCHOR_HAND, ANCHOR_HEAD, geo, glow, group, mirrored, node, part, type ModelSpec } from '../kit';
+import type { ModelPose } from '../types';
+import { cloth, hardware, panel, piping, type Pattern } from '../heroes/surfaces';
+
+import { TAU } from './relics';
+
+const blue = '#4146b8',
+  night = '#1b214c',
+  gold = '#ffce78',
+  ice = '#5afcff';
+
+function diadem(body: THREE.Group, color: string) {
+  const head = node(body, 'diadem', [0, 0.499, 0.005]);
+  hardware(head, geo.sphere(0.147, 16, 12), night, undefined, undefined, [1, 1.21, 1]);
+  const halo = node(head, 'zodiac', [0, 0.075, -0.146]);
+  hardware(halo, geo.torus(0.254, 0.014, TAU, 36), gold);
+  for (let i = 0; i < 12; i++) {
+    const a = (i * TAU) / 12;
+    part(
+      halo,
+      geo.octa(0.026),
+      glow(ice, 1.75),
+      [0.254 * Math.sin(a), 0.254 * Math.cos(a), 0],
+      [0, 0, -a],
+      [0.57, i % 3 ? 1.08 : 2.14, 0.56],
+    );
+  }
+  mirrored((s) => {
+    const wing: Pattern = (u, v) => [
+      s * (0.032 + 0.124 * u + 0.067 * v),
+      0.014 - 0.136 * u + v * (0.158 + 0.216 * u),
+      0.162 - 0.072 * u - 0.133 * v * v,
+    ];
+    panel(head, wing, 10, 8, color, (u) => 1 - 0.29 * u, true);
+    piping(head, (t) => wing(1, t), gold, 0.012);
+    piping(head, (t) => wing(t, 0), gold, 0.012);
+    part(
+      head,
+      geo.octa(0.043),
+      glow(ice, 1.75),
+      [s * 0.061, -0.056, 0.157],
+      [0, s * 0.27, s * 0.237],
+      [1.02, 0.41, 0.42],
+    );
+  });
+  hardware(head, geo.octa(0.061), gold, [0, 0.071, 0.151], undefined, [1, 2.51, 0.56]);
+  part(head, geo.octa(0.041), glow(ice, 1.75), [0, 0.069, 0.184], undefined, [0.76, 1.67, 0.44]);
+}
+
+function crescent(body: THREE.Group, color: string) {
+  const bow = node(body, 'weapon');
+  hardware(bow, geo.cyl(0.024, 0.024, 0.212, 10), gold);
+  mirrored((s) => {
+    const limb: Pattern = (u, v) => [
+      0.008 * Math.sin(u * Math.PI),
+      s * (0.077 + 0.404 * v),
+      0.146 * Math.sin(v * 3.46) - 0.143 * v + 0.1 * (u - 0.5) * Math.sin(Math.PI * v),
+    ];
+    panel(bow, limb, 6, 24, blue, (u) => 0.53 + 0.64 * u, true);
+    for (const u of [0, 1]) piping(bow, (t) => limb(u, t), color, 0.014, 26);
+    hardware(bow, geo.octa(0.044), gold, [0, s * 0.113, 0.024], undefined, [1, 1.67, 1]);
+    part(bow, geo.octa(0.046), glow(ice, 1.75), [0, s * 0.29, 0.067], [s * -0.47, 0, 0], [0.73, 2.25, 0.82]);
+    const cord = node(bow, 'cord' + s);
+    part(cord, geo.cyl(0.005, 0.005, 1, 5), glow(ice, 1.75), [0, 0.5, 0]);
+    const upper = node(body, 'upper' + s),
+      lower = node(body, 'lower' + s);
+    hardware(upper, geo.cyl(0.052, 0.067, 1, 10), night, [0, 0.5, 0]);
+    hardware(upper, geo.sphere(0.067, 10, 6), blue, [0, 0.918, 0], undefined, [1, 0.26, 1]);
+    hardware(lower, geo.cyl(0.044, 0.074, 1, 10), color, [0, 0.5, 0]);
+    for (const y of [0.165, 0.799])
+      hardware(lower, geo.cyl(0.081 - 0.03 * y, 0.081 - 0.03 * y, 0.105, 10), gold, [0, y, 0]);
+    hardware(lower, geo.sphere(0.064, 10, 6), night, [0, 1, 0], undefined, [1, 0.275, 1]);
+  });
+  const draw = node(bow, 'draw');
+  const arrow = node(draw, 'starlight');
+  part(arrow, geo.cyl(0.012, 0.012, 0.657, 8), glow(ice, 1.75), [0, 0, 0.326], [1.57, 0, 0]);
+  part(arrow, geo.octa(0.053), glow(color, 1.61), [0, 0, 0.655], undefined, [1, 1, 2]);
+  anchor(bow, ANCHOR_HAND, [0, 0.069, 0.267]);
+}
 
 export function starshardArcher(color: string): ModelSpec {
-  const root = new THREE.Group();
-  const indigoRobe = mat('#1e1b4b', { roughness: 0.72, flat: true });
-  const astralCloth = mat('#3730a3', { roughness: 0.65, flat: true });
-  const silver = metal('#cbd5e1');
-  const starGlow = glow(color, 3.0);
-  const cyanStar = glow('#7dd3fc', 2.6);
-
-  // Hovering body kept cleanly above y = 0.14.
-  const body = idle(node(root, 'sentinel', [0, 0.18, 0]), { bob: 0.028, bobSpeed: 2.1 });
-  part(
+  const root = new THREE.Group(),
+    body = node(root, 'sentinel', [0, 0.614, 0]);
+  cloth(
     body,
     geo.lathe(
       [
-        [0.05, 0.02],
-        [0.16, 0.22],
-        [0.13, 0.54],
-        [0.18, 0.82],
-        [0.12, 0.96],
+        [0.002, -0.274],
+        [0.153, -0.168],
+        [0.122, 0.064],
+        [0.207, 0.296],
+        [0.119, 0.36],
+        [0.001, 0.36],
       ],
-      12,
+      16,
     ),
-    indigoRobe,
+    night,
   );
-  part(body, geo.box(0.14, 0.56, 0.03), astralCloth, [0, 0.5, 0.15], [-0.06, 0, 0]);
-  part(body, geo.cape(0.38, 0.76, 0.14, 1.3, 0.05), astralCloth, [0, 0.88, -0.1]);
-  part(body, geo.torus(0.14, 0.018, Math.PI * 2, 12), silver, [0, 0.56, 0], [Math.PI / 2, 0, 0]);
-  part(body, geo.octa(0.048), starGlow, [0, 0.76, 0.17]);
-
-  // Silver shoulder crescents & floating starshard quiver.
-  mirrored((s) => {
-    part(body, geo.dome(0.1, 10, 6), silver, [s * 0.2, 0.88, 0], [0, 0, s * -0.4]);
-    part(body, geo.octa(0.035), cyanStar, [s * 0.23, 0.95, 0]);
-  });
-  part(body, geo.cyl(0.045, 0.038, 0.34, 8), silver, [0.12, 0.8, -0.16], [0.22, 0, -0.22]);
-  for (let i = 0; i < 3; i++) {
-    part(body, geo.cone(0.018, 0.12, 4), cyanStar, [0.09 + i * 0.03, 1.0, -0.19], [0.22, 0, -0.22]);
+  const train = node(body, 'comet');
+  for (let i = 0; i < 10; i++) {
+    const fold = group(train, undefined, [0, (i * TAU) / 10, 0]);
+    const strip: Pattern = (u, v) => [
+      (u - 0.5) * (0.118 + 0.067 * v),
+      0.076 - v * (0.465 + 0.092 * Math.sin(Math.PI * u) - 0.094 * (i % 2)),
+      0.126 + 0.152 * v * v + 0.019 * Math.sin(Math.PI * u),
+    ];
+    panel(fold, strip, 10, 10, i % 2 ? night : blue, (u) => 0.65 + 0.38 * Math.sin(Math.PI * u));
+    piping(fold, (u) => strip(u, 1), i % 2 ? gold : color, 0.011);
+    hardware(fold, geo.octa(0.032), color, strip(0.5, 0.813), undefined, [0.72, 1.96, 0.51]);
   }
-
-  // Smooth silver sentinel mask & pointed crest.
-  const head = group(body, [0, 1.05, 0.02]);
-  part(head, geo.sphere(0.105, 12, 10), silver, [0, 0, 0], [0, 0, 0], [0.88, 1.08, 0.95]);
-  part(head, geo.cone(0.075, 0.17, 6), indigoRobe, [0, 0.12, -0.01], [-0.12, 0, 0]);
-  eyes(head, [0, 0.01, 0.098], color, 0.034, 0.016);
-
-  // Spinning starlight halo behind the mask.
-  const halo = idle(node(body, 'halo', [0, 1.1, -0.09]), { spin: 1.1 });
-  part(halo, geo.torus(0.16, 0.012, Math.PI * 2, 18), silver);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    part(halo, geo.octa(0.03), starGlow, [Math.cos(a) * 0.16, Math.sin(a) * 0.16, 0]);
-  }
-
-  // Left arm (+x) bracing forward toward the bow.
-  const left = group(body, [0.19, 0.84, 0.05], [-1.15, 0, 0.22]);
-  part(left, geo.cyl(0.038, 0.032, 0.36, 7), silver, [0, -0.18, 0]);
-
-  // Right arm ('weapon' at -x) wielding the crescent energy bow & nocked starshard arrow.
-  const weapon = node(body, 'weapon', [-0.18, 0.82, 0.08], [0, 0.14, 0]);
-  part(weapon, geo.cyl(0.038, 0.032, 0.34, 7), silver, [0, -0.04, 0.14], [-1.35, 0, -0.15]);
-  const bow = group(weapon, [0.1, -0.06, 0.28], [0, 0, -0.08]);
-  part(
-    bow,
-    geo.tube(
-      [
-        [0, -0.36, -0.06],
-        [0, -0.22, 0.05],
-        [0, 0, 0.09],
-        [0, 0.22, 0.05],
-        [0, 0.36, -0.06],
-      ],
-      0.02,
-      20,
-      6,
-    ),
-    silver,
-  );
+  hardware(body, geo.cyl(0.155, 0.165, 0.062, 16), gold, [0, 0.05, 0]);
   mirrored((s) => {
-    part(bow, geo.cone(0.028, 0.12, 4), starGlow, [0, s * 0.39, -0.08], [s * -0.45, 0, s === 1 ? 0 : Math.PI]);
+    hardware(body, geo.sphere(0.124, 12, 8), color, [s * 0.196, 0.294, 0], undefined, [1, 0.7, 1.17]);
+    for (let i = 0; i < 3; i++)
+      hardware(
+        body,
+        geo.octa(0.063),
+        i === 1 ? blue : color,
+        [s * (0.243 + 0.043 * i), 0.364 - i * 0.041, -0.053],
+        [-0.56, 0, -s * 0.84],
+        [1, 2.197, 0.63],
+      );
+    piping(body, (t) => [s * 0.185 * t, 0.115 + 0.186 * t, 0.172 + 0.042 * Math.sin(4 * t)], gold, 0.014);
   });
-  part(bow, geo.cyl(0.005, 0.005, 0.72, 4), cyanStar, [0, 0, -0.06]);
-  // Nocked starlight arrow pointing +z.
-  part(bow, geo.cyl(0.008, 0.008, 0.44, 6), starGlow, [0, 0, 0.1], [Math.PI / 2, 0, 0]);
-  part(bow, geo.cone(0.026, 0.1, 4), cyanStar, [0, 0, 0.34], [Math.PI / 2, 0, 0]);
+  hardware(body, geo.octa(0.081), color, [0, 0.241, 0.194], undefined, [1, 1.51, 0.51]);
+  part(body, geo.octa(0.052), glow(ice, 1.75), [0, 0.241, 0.229], undefined, [0.77, 1.52, 0.43]);
+  diadem(body, color);
+  crescent(body, color);
+  anchor(root, ANCHOR_HEAD, [0, 1.48, 0]);
+  return { root, height: 1.48, radius: 0.36, bindPose };
+}
 
-  anchor(bow, ANCHOR_HAND, [0, 0, 0.34]);
-  anchor(root, ANCHOR_HEAD, [0, 1.44, 0]);
-  return { root, height: 1.44, radius: 0.36 };
+function bindPose(root: THREE.Group) {
+  const find = (s: string) => root.getObjectByName(s)!;
+  const body = find('sentinel'),
+    head = find('diadem'),
+    halo = find('zodiac'),
+    train = find('comet'),
+    bow = find('weapon'),
+    draw = find('draw'),
+    arrow = find('starlight');
+  const up = new THREE.Vector3(0, 1, 0),
+    dir = new THREE.Vector3(),
+    grip = new THREE.Vector3();
+  function span(link: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
+    link.position.copy(a);
+    dir.subVectors(b, a);
+    link.scale.y = dir.length();
+    link.quaternion.setFromUnitVectors(up, dir.normalize());
+  }
+  const arms = [-1, 1].map((s) => ({
+    s,
+    upper: find('upper' + s),
+    lower: find('lower' + s),
+    cord: find('cord' + s),
+    tip: new THREE.Vector3(0, s * 0.481, -0.189),
+    shoulder: new THREE.Vector3(s * 0.196, 0.277, 0),
+    elbow: new THREE.Vector3(),
+  }));
+  const pose = ({ time, cast, strike, step = 0, shotProgress }: ModelPose) => {
+    const smooth = THREE.MathUtils.smoothstep,
+      p = shotProgress ?? 0;
+    const aim = shotProgress === undefined ? Math.max(cast, strike) : smooth(p, 0, 0.35) * (1 - smooth(p, 0.53, 1));
+    const release = smooth(p, 0.35, 0.43) * (1 - smooth(p, 0.61, 0.9));
+    body.rotation.x = 0.028 * Math.sin(time * 2);
+    head.rotation.set(-0.133, -0.12 * (1 - aim), 0.05 * Math.sin(time));
+    train.rotation.set(0.09 + 0.32 * step, 0.107 * Math.sin(2 * time), 0);
+    halo.rotation.z = time * 0.37 + aim * 0.78;
+    bow.position.set(0.221 - 0.186 * aim, 0.109 + 0.208 * aim, 0.443 + 0.103 * aim);
+    bow.rotation.set(0, 0.89 * (1 - aim), -0.48 * (1 - aim), 'ZXY');
+    draw.position.set(0, 0.069, -0.296 - 0.103 * aim + 0.201 * release);
+    arrow.visible = p < 0.35;
+    grip.copy(draw.position).applyQuaternion(bow.quaternion).add(bow.position);
+    for (const { s, upper, lower, cord, tip, shoulder, elbow } of arms) {
+      span(cord, draw.position, tip);
+      elbow.set(s * (0.304 - 0.105 * aim), 0.088 + 0.208 * aim, s > 0 ? 0.222 : 0.117 - 0.21 * aim);
+      span(upper, shoulder, elbow);
+      span(lower, elbow, s > 0 ? bow.position : grip);
+    }
+  };
+  pose({ time: 0, dt: 0, cast: 0, strike: 0, windingUp: false, bloodied: false });
+  return pose;
 }

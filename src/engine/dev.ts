@@ -219,9 +219,10 @@ export function devToggle(state: CombatState, unitId: string, flag: 'immortal' |
   return s;
 }
 
-export type DevResourceKind = 'mana' | 'malice' | 'prep' | 'zeal';
+export type DevResourceKind = 'ap' | 'mana' | 'malice' | 'prep' | 'zeal';
 
-const RESOURCE_MAX_KEY: Record<DevResourceKind, 'maxMana' | 'maxMalice' | 'maxPrep' | 'maxZeal'> = {
+const RESOURCE_MAX_KEY: Record<DevResourceKind, 'maxAp' | 'maxMana' | 'maxMalice' | 'maxPrep' | 'maxZeal'> = {
+  ap: 'maxAp',
   mana: 'maxMana',
   malice: 'maxMalice',
   prep: 'maxPrep',
@@ -276,6 +277,7 @@ export function devRefill(state: CombatState): CombatState {
       u.stance = passiveTotal(u.passives, 'bastionStart') > 0 ? 'bastion' : 'sentinel';
       u.pushesThisTurn = 0;
       u.freeMoves = 0;
+      u.bastionExitBoost = false;
     }
     u.statuses = u.statuses.filter((st) => !['burn', 'bleed', 'freeze', 'stun', 'root', 'weaken', 'vulnerable', 'taunt'].includes(st.id));
     for (const a of u.abilities) a.cooldown = 0;

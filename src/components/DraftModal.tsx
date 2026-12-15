@@ -4,7 +4,7 @@ import { MAX_ABILITIES, MAX_PASSIVES, POST_ROOM_HEAL_PCT } from '../engine/data/
 import { isBossRoom } from '../engine/data/rooms';
 import { kitCount, isPassiveAbility } from '../engine/kit';
 import { getHeroClass } from '../engine/data/heroes';
-import { canReplaceWith, canUpgrade, isChoiceComplete, isKitFull, LOCKED_SLOT, promotablePrimaryIndices, type DraftChoice } from '../engine/run';
+import { canReplaceWith, canUpgrade, isChoiceComplete, isKitFull, LOCKED_SLOT, promotablePrimaryIndices, promotableTargetIndex, type DraftChoice } from '../engine/run';
 import type { HeroRunState } from '../engine/types';
 import { useGame } from '../store/gameStore';
 import { useTips } from '../store/tips';
@@ -138,7 +138,7 @@ function HeroDraft({
   const complete = isChoiceComplete(hero, choice, maxAbilities);
   const promotable = promotablePrimaryIndices(hero);
   const canPromote = full && !!learning && !isPassiveAbility(learning.abilityId) && promotable.length > 0;
-  const primaryName = hero.abilities[LOCKED_SLOT] ? getAbility(hero.abilities[LOCKED_SLOT].id).name : '';
+  const promoteTargetIndex = learning?.promoteIndex !== undefined ? promotableTargetIndex(hero, learning.promoteIndex) : -1;
   const replaceTarget = learning ? hero.abilities.find((a) => getAbility(learning.abilityId).replaces?.includes(a.id)) : undefined;
 
   return (
@@ -164,7 +164,7 @@ function HeroDraft({
             const upgradeChosen = choice?.kind === 'upgrade' && choice.abilityIndex === i;
             const replaceChosen = learning?.replaceIndex === i;
             const promoteChosen = learning?.promoteIndex === i;
-            const primaryReplacedByPromote = i === LOCKED_SLOT && learning?.promoteIndex !== undefined;
+            const primaryReplacedByPromote = i === promoteTargetIndex;
             const replacesThis = !!learning && !!getAbility(learning.abilityId).replaces?.includes(a.id);
             const canDirectReplace = !!learning && a.id !== legendaryChoice && (full || i === LOCKED_SLOT || replacesThis) && canReplaceWith(hero, i, learning.abilityId);
             const canPromoteSlot = canPromote && promotable.includes(i) && a.id !== legendaryChoice;
@@ -210,16 +210,20 @@ function HeroDraft({
                     {replaceChosen ? 'Replacing' : 'Replace'}
                   </button>
                 )}
-                {canPromoteSlot && (
-                  <button
-                    type="button"
-                    onClick={() => set({ ...learning, replaceIndex: undefined, promoteIndex: promoteChosen ? undefined : i })}
-                    title={`Move ${def.name} into slot 1 (replacing ${primaryName} and freeing this slot for the new ability)`}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${promoteChosen ? 'bg-amber-400 text-slate-950' : 'bg-amber-400/15 text-amber-300 hover:bg-amber-400/30'}`}
-                  >
-                    {promoteChosen ? `→ Slot 1` : `Replace ${primaryName}`}
-                  </button>
-                )}
+                {canPromoteSlot && (() => {
+                  const targetIdx = promotableTargetIndex(hero, i);
+                  const targetName = targetIdx >= 0 ? getAbility(hero.abilities[targetIdx].id).name : '';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => set({ ...learning, replaceIndex: undefined, promoteIndex: promoteChosen ? undefined : i })}
+                      title={`Move ${def.name} into slot ${targetIdx + 1} (replacing ${targetName} and freeing this slot for the new ability)`}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${promoteChosen ? 'bg-amber-400 text-slate-950' : 'bg-amber-400/15 text-amber-300 hover:bg-amber-400/30'}`}
+                    >
+                      {promoteChosen ? `→ Slot ${targetIdx + 1}` : `Replace ${targetName}`}
+                    </button>
+                  );
+                })()}
                 {!learning && allowUpgrades && canUpgrade(hero, i) && (
                   <button
                     type="button"

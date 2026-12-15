@@ -39,6 +39,7 @@ const OWNER_LABEL: Record<AbilityOwner, string> = {
   rogue: 'Rogue',
   cleric: 'Cleric',
   universal: 'Universal',
+  blood: 'Blood',
   consumable: 'Consumable',
   enemy: 'Enemy',
 };

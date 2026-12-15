@@ -100,6 +100,8 @@ export function canCast(unit: Unit, index: number, zealBoost = 0, stanceChoice?:
   const prepCost = entry.def.prepCost ?? 0;
   if (unit.team === 'hero' && prepCost > 0 && (unit.prep ?? 0) < prepCost) return { ok: false, reason: 'Not enough prep' };
   if (unit.ap < entry.def.apCost) return { ok: false, reason: 'Not enough AP' };
+  const hpCost = entry.def.hpCost ?? 0;
+  if (unit.team === 'hero' && hpCost > 0 && unit.hp <= hpCost) return { ok: false, reason: 'Not enough HP' };
   if (unit.team === 'hero' && unit.mana < entry.def.manaCost) return { ok: false, reason: 'Not enough mana' };
   const maliceCost = entry.def.maliceCost ?? 0;
   if (unit.team === 'hero' && maliceCost > 0 && (unit.malice ?? 0) < maliceCost) return { ok: false, reason: 'Not enough malice' };

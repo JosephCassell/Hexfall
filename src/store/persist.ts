@@ -5,12 +5,13 @@
 
 import { normalizeHero } from '../engine/inventory';
 import { getAbility } from '../engine/data/abilities';
-import { MAX_ZEAL } from '../engine/data/constants';
+import { actOfRoom, MAX_ZEAL } from '../engine/data/constants';
 import { getEnemy } from '../engine/data/enemies';
 import { isHeroClassId } from '../engine/data/heroes';
 import { getItem } from '../engine/data/items';
+import { generateHexMap, isHexMapForRoom, refreshHexMap } from '../engine/hexMap';
 import { orderStartingKit, type DraftChoice, type DraftOffer } from '../engine/run';
-import type { BlessingState, ChosenBlessing, CombatState, Door, Encounter, HeroRunState, RoomRecord, RoomTheme, RunBuffs, RunModifiers } from '../engine/types';
+import type { BlessingState, ChosenBlessing, CombatState, Door, Encounter, HeroRunState, HexMapState, RoomRecord, RoomTheme, RunBuffs, RunModifiers } from '../engine/types';
 
 export const RUN_KEY = 'hexfall.run.v4';
 const VERSION = 4;
@@ -29,7 +30,10 @@ export interface SavedRun {
   draftChoices: Record<string, DraftChoice>;
   /** Missing in saves from before legendary upgrades. */
   legendaryChoices?: Record<string, string>;
+  /** Doors offered on the legacy path screen (kept for older saves). */
   pathChoices: Door[];
+  /** Current Act's hex-crawl map (missing in older saves). */
+  hexMap?: HexMapState | null;
   runBuffs: RunBuffs;
   runModifiers?: RunModifiers;
   blessingState?: BlessingState | null;
@@ -118,8 +122,7 @@ function validate(run: SavedRun): void {
   }
   if (run.screen === 'encounter' && !run.encounter) throw new Error('encounter');
   if (run.encounter?.kind === 'treasure') run.encounter.items.forEach((it) => getItem(it.defId));
-  if (run.encounter?.kind === 'bloodShrine')
-    Object.values(run.encounter.offers).forEach((p) => p.reward.kind === 'item' && getItem(p.reward.item.defId));
+  if (run.encounter?.kind === 'bloodShrine') run.encounter.abilities.forEach((id) => getAbility(id));
   if (run.encounter?.kind === 'merchant') run.encounter.stock.forEach((o) => getItem(o.item.defId));
   if (run.encounter?.kind === 'training') Object.values(run.encounter.rares).forEach((id) => getAbility(id));
   if (run.encounter?.kind === 'recruit') {
@@ -133,6 +136,14 @@ function validate(run: SavedRun): void {
   for (const d of run.pathChoices ?? [])
     if (typeof d !== 'object' || (d.kind !== 'combat' && d.kind !== 'encounter' && d.kind !== 'campfire' && d.kind !== 'merchant'))
       throw new Error('door');
+  if (run.hexMap) {
+    if (typeof run.hexMap !== 'object' || !run.hexMap.nodes || typeof run.hexMap.nodes !== 'object') throw new Error('hexMap');
+    for (const n of Object.values(run.hexMap.nodes)) {
+      if (!n || typeof n !== 'object' || !n.hex) throw new Error('hexMapNode');
+      if (n.door && n.door.kind !== 'combat' && n.door.kind !== 'encounter' && n.door.kind !== 'campfire' && n.door.kind !== 'merchant')
+        throw new Error('hexMapDoor');
+    }
+  }
   if (run.screen === 'combat' && !run.combat) throw new Error('combat');
   for (const f of run.combat?.vault?.features ?? []) getItem(f.item.defId);
   for (const c of run.combat?.vault?.chests ?? []) getItem(c.item.defId);
@@ -206,7 +217,13 @@ export function loadRun(store: KV | null = storage()): SavedRun | null {
         u.zeal = u.zeal ?? 0;
       }
     }
-    // A path screen saved without doors (shouldn't happen) would strand the run.
+    // Legacy or missing hexMap on path screen: synthesize a hex-crawl map for the Act so the run is never stranded.
+    run.hexMap ??= null;
+    if (run.screen === 'path' && !isHexMapForRoom(run.hexMap, run.room + 1)) {
+      run.hexMap = generateHexMap(actOfRoom(run.room + 1), { rng: run.rng }, run.runBosses, run.room);
+    } else if (run.hexMap) {
+      run.hexMap = refreshHexMap(run.hexMap, run.room, run.runBosses);
+    }
     if (run.screen === 'path' && run.pathChoices.length === 0) run.pathChoices = [{ kind: 'combat', seed: run.rng, theme: 'standard', tags: [] }];
     return run;
   } catch {

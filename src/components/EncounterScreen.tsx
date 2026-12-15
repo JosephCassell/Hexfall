@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { canLevelUp, getAbility, isLegendary, maxLevelOf } from '../engine/data/abilities';
+import { canLevelUp, getAbility, maxLevelOf } from '../engine/data/abilities';
 import { getItem } from '../engine/data/items';
+import { cooldownLabel, describeAbilityCard } from '../engine/describe';
 import {
   applyBoon,
+  bloodShrineCostLabel,
   boonLabel,
   CAMPFIRE_INFO,
   canEquip,
+  claimBloodAbility,
   corruptItem,
   drinkSpring,
   ENCOUNTER_INFO,
@@ -14,17 +17,16 @@ import {
   itemName,
   canSellItem,
   itemSellPrice,
-  makePact,
-  pactCostLabel,
-  payPactCost,
+  payBloodShrineCost,
   train,
   trainingCostLabel,
-  upgradeRoom,
   type CampfireChoice,
   type TrainingChoice,
 } from '../engine/encounters';
-import type { BloodPact, Boon, Corruption, Encounter, HeroRunState, ItemInstance, MerchantOffer, TrainingCost, VaultCollected } from '../engine/types';
-import { AbilityTooltipContent, LevelStars } from './ui/AbilityTooltip';
+import { canReplaceWith, isKitFull, LOCKED_SLOT } from '../engine/run';
+import type { Boon, Corruption, Encounter, HeroRunState, ItemInstance, MerchantOffer, TrainingCost, VaultCollected } from '../engine/types';
+import { AbilityTooltipContent, ApPips, HpCostBadge, LevelStars } from './ui/AbilityTooltip';
+import { RichTermText } from './ui/GameTerms';
 import { Tooltip } from './ui/Tooltip';
 import { useGame } from '../store/gameStore';
 import { useTips } from '../store/tips';
@@ -333,104 +335,153 @@ function AbilityRow({
 }
 
 function BloodShrine({
-  offers,
-  claimed = [],
-  onLeave,
+  abilities,
+  hpPct,
+  maxHpLoss,
 }: {
-  offers: Record<string, BloodPact>;
-  claimed?: string[];
-  onLeave: () => void;
+  abilities: string[];
+  hpPct: number;
+  maxHpLoss: number;
 }) {
   const party = useGame((s) => s.party);
-  const pactWith = useGame((s) => s.makePact);
-  const [upgradesByHero, setUpgradesByHero] = useState<Record<string, number[]>>({});
+  const claim = useGame((s) => s.claimBloodAbility);
+  const [abilityId, setAbilityId] = useState<string | null>(null);
+  const [heroId, setHeroId] = useState<string | null>(null);
+  const [replaceIndex, setReplaceIndex] = useState<number | undefined>(undefined);
 
-  const toggleUpgrade = (h: HeroRunState, pact: BloodPact, abilityIndex: number) => {
-    if (pact.reward.kind !== 'upgrades') return;
-    const max = Math.min(pact.reward.count, upgradeRoom(h));
-    const current = upgradesByHero[h.id] ?? [];
-    const pending = current.filter((x) => x === abilityIndex).length;
-    const ability = h.abilities[abilityIndex];
-    if (!canLevelUp(ability) || ability.level + pending >= maxLevelOf(ability.id) || current.length >= max) {
-      setUpgradesByHero({ ...upgradesByHero, [h.id]: current.filter((x) => x !== abilityIndex) });
-      return;
-    }
-    setUpgradesByHero({ ...upgradesByHero, [h.id]: [...current, abilityIndex] });
+  const selectedAbility = abilityId ? getAbility(abilityId) : null;
+  const hero = party.find((h) => h.id === heroId && h.alive) ?? null;
+  const needsReplace = !!(hero && abilityId && isKitFull(hero, abilityId));
+  const result = hero && abilityId ? claimBloodAbility(hero, abilityId, hpPct, maxHpLoss, replaceIndex) : null;
+
+  const pickAbility = (id: string) => {
+    setAbilityId(id);
+    setReplaceIndex(undefined);
+  };
+  const pickHero = (id: string) => {
+    setHeroId(id);
+    setReplaceIndex(undefined);
   };
 
   return (
     <>
-      <Hint>Each hero receives their own offer. Accept whichever pacts you wish, then leave the shrine.</Hint>
-      <div className="mt-4 flex flex-wrap justify-center gap-4">
-        {party.map((h) => {
-          const pact = offers[h.id];
-          // The fallen can't bleed for a pact.
-          if (!pact || !h.alive) return null;
-          const isClaimed = claimed.includes(h.id);
-          const ups = upgradesByHero[h.id] ?? [];
-          const max = pact.reward.kind === 'upgrades' ? Math.min(pact.reward.count, upgradeRoom(h)) : 0;
-          const result = isClaimed ? null : makePact(h, pact, { upgrades: ups });
-          const shown = isClaimed ? undefined : result ?? payPactCost(h, pact.cost);
+      <div className="mt-4 rounded-full border border-rose-400/40 bg-rose-950/40 px-4 py-1 text-xs font-semibold text-rose-200">
+        Price: {bloodShrineCostLabel(hpPct, maxHpLoss)}
+      </div>
+      <div className="mt-5 flex flex-wrap justify-center gap-4">
+        {abilities.map((id) => {
+          const def = getAbility(id);
+          const d = describeAbilityCard(id, 1);
+          const selected = abilityId === id;
           return (
-            <HeroSheet key={h.id} hero={h} active={!isClaimed && !!result} preview={shown}>
-              {isClaimed ? (
-                <div className="rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-1.5 text-center text-[11px] font-semibold text-emerald-300">
-                  Pact Sealed ✓
-                </div>
-              ) : (
-                <div className="space-y-2 border-t border-white/10 pt-2">
-                  <div className="rounded border border-rose-500/30 bg-rose-950/30 p-2 text-center">
-                    <div className="font-display text-xs text-rose-100">
-                      {pact.reward.kind === 'item' ? itemName(pact.reward.item) : `+${pact.reward.count} ability upgrades`}
-                    </div>
-                    {pact.reward.kind === 'item' && (
-                      <div className="mt-1 flex flex-col items-center gap-1">
-                        <RarityTag defId={pact.reward.item.defId} />
-                        <ModList mods={pact.reward.item.stats} className="justify-center" />
-                        <PassiveList passives={getItem(pact.reward.item.defId).passives} classId={h.classId} />
-                      </div>
-                    )}
-                    <div className="mt-1 text-[10px] font-semibold text-rose-300">Price: {pactCostLabel(pact.cost)}</div>
+            <Tooltip key={id} content={<AbilityTooltipContent abilityId={id} classId={hero?.classId} />}>
+              <button
+                type="button"
+                onClick={() => pickAbility(id)}
+                className={`panel flex w-64 flex-col gap-2 p-4 text-left transition-all ${
+                  selected
+                    ? 'border-rose-400 bg-rose-500/15 shadow-[0_0_24px_-6px_rgba(244,63,94,0.8)]'
+                    : 'hover:border-rose-400/60 hover:bg-white/[0.04]'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <div className="rounded-md border border-rose-400/40 bg-rose-950/60 p-1.5 text-rose-200">
+                    <AbilityIcon icon={def.icon} size={26} />
                   </div>
-                  {pact.reward.kind === 'item' && <ReceiveNote hero={h} item={pact.reward.item} />}
-                  {pact.reward.kind === 'upgrades' && (
-                    <div className="space-y-1">
-                      <div className="panel-title">
-                        Upgrades ({ups.length}/{max})
-                      </div>
-                      {h.abilities.map((a, i) => {
-                        const pending = ups.filter((x) => x === i).length;
-                        return (
-                          <AbilityRow
-                            key={a.id}
-                            id={a.id}
-                            level={a.level}
-                            compareLevel={pending > 0 ? a.level + pending : undefined}
-                            action={pending > 0 ? `+${pending}` : a.level >= maxLevelOf(a.id) ? 'Max' : isLegendary(a.id) ? 'Boss only' : '+1'}
-                            selected={pending > 0}
-                            disabled={!canLevelUp(a)}
-                            onAction={() => toggleUpgrade(h, pact, i)}
-                          />
-                        );
-                      })}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-display text-sm text-rose-100">{d.name}</span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <HpCostBadge cost={def.hpCost ?? 0} />
+                        <ApPips cost={d.apCost} />
+                      </span>
                     </div>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!result}
-                    onClick={() => pactWith(h.id, { upgrades: ups })}
-                    className="w-full rounded border border-rose-400/50 bg-rose-500/20 px-2 py-1.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-35"
-                  >
-                    Accept Pact
-                  </button>
+                    <div className="text-[10px] uppercase tracking-wider text-rose-300">
+                      Blood · Rare · {cooldownLabel(d.cooldown)}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-x-2 text-[10px] text-slate-400">
+                  <span>Range {d.range}</span>
+                  <span>·</span>
+                  <span>{d.area}</span>
+                </div>
+                <ul className="space-y-1 text-[11px] text-slate-300">
+                  {d.effects.map((e, i) => (
+                    <li key={i} className="flex gap-1.5 leading-snug">
+                      <span className="text-rose-400">›</span>
+                      <span>
+                        <RichTermText text={e} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {d.flavor && <p className="mt-auto border-t border-white/5 pt-1.5 text-[10px] italic text-slate-500">{d.flavor}</p>}
+              </button>
+            </Tooltip>
+          );
+        })}
+      </div>
+      <Hint>
+        {!selectedAbility
+          ? 'Choose one of the 3 Blood abilities offered by the shrine.'
+          : !hero
+            ? `Choose which hero will sacrifice HP & max HP to learn ${selectedAbility.name}.`
+            : hero.abilities.some((a) => a.id === selectedAbility.id)
+              ? `${hero.name} already knows ${selectedAbility.name}. Pick another hero or ability.`
+              : needsReplace && replaceIndex === undefined
+                ? `${hero.name}'s active slots are full — choose an ability on ${hero.name} to replace.`
+                : `${hero.name} is ready to claim ${selectedAbility.name}.`}
+      </Hint>
+      <div className="mt-3 flex flex-wrap justify-center gap-3">
+        {party.map((h) => {
+          if (!h.alive) return null;
+          const chosen = h.id === hero?.id;
+          const alreadyKnows = !!(abilityId && h.abilities.some((a) => a.id === abilityId));
+          const preview = chosen && abilityId && !alreadyKnows ? result ?? payBloodShrineCost(h, hpPct, maxHpLoss) : undefined;
+          return (
+            <HeroSheet
+              key={h.id}
+              hero={h}
+              active={chosen && !alreadyKnows}
+              preview={preview}
+              onClick={abilityId && !alreadyKnows ? () => pickHero(h.id) : undefined}
+            >
+              {alreadyKnows && (
+                <div className="text-center text-[10px] font-semibold text-rose-300/80">Already known</div>
+              )}
+              {chosen && !alreadyKnows && abilityId && isKitFull(h, abilityId) && (
+                <div className="space-y-1 border-t border-white/10 pt-2">
+                  <div className="panel-title">Replace an active ability</div>
+                  {h.abilities.map((a, i) => {
+                    const locked = i === LOCKED_SLOT;
+                    const eligible = !locked && canReplaceWith(h, i, abilityId);
+                    if (!locked && !eligible) return null;
+                    return (
+                      <AbilityRow
+                        key={a.id}
+                        id={a.id}
+                        level={a.level}
+                        action={locked ? 'Primary' : replaceIndex === i ? 'Replacing' : 'Replace'}
+                        selected={replaceIndex === i}
+                        disabled={!eligible}
+                        onAction={() => eligible && setReplaceIndex(replaceIndex === i ? undefined : i)}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </HeroSheet>
           );
         })}
       </div>
-      <button type="button" onClick={onLeave} className="btn-arcane mt-6 px-10 py-3 text-white">
-        Leave Blood Shrine
+      <button
+        type="button"
+        disabled={!result}
+        onClick={() => hero && abilityId && claim(hero.id, abilityId, replaceIndex)}
+        className="btn-arcane mt-6 px-10 py-3 text-white"
+      >
+        {selectedAbility && hero ? `Seal Pact: ${selectedAbility.name} → ${hero.name}` : 'Claim Blood ability'}
       </button>
     </>
   );
@@ -1104,7 +1155,9 @@ export function EncounterScreen() {
           {encounter.kind === 'treasure' && <Treasure items={encounter.items} picks={encounter.picks} />}
           {encounter.kind === 'shrine' && <Shrine boons={encounter.boons} />}
           {encounter.kind === 'altar' && <Altar offers={encounter.offers} />}
-          {encounter.kind === 'bloodShrine' && <BloodShrine offers={encounter.offers} claimed={encounter.claimed} onLeave={leave} />}
+          {encounter.kind === 'bloodShrine' && (
+            <BloodShrine abilities={encounter.abilities} hpPct={encounter.hpPct} maxHpLoss={encounter.maxHpLoss} />
+          )}
           {encounter.kind === 'training' && (
             <Training
               rares={encounter.rares}
@@ -1126,7 +1179,7 @@ export function EncounterScreen() {
               onLeave={leave}
             />
           )}
-          {encounter.kind !== 'bloodShrine' && encounter.kind !== 'training' && encounter.kind !== 'merchant' && (
+          {encounter.kind !== 'training' && encounter.kind !== 'merchant' && (
             <button type="button" onClick={leave} className="mt-3 text-[11px] text-slate-500 hover:text-slate-300">
               Walk away
             </button>
